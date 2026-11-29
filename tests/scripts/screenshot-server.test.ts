@@ -1,9 +1,9 @@
 // @vitest-environment node
 /** Argument, port and worktree-ownership handling of `scripts/screenshot-server.mjs` (#932). */
-import { mkdtempSync, existsSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, existsSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { acquireLock, isInside, parseArgs } from '../../scripts/screenshot-server.mjs'
 
 describe('parseArgs', () => {
@@ -36,7 +36,15 @@ describe('isInside', () => {
 })
 
 describe('acquireLock', () => {
-  const dir = () => mkdtempSync(join(tmpdir(), 'shots-lock-'))
+  const made: string[] = []
+  const dir = () => made[made.push(mkdtempSync(join(tmpdir(), 'shots-lock-'))) - 1]
+  afterAll(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })))
+  it.each([[''], ['abc']])('treats a lock with content %j as held, not stale', (text) => {
+    const d = dir()
+    writeFileSync(join(d, '.shots-3102.lock'), text)
+    expect(() => acquireLock(d, 3102)).toThrow(/already running/)
+    expect(existsSync(join(d, '.shots-3102.lock'))).toBe(true)
+  })
   it('refuses a second start on the same port while the first is alive, names its PID', () => {
     const d = dir()
     const release = acquireLock(d, 3102)

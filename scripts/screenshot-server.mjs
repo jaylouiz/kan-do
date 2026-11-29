@@ -59,10 +59,13 @@ export function acquireLock(dir, port) {
       return () => rmSync(file, { force: true })
     } catch (error) {
       if (error.code !== 'EEXIST') throw error
-      const pid = Number(readFileSync(file, 'utf8'))
-      const alive = pid > 0 && isAlive(pid)
-      if (alive) throw new Error(`a screenshot server for port ${port} is already running (PID ${pid}). Stop it first or pick another port.`, { cause: error })
-      rmSync(file, { force: true })
+      const text = readFileSync(file, 'utf8').trim()
+      const pid = Number(text)
+      // An empty or garbage file is a lock still being written (or not ours): held, never stale.
+      const stale = /^\d+$/.test(text) && pid > 0 && !isAlive(pid)
+      if (!stale) throw new Error(`a screenshot server for port ${port} is already running (PID ${text || 'unknown'}). Stop it first or pick another port; a leftover of a crashed run: delete ${file}.`, { cause: error })
+      // Re-read right before removing: another start may have taken the stale lock over in between.
+      if (readFileSync(file, 'utf8').trim() === text) rmSync(file, { force: true })
     }
   }
   throw new Error(`could not take the lock for port ${port} (another start won the race)`)
@@ -101,13 +104,15 @@ async function main() {
   const { mode, port } = parseArgs(process.argv.slice(2))
   const release = acquireLock(resolve(root, '.e2e-build'), port)
   process.on('exit', release)
+  // Before freePort: a Ctrl-C while it waits must still release the lock (replaced by `stop` once the child runs).
+  let stop = () => process.exit(130)
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => stop())
   await freePort(mode, port)
   const child =
     mode === 'prod'
       ? spawn('node', ['scripts/e2e-server.mjs'], { cwd: root, stdio: 'inherit', env: { ...process.env, PORT: String(port) } })
       : spawn(resolve(root, 'node_modules/.bin/nuxt'), ['dev', '--port', String(port)], { cwd: root, stdio: 'inherit', env: { ...process.env, E2E_NOTION_STUB: '1' } })
-  const stop = () => child.kill('SIGTERM')
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, stop)
+  stop = () => child.kill('SIGTERM')
   child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)))
   for (let i = 0; i < 1200; i++) {
     try {
