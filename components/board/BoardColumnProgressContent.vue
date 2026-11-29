@@ -79,6 +79,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue';
 import { navigateTo } from 'nuxt/app';
+import { boardBasePath } from '~/composables/useBoardPlace';
 import { useI18n } from 'vue-i18n';
 import type { Task } from '~/types/task';
 import type { DragState } from '~/composables/useBoardDragState';
@@ -151,7 +152,7 @@ const openAdHocTaskCreation = () => {
   if (import.meta.dev) {
     console.log('[BoardColumnProgress] Opening ad-hoc task creation');
   }
-  navigateTo({ path: "/tasks/add", query: { mode: "adhoc" } });
+  navigateTo({ path: `${boardBasePath()}/add`, query: { mode: "adhoc" } });
 };
 
 // No-ops for column hover interactions (handled at parent level)

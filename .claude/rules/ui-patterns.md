@@ -33,7 +33,7 @@ Profile: `.claude/issue-workflow.md` "Pattern check".
 
 ## Doc block
 
-- Include `@component` / `@kind` (primitive, component, compound, block) / `@category` (one of the seven in `scripts/ui-manifest.mjs`) / `@description` / `@usage` / `@avoid` / `@responsibility` header doc block; the manifest behind `npm run ui:find` and `/ui` is derived from them on every run, nothing to regenerate or commit (`npm run ui:manifest` prints it); terms in `GLOSSARY.md`
+Every component's header doc block (`@component`, `@kind`, `@category`, `@description`, `@usage`, `@avoid`, `@responsibility`): allowed `@kind` / `@category` values are in `scripts/ui-manifest.mjs`, checked by `tests/config/component-conventions.test.ts`; the manifest behind `npm run ui:find` and `/ui` is derived on every run (nothing to regenerate or commit); terms in `GLOSSARY.md`.
 
 ## Component names carry the folder (#481)
 

@@ -195,6 +195,13 @@ const body = computed(() => buildIssueBody(issueInput()))
 const preview = computed(() => previewLines(issueInput()))
 /** Present token: send through Rust. Anything else: the relay, or the prefilled link when there is no relay. */
 const canSend = computed(() => tokenState.value === 'present')
+/**
+ * How the report leaves (ADR 010, ADR 007 amendment #280): `token` = the owner's token (the `gh` login after the opt-in
+ * marker `developer-feedback` in the app config dir, else a Keychain token stored earlier), sent by Rust's
+ * `github_request` only; `relay` = everyone else, `POST /api/feedback` (`lib/feedbackRelay.ts` →
+ * `server/utils/feedbackRelay.ts`, server-side `FEEDBACK_GITHUB_TOKEN`); `browser` = the prefilled GitHub link, the
+ * fallback. E2E answers the relay with `tests/e2e/helpers/feedbackRelay.ts`, never a real one.
+ */
 const sendRoute = computed<SendRoute>(() => {
   if (canSend.value) return 'token'
   // A refused token is the owner's or a collaborator's to repair: their note and the link to GitHub-Zugriff stay true.
