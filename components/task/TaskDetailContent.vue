@@ -8,7 +8,7 @@
 @responsibility
 - Display task properties as labelled cells (the row is shared with the add form, #161), the note, and custom fields
 - Every property is a row in a stable position; unset Thema/Aktivität show the empty "Auswählen" state (#161)
-- One fixed frame with tabs (#870, user, 2026-11-26: layout C replaces the one grid as tall as its content of #846, because only a fixed frame gives a controlled height; the footer line of #846 stays): the title row first (title, task menu, close button, at the same place in every state), the label "Spontan" when the task is ad-hoc work, the planned-days line or the carried-over question under the title, then the tabs (`UTabs` link, "Switch a view in a page" inside the sheet) and the footer line (TaskDetailMetadata) under every tab. "Details": the standard properties as a two-column grid (`.task-detail-grid`: Status, Heute / Thema, Aktivität / Priorität, Timebox / time spent; the DOM order is the shown order). "Notiz": the note alone (TaskDetailNotes, no label of its own); its tab carries a small mark when the task has a note (a note is not counted), with "vorhanden" for assistive tech; a source that owns the text shows the tab only when there is a note. "Eigenschaften": the board's extra properties in the same grid (TaskDetailCustomFields), the tab shows their count; no tab on a board without them. The sheet opens on Details every time (the tab is local state, reset with the task); a tab that goes away while open hands over to Details. Desktop sheet (`TaskMorphShell`): the frame is fixed, the open tab's body takes what the title block, the tabs and the footer line leave and is the one scroll area. A body longer than the frame shows a soft shadow at the edge that continues (`.task-scroll-cue`, #871). Drawer: one scrolling page, the tab list sticks to the top of it so Details is one tap away from a long note (#871), the grid in one column, and the body keeps a minimum height (`min-h-96`: the seven rows of Details with the body's padding) so a shorter tab does not lower the drawer. The inactive tabs are not mounted: an open editor ends by its blur when the tab is left, as it does for any click outside
+- One fixed frame with tabs (#870, user, 2026-11-26: layout C replaces the one grid as tall as its content of #846, because only a fixed frame gives a controlled height; the footer line of #846 stays): the title row first (title, task menu, close button, at the same place in every state), the planned-days line or the carried-over question under the title, then the tabs (`UTabs` link, "Switch a view in a page" inside the sheet) and the footer line (TaskDetailMetadata: source, creation date and, for ad-hoc work, its badge, #886: not under the title, so the title block stays the same height) under every tab. "Details": the standard properties as a two-column grid (`.task-detail-grid`: Status, Heute / Thema, Aktivität / Priorität, Timebox / time spent; the DOM order is the shown order). "Notiz": the note alone (TaskDetailNotes, no label of its own); its tab carries a small mark when the task has a note (a note is not counted), with "vorhanden" for assistive tech; a source that owns the text shows the tab only when there is a note. "Eigenschaften": the board's extra properties in the same grid (TaskDetailCustomFields), the tab shows their count; no tab on a board without them. The sheet opens on Details every time (the tab is local state, reset with the task); a tab that goes away while open hands over to Details. Desktop sheet (`TaskMorphShell`): the frame is fixed, the open tab's body takes what the title block, the tabs and the footer line leave and is the one scroll area. A body longer than the frame shows a soft shadow at the edge that continues (`.task-scroll-cue`, #871). Drawer: one scrolling page, the tab list sticks to the top of it so Details is one tap away from a long note (#871), the grid in one column, and the body keeps a minimum height (`min-h-96`: the seven rows of Details with the body's padding) so a shorter tab does not lower the drawer. The inactive tabs are not mounted: an open editor ends by its blur when the tab is left, as it does for any click outside
 - Provide formatted display of all task metadata
 - Task menu (#705, TaskSheetMenu; reverses #244's bottom row): open in source, move to source, "Kam spontan dazu" (checked entry), "ID kopieren" and Delete behind one ⋯ button in the title row. Desktop: left of the shell's close button (`inset-e-14 top-4`); drawer: beside the title. It follows the title in the DOM, so the tab order is close, title, menu. The id is shown nowhere: `copyId` copies it and confirms with a toast, a failure reports through `useErrorHandler` (`copy_id`)
 - Render error state when task not found
@@ -19,7 +19,7 @@
 - Host the carried-over triage block and line (#99), both under the title (#846); a status change that ends the nudge closes the block and opens the line in place over `--duration-slow` (#610)
 - Status cell: four choices, Offen, Jetzt, Wartet, Erledigt (#795: "Nicht geplant" is no status, #359 is reversed). The cell "Heute" beside it holds the switch "Für heute eingeplant"
   (`useTaskStatusActions.togglePlanned`, epic #374): on a Jetzt task it is on and fixed with the hint "Jetzt gehört immer zu heute."; a done task has "Erledigt am" in that cell
-  (the marker plays no part there). Ad-hoc work (#796) is no row and no switch: the label under the title shows it, the task menu sets and clears it (#846)
+  (the marker plays no part there). Ad-hoc work (#796) is no row and no switch: the badge in the footer line shows it, the task menu sets and clears it (#846)
 - Guard against drift (#161, kd#4): the always-visible standard cells are Status, Heute (#795, not on a done task), Thema, Aktivität, Priorität, Timebox,
   time spent (visible label "Aufgewendet", the control keeps "Aufgewendete Zeit"); no per-row icons, no dividers, and no hairline but the tabs' underline in the sheet. Seven cells leave the one beside the time spent empty (accepted, #846)
 - Done day (kd#131, agent-decided): a done task has "Erledigt am" in the cell of Heute, so no other cell moves
@@ -63,10 +63,6 @@
             @save="(val) => handleTitleSave(val as string)"
             @cancel="isSmallerStep = false"
           />
-          <!-- Ad-hoc work (#846): a label, set and cleared in the task menu -->
-          <p v-if="task.isUnplanned === true" class="mt-1" data-testid="task-adhoc-label">
-            <UBadge color="neutral" variant="subtle" icon="i-ph-lightning">{{ t('task.detail.adhocBadge') }}</UBadge>
-          </p>
           <p v-if="isSmallerStep" :id="smallerHintId" class="mt-1 text-body text-muted" data-testid="carry-over-smaller-hint">
             {{ t('task.carryOver.smallerHint') }}
           </p>
@@ -361,6 +357,7 @@
       :source="taskSource"
       :icon="sourceMetaOf(task.source).icon"
       :created-at="formatDate(task.createdAt)"
+      :adhoc="task.isUnplanned === true"
     />
 
     </div>

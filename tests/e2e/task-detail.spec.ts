@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { seedLocalBoard, type SeedTask } from './helpers/seed';
+import { carriedOverDays, seedLocalBoard, type SeedTask } from './helpers/seed';
 import { settleAnimations } from './helpers/settle';
 import { openTaskMenu, taskMenu, taskMenuItem } from './helpers/taskMenu';
 
@@ -454,7 +454,31 @@ test.describe('Task Detail View', () => {
     for (let i = 2; i < rows.length; i += 2) expect.soft(rows[i].top - rows[i - 2].bottom, `rows of cells ${i - 2} and ${i} keep a gap`).toBeGreaterThanOrEqual(4);
   });
 
-  test('the sheet holds the switch "Für heute eingeplant", the task menu the checked entry "Ad-hoc/Ungeplant" with its label under the title: each writes the task, the status stays (#795, #846)', async ({ page, baseURL }) => {
+  test('an ad-hoc task keeps the Details body without a scroll and the sheet 16 px from every window edge (#886)', async ({ page, context, baseURL }) => {
+    // The worst case of the issue: an ad-hoc task that was carried over for days, so the title block shows its line too
+    await seedLocalBoard(context, mockTasks as SeedTask[], { 'test-task-7': carriedOverDays(6) });
+    await page.goto(`${baseURL}/tasks/test-task-7`);
+    await taskMenu(page).click();
+    await page.getByRole('menuitemcheckbox', { name: 'Ad-hoc/Ungeplant' }).click();
+    await page.keyboard.press('Escape');
+    await settleAnimations(page);
+    await expect(page.getByTestId('carry-over-line')).toBeVisible();
+    await expect(page.getByTestId('task-metadata').getByTestId('task-adhoc-label')).toBeVisible();
+    await expect(page.getByTestId('task-detail-header').getByTestId('task-adhoc-label')).toHaveCount(0);
+    const scrolls = await page.locator('.task-scroll-cue[data-state="active"]').evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+    expect(scrolls, 'Details body does not scroll for an ad-hoc task').toBe(false);
+    for (const size of [{ width: 1280, height: 800 }, { width: 1280, height: 560 }]) {
+      await page.setViewportSize(size);
+      await settleAnimations(page);
+      const box = (await page.locator('.task-morph-panel').boundingBox())!;
+      expect(box.x, `left at ${size.height}`).toBeGreaterThanOrEqual(16);
+      expect(box.y, `top at ${size.height}`).toBeGreaterThanOrEqual(16);
+      expect(size.width - (box.x + box.width), `right at ${size.height}`).toBeGreaterThanOrEqual(16);
+      expect(size.height - (box.y + box.height), `bottom at ${size.height}`).toBeGreaterThanOrEqual(16);
+    }
+  });
+
+  test('the sheet holds the switch "Für heute eingeplant", the task menu the checked entry "Ad-hoc/Ungeplant" with its badge in the footer line: each writes the task, the status stays (#795, #846)', async ({ page, baseURL }) => {
     await page.goto(`${baseURL}/tasks/test-task-7`);
     const stored = () => page.evaluate(() => {
       const tasks = (JSON.parse(localStorage.getItem('tasks-store') ?? '{}') as { tasks?: Array<{ id: string; status: number; notPlanned?: boolean; isUnplanned?: boolean }> }).tasks ?? [];
@@ -462,7 +486,7 @@ test.describe('Task Detail View', () => {
       return found ? { status: found.status, notPlanned: found.notPlanned, isUnplanned: found.isUnplanned } : null;
     });
     const planned = page.getByRole('switch', { name: 'Für heute eingeplant' });
-    // Ad-hoc work is no switch of the sheet any more (#846): a label under the title, set and cleared in the task menu
+    // Ad-hoc work is no switch of the sheet any more (#846): a badge in the footer line, set and cleared in the task menu
     await expect(page.getByRole('switch', { name: 'Ad-hoc/Ungeplant' })).toHaveCount(0);
     const adHocLabel = page.getByTestId('task-adhoc-label');
     await expect(adHocLabel).toHaveCount(0);
@@ -479,7 +503,7 @@ test.describe('Task Detail View', () => {
     await expect(planned).toBeChecked();
     await expect.poll(stored).toMatchObject({ status: 2, notPlanned: undefined });
 
-    // The ad-hoc mark is a checked entry of the task menu; the menu stays open and the label under the title follows at once
+    // The ad-hoc mark is a checked entry of the task menu; the menu stays open and the badge in the footer line follows at once
     // measured inside the sheet (by its class: the open menu hides the sheet from the accessibility tree): a sheet that grows at the window's bottom edge moves up as a whole
     const titleTop = async () => (await page.getByTestId('task-detail-header').locator('[data-inline-editable]').boundingBox())!.y - (await page.locator('.task-morph-panel').boundingBox())!.y;
     const before = await titleTop();
@@ -489,6 +513,7 @@ test.describe('Task Detail View', () => {
     await adHoc.click();
     await expect(adHoc).toHaveAttribute('aria-checked', 'true');
     await expect(adHocLabel).toHaveText('Ad-hoc');
+    await expect(page.getByTestId('task-metadata').getByTestId('task-adhoc-label')).toBeVisible();
     await expect.poll(stored).toMatchObject({ isUnplanned: true });
     // The title row stays where it is, with or without the label
     await settleAnimations(page);
