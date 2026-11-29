@@ -1196,15 +1196,16 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
       // the holder ends once the hook says it waits: a fixed delay raced the hook under machine load (#928). Once only: the
       // lock that exists after that is the hook's own and must stay until the hook releases it.
       let released = false
-      const result = await t.runAsync({ E2E_GATE_LOCK_WAIT_SECONDS: '30' }, (stderr) => {
+      // a wait well below the test's timeout: a missed release ends in GATE BUSY and fails on the assertions, not on a timeout
+      const result = await t.runAsync({ E2E_GATE_LOCK_WAIT_SECONDS: '10' }, (stderr) => {
         if (released || !stderr.includes('waiting up to')) return
         released = true
         rmSync(t.lockDir, { recursive: true, force: true })
       })
-      expect(released).toBe(true)
-      expect(existsSync(t.lockDir), 'the hook released its own lock').toBe(false)
       expect(result.status, result.stderr).toBe(0)
-      expect(result.stderr).toContain('waiting up to 30 s for the running E2E gate (PR #55')
+      expect(released, result.stderr).toBe(true)
+      expect(existsSync(t.lockDir), `the hook released its own lock\n${result.stderr}`).toBe(false)
+      expect(result.stderr).toContain('waiting up to 10 s for the running E2E gate (PR #55')
       expect(t.npmCalls()).toHaveLength(1)
     } finally {
       holder.kill()
