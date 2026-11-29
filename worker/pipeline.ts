@@ -7,7 +7,7 @@
  * pass the app, so they carry no CSP.
  */
 import { buildCsp, withSecurityHeaders } from './csp'
-import { handle, type AppHandler, type GateEnv } from './gate'
+import { FEEDBACK_PATH, handle, type AppHandler, type GateEnv } from './gate'
 import { guard } from './guards'
 import { withAssetHeaders } from './public-assets'
 import { publicFile } from './public-files'
@@ -18,9 +18,19 @@ export type WorkerEnv = GateEnv
 const WORKERS_DEV_HOST = 'kando.julius-wuestefeld.workers.dev'
 const CANONICAL_HOST = 'kan-do.julius-wuestefeld.de'
 
+/**
+ * The relay on workers.dev (#921): installed desktop versions (up to 0.23.0) post feedback to the workers.dev host, and
+ * a CORS preflight must not be redirected, so a 301 there is a network error in their webview. `POST` and its `OPTIONS`
+ * preflight of exactly `/api/feedback` stay on this host; remove once no installed version older than 0.24 remains.
+ */
+function isLegacyRelayRequest(request: Request, url: URL): boolean {
+  return url.pathname === FEEDBACK_PATH && (request.method === 'POST' || request.method === 'OPTIONS')
+}
+
 function canonicalRedirect(request: Request): Response | null {
   const url = new URL(request.url)
   if (url.hostname !== WORKERS_DEV_HOST) return null
+  if (isLegacyRelayRequest(request, url)) return null
   url.hostname = CANONICAL_HOST
   return new Response(null, { status: 301, headers: { Location: url.href } })
 }
