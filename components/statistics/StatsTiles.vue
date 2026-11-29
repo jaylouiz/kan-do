@@ -163,7 +163,12 @@ const isOpen = (n: TileNumber): boolean => open.value === n && toggleable(n)
 const questionOrder = computed<QuestionNumber[]>(() => (props.review.state === 'empty' ? [] : [2, 3, 4]))
 
 const glide = useTileGlide()
-onBeforeUnmount(cancelTileGlide)
+/** The pending end of `keepToggleInView` (its fallback timer and `animationend` listener); torn down on unmount so no callback runs after teardown (#936). */
+let stopKeepInView: (() => void) | null = null
+onBeforeUnmount(() => {
+  cancelTileGlide()
+  stopKeepInView?.()
+})
 
 function toggle(n: TileNumber) {
   const opening = open.value !== n
@@ -184,10 +189,12 @@ function keepToggleInView(n: TileNumber) {
   void nextTick(scroll)
   const el = root.value
   if (!el) return
-  const done = () => { el.removeEventListener('animationend', onEnd); window.clearTimeout(timer) }
+  stopKeepInView?.()
+  const done = () => { el.removeEventListener('animationend', onEnd); window.clearTimeout(timer); if (stopKeepInView === done) stopKeepInView = null }
   const onEnd = () => { done(); scroll() }
   const timer = window.setTimeout(done, 1000)
   el.addEventListener('animationend', onEnd)
+  stopKeepInView = done
 }
 
 const byItems = computed(() => [
