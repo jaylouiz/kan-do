@@ -1193,10 +1193,16 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     const t = setup()
     const holder = holdLock(t.lockDir)
     try {
-      // the holder ends once the hook says it waits: a fixed delay raced the hook under machine load (#928)
+      // the holder ends once the hook says it waits: a fixed delay raced the hook under machine load (#928). Once only: the
+      // lock that exists after that is the hook's own and must stay until the hook releases it.
+      let released = false
       const result = await t.runAsync({ E2E_GATE_LOCK_WAIT_SECONDS: '30' }, (stderr) => {
-        if (stderr.includes('waiting up to') && existsSync(t.lockDir)) rmSync(t.lockDir, { recursive: true, force: true })
+        if (released || !stderr.includes('waiting up to')) return
+        released = true
+        rmSync(t.lockDir, { recursive: true, force: true })
       })
+      expect(released).toBe(true)
+      expect(existsSync(t.lockDir), 'the hook released its own lock').toBe(false)
       expect(result.status, result.stderr).toBe(0)
       expect(result.stderr).toContain('waiting up to 30 s for the running E2E gate (PR #55')
       expect(t.npmCalls()).toHaveLength(1)
