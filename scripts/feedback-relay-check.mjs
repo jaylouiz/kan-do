@@ -14,7 +14,8 @@
 // Plain Node, no dependency: the workflow runs it without `npm ci`.
 import { fileURLToPath } from 'node:url'
 
-export const RELAY_URL_DEFAULT = 'https://kando.julius-wuestefeld.workers.dev/api/feedback'
+// The custom domain: the Worker answers every request on its workers.dev host with a 301 to it (worker/pipeline.ts, #118), so a probe there never reaches the relay (#916).
+export const RELAY_URL_DEFAULT = 'https://kan-do.julius-wuestefeld.de/api/feedback'
 export const PROBE_BODY = '{}'
 export const ATTEMPTS = 3
 export const EXIT = { configured: 0, missing: 1, inconclusive: 2 }

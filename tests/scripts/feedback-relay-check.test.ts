@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest'
-import { ATTEMPTS, EXIT, PROBE_BODY, checkRelay, classify, describe as describeResult } from '../../scripts/feedback-relay-check.mjs'
+import { ATTEMPTS, EXIT, PROBE_BODY, RELAY_URL_DEFAULT, checkRelay, classify, describe as describeResult } from '../../scripts/feedback-relay-check.mjs'
 
 /** #852: the probe that finds a Worker without FEEDBACK_GITHUB_TOKEN. `fetch` is a stub; nothing leaves the test. */
 
@@ -66,5 +66,9 @@ describe('scripts/feedback-relay-check.mjs', () => {
     expect(describeResult(URL_, { state: 'missing', status: 503 })).toContain('FEEDBACK_GITHUB_TOKEN')
     expect(describeResult(`${URL_}?x=1`, { state: 'inconclusive', status: 401 })).toBe('feedback relay: inconclusive (relay.example answered 401 to the empty probe)')
     expect(describeResult(URL_, { state: 'inconclusive', status: 0 })).toContain('answered nothing')
+  })
+
+  it('probes the custom domain: the workers.dev host answers 301 to it and never reaches the relay (#916)', () => {
+    expect(new URL(RELAY_URL_DEFAULT).host).toBe('kan-do.julius-wuestefeld.de')
   })
 })
