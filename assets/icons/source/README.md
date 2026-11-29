@@ -1,6 +1,6 @@
 # Source marks (#904)
 
-Monochrome (`currentColor`) marks of the connected apps, bundled as the Nuxt Icon collection `kd-source` (`i-kd-source-notion`, `i-kd-source-todoist`, `i-kd-source-reminders`).
+Monochrome (`currentColor`) marks of the connected apps, bundled as the Nuxt Icon collection `kdsource` (`i-kdsource-notion`, `i-kdsource-todoist`, `i-kdsource-reminders`).
 
 - `notion.svg`, `todoist.svg`: paths from [simple-icons](https://github.com/simple-icons/simple-icons) (CC0 1.0), unaltered apart from `currentColor`.
 - `reminders.svg`: our own generic dot-list drawing; not Apple's app icon.
