@@ -20,10 +20,10 @@ const sites = (): string[] => {
   for (const file of files) {
     const source = read(file)
     const css = file.endsWith('.vue')
-      ? [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1]).join('\n')
+      ? [...source.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map((m) => m[1] ?? '').join('\n')
       : source
     for (const rule of stripComments(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-      if (/cursor:\s*pointer\b/.test(rule[2])) found.push(`${file} :: ${rule[1].trim().replace(/\s+/g, ' ')}`)
+      if (/cursor:\s*pointer\b/.test(rule[2] ?? '')) found.push(`${file} :: ${(rule[1] ?? '').trim().replace(/\s+/g, ' ')}`)
     }
   }
   return found
