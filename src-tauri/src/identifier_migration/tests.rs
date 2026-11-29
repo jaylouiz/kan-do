@@ -466,7 +466,7 @@ fn a_debug_build_stays_on_the_legacy_folder_while_the_release_has_not_finished_o
     let t = Support::new();
     t.seed_default_install();
     // Every state that is not a finished data step: the legacy folder is used and neither folder is written.
-    let mut check = |label: &str| {
+    let check = |label: &str| {
         let (old_before, new_before) = (snapshot(&t.old), snapshot(&t.new));
         let dirs = run_gated(true, PRODUCTION_IDENTIFIER, &t.new, &t.new, || panic!("no Keychain in a debug build"));
         assert_eq!(dirs.default_folder, t.old, "{label}: the copy is not authoritative");

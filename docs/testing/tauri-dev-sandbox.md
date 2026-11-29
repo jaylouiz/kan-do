@@ -76,7 +76,7 @@ A fresh sandbox `HOME` is a first run: the data file is missing (`needsInit`), t
 node scripts/sandbox-data.mjs "$SANDBOX/Library/Application Support/io.github.jaylouiz.kan-do.sandbox-$PORT"
 ```
 
-It writes `kan-do-data.json` (envelope with `board-store`, `tasks-store`, `settings-store`) and a `data-location.json` pointing at that folder, so the load finds a valid file and a saved pointer: no welcome page, no import, no legacy migration. The Rust side then logs what it does with the Jetzt task; read `$SANDBOX/Library/Logs/io.github.jaylouiz.kan-do.sandbox-$PORT/kan-do.log`, e.g. `overlay: sync (enabled true, task true)`, `overlay: window created`, `overlay: would show (sandbox run, not shown)` (the pill is never shown in a sandbox run). For another board shape, edit the script's task list or copy a `kan-do-data.json` a real desktop session wrote (the "Seeding a legacy folder" recipe above shows both files).
+It writes `kan-do-data.json` (envelope with `board-store`, `tasks-store`, `settings-store`) and a `data-location.json` pointing at that folder, so the load finds a valid file and a saved pointer: no welcome page, no import, no legacy migration. The Rust side then logs what it does with the Jetzt task; read `$SANDBOX/Library/Logs/io.github.jaylouiz.kan-do.sandbox-$PORT/kan-do.log`, e.g. `overlay: sync (enabled true, task true)`, `overlay: window created`, `overlay: would show (sandbox run, not shown)` (a sandbox run never shows the pill, unless it is captured: "Capturing the pill"). For another board shape, edit the script's task list or copy a `kan-do-data.json` a real desktop session wrote (the "Seeding a legacy folder" recipe above shows both files).
 
 ## Capturing the window (only when a picture is needed)
 
@@ -99,6 +99,14 @@ Capture gotchas (a demo-board shot):
 - The `alwaysOnBottom`/unfocused window gets the small inactive-window shadow, so its capture is smaller (2624x2024 instead of 2752x2168) than a key window's: compare sizes only between captures made the same way.
 
 Never `screencapture` without `-l <id>` (or `-R` for a region you know is yours), and never ask the window to come forward.
+
+### Capturing the pill (#905)
+
+The floating Now window is always on top, so it is never shown in a sandbox run. `KANDO_SANDBOX_PILL_CAPTURE=1` next to `KANDO_SANDBOX_BACKGROUND=1` (debug builds only) puts it on screen *below* every normal window instead (level -1, `orderFrontRegardless`: no activation, never key; the log says `overlay: on screen behind every window (sandbox capture)`). Keep the main window invisible (step 2 unchanged), find your PID and the 280 x 42 window id as above, then `screencapture -x -o -l <id> <file>` (`-o`: no shadow; 560 x 84 px). Scroll bar style matters for the page: append `-- -AppleShowScrollBars Always` (classic bars, a Mac with a mouse) or `WhenScrolling` to the `cargo tauri dev` call. A cut-out is read with pixels, not cropped: `sips --cropOffset` is silently ignored.
+
+## Checking the `tauri dev` output (#933)
+
+`npm run desktop:check -- --port <free port>` runs this recipe unattended (own dev server, a Jetzt task, invisible windows), stops its own processes when the pill is ready and fails on a compiler warning, a `[WARN]`/`[ERROR]` log line, a panic, a forwarded browser error or Vite discovering dependencies at runtime; known-harmless lines are listed with their reason in `scripts/tauri-dev-check.mjs` (`ALLOWED`). Run it after a change under `src-tauri/`, to plugins or to `nuxt.config.ts`.
 
 ## Stopping only your own process
 
@@ -129,4 +137,4 @@ Run for #623 (macOS, Tauri 2.12; the recipe then still used the identifier `com.
 
 Run once for #256 (macOS): the app started under `HOME=<tmp>` with `Library/Logs/com.julius.kan-do.sandbox` and `Library/Caches/com.julius.kan-do.sandbox` created in the sandbox; shasums of every file in `~/Library/Application Support/com.julius.kan-do` (including `data-location.json`) were identical before and after.
 
-Run once for #457 (macOS): `scripts/sandbox-data.mjs` wrote the sandbox folder, the invisible window loaded the board (no welcome page) and the log showed `overlay: sync (enabled true, task true)`, `overlay: window created`, `overlay: pill ready (task true)`, `overlay: would show (sandbox run, not shown)`, plus `data step not needed` and `Keychain step skipped`; the real folders' shasums were unchanged. Not checked: a picture of the pill (it is never shown in a sandbox run).
+Run once for #457 (macOS): `scripts/sandbox-data.mjs` wrote the sandbox folder, the invisible window loaded the board (no welcome page) and the log showed `overlay: sync (enabled true, task true)`, `overlay: window created`, `overlay: pill ready (task true)`, `overlay: would show (sandbox run, not shown)`, plus `data step not needed` and `Keychain step skipped`; the real folders' shasums were unchanged. A picture of the pill: "Capturing the pill" (#905).
