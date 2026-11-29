@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { ALLOWED, problems, strip } from '../../scripts/tauri-dev-check.mjs'
+import { ALLOWED, changedFiles, lineSplitter, problems, strip } from '../../scripts/tauri-dev-check.mjs'
 
 /** #933: the line classifier of `npm run desktop:check`. The lines are the user's `npm run tauri:dev` terminal (v0.23.0). */
 
@@ -51,5 +51,26 @@ describe('scripts/tauri-dev-check.mjs', () => {
 
   it('reads the output without colour codes, a carriage return as a line break', () => {
     expect(strip('\u001b[1m\u001b[33mwarning\u001b[0m: x\rnext')).toBe('warning: x\nnext')
+  })
+
+  it('keeps each stream\'s unfinished line to itself: interleaved chunks never glue two processes\' lines (review of #935)', () => {
+    const lines: string[] = []
+    const devServer = lineSplitter(line => lines.push(line))
+    const cargo = lineSplitter(line => lines.push(line))
+    devServer.take('  config 287ms · modu')
+    cargo.take('warning: function `x` is never used\n')
+    devServer.take('les 291ms\n')
+    cargo.take('     Running `target/debug/app`')
+    devServer.flush()
+    cargo.flush()
+    expect(lines).toEqual(['warning: function `x` is never used', '  config 287ms · modules 291ms', '     Running `target/debug/app`'])
+    expect(problems(lines)).toEqual(['warning: function `x` is never used'])
+  })
+
+  it('names the real data files that changed, appeared or went between two fingerprints', () => {
+    const before = new Map([['/a/kan-do-data.json', '1'], ['/a/backups/x.json', '2']])
+    const after = new Map([['/a/kan-do-data.json', '3'], ['/a/backups/y.json', '4']])
+    expect(changedFiles(before, after)).toEqual(['/a/backups/x.json', '/a/backups/y.json', '/a/kan-do-data.json'])
+    expect(changedFiles(before, new Map(before))).toEqual([])
   })
 })

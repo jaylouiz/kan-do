@@ -10,8 +10,8 @@
  *
  * Sandboxed like docs/testing/tauri-dev-sandbox.md: throwaway HOME, identifier `io.github.jaylouiz.kan-do.sandbox-<port>`,
  * invisible unfocused windows (`KANDO_SANDBOX_BACKGROUND=1`), a Local board with a Jetzt task (`scripts/sandbox-data.mjs`)
- * so the floating Now window is created too. It stops only the process groups it started and fails if the real data
- * folders changed. The run ends when the pill reports it would show, plus a settle time for late lines.
+ * so the floating Now window is created too. It stops only the process groups it started and names any real data
+ * file that changed meanwhile (the installed app saves there; the sandbox cannot). The run ends when the pill reports it would show, plus a settle time for late lines.
  */
 import { spawn, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -53,6 +53,37 @@ const COLOUR = new RegExp(`${ESC}\\[[0-9;?]*[A-Za-z]`, 'g')
 /** The output as the terminal shows it: colour and cursor codes removed, carriage returns as line breaks. */
 export const strip = text => text.replace(COLOUR, '').replace(/\r/g, '\n')
 
+/**
+ * Splits one stream's chunks into lines (colour codes stripped). Each stream gets its own splitter: a shared buffer
+ * glued one process's unfinished line onto another's, so a `warning:` lost its match (review of #935).
+ * @param {(line: string) => void} onLine
+ */
+export function lineSplitter(onLine) {
+  let pending = ''
+  return {
+    /** @param {Buffer | string} chunk */
+    take(chunk) {
+      const parts = (pending + strip(String(chunk))).split('\n')
+      pending = parts.pop() ?? ''
+      for (const line of parts) if (line.trim()) onLine(line)
+    },
+    flush() {
+      if (pending.trim()) onLine(pending)
+      pending = ''
+    },
+  }
+}
+
+/**
+ * Paths whose hash differs between two fingerprints (`path -> hash`), or that exist in only one; sorted.
+ * @param {Map<string, string>} before
+ * @param {Map<string, string>} after
+ */
+export function changedFiles(before, after) {
+  const paths = new Set([...before.keys(), ...after.keys()])
+  return [...paths].filter(path => before.get(path) !== after.get(path)).sort()
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const flag = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
@@ -65,7 +96,7 @@ async function main() {
   }
 
   function fingerprint() {
-    const out = []
+    const out = new Map()
     for (const id of ['io.github.jaylouiz.kan-do', 'com.julius.kan-do']) {
       const walk = (dir) => {
         if (!existsSync(dir)) return
@@ -73,12 +104,12 @@ async function main() {
           const path = join(dir, name)
           const stat = statSync(path)
           if (stat.isDirectory()) walk(path)
-          else out.push(`${path} ${createHash('sha1').update(readFileSync(path)).digest('hex')}`)
+          else out.set(path, createHash('sha1').update(readFileSync(path)).digest('hex'))
         }
       }
       walk(join(homedir(), 'Library/Application Support', id))
     }
-    return out.sort().join('\n')
+    return out
   }
 
   function portBusy() {
@@ -100,18 +131,15 @@ async function main() {
 
   const logPath = join(sandbox, 'output.log')
   const lines = []
-  let pending = ''
+  const splitters = []
   const children = []
   function start(cmd, argv, env) {
     const child = spawn(cmd, argv, { cwd: root, env: { ...process.env, ...env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    const take = (chunk) => {
-      const text = pending + strip(chunk.toString())
-      const parts = text.split('\n')
-      pending = parts.pop() ?? ''
-      for (const line of parts) if (line.trim()) { lines.push(line); onLine(line) }
+    for (const stream of [child.stdout, child.stderr]) {
+      const splitter = lineSplitter((line) => { lines.push(line); onLine(line) })
+      splitters.push(splitter)
+      stream.on('data', chunk => splitter.take(chunk))
     }
-    child.stdout.on('data', take)
-    child.stderr.on('data', take)
     children.push(child)
     return child
   }
@@ -139,8 +167,8 @@ async function main() {
       '--config', JSON.stringify({ identifier, build: { devUrl: `http://localhost:${port}`, beforeDevCommand: '' } }),
       '--config', join(sandbox, 'window.json'),
       '--', '--', '-AppleShowScrollBars', 'WhenScrolling',
-    ], { HOME: sandbox, CARGO_HOME: join(realHome, '.cargo'), RUSTUP_HOME: join(realHome, '.rustup'), KANDO_SANDBOX_BACKGROUND: '1' })
-    await waitFor(/Running `target\/debug\/app/, buildMinutes * 60_000, 'the Rust build')
+    ], { HOME: sandbox, CARGO_HOME: join(realHome, '.cargo'), RUSTUP_HOME: join(realHome, '.rustup'), KANDO_SANDBOX_BACKGROUND: '1', KANDO_SANDBOX_PILL_CAPTURE: '' })
+    await waitFor(/Running `[^`]*target\/debug\/app/, buildMinutes * 60_000, 'the Rust build')
     await waitFor(/overlay: would show \(sandbox run, not shown\)/, 120_000, 'the floating Now window to get ready')
     await new Promise(r => setTimeout(r, settleSeconds * 1000))
   } catch (error) {
@@ -148,16 +176,18 @@ async function main() {
   } finally {
     await stopAll()
   }
-  if (pending.trim()) lines.push(pending)
+  for (const splitter of splitters) splitter.flush()
   writeFileSync(logPath, lines.join('\n') + '\n')
 
   const found = problems(lines)
-  const touched = fingerprint() !== before
-  if (touched) console.error('the real data folders changed during the run: stop and look (this must never happen)')
+  // The sandbox HOME cannot reach the real folders; the installed app (running beside the check) saves there. A change
+  // is reported for a look, not counted as a failure (review of #935: a save of the user's app read as a leak)
+  const changed = changedFiles(before, fingerprint())
+  if (changed.length) console.log(`note: real data files changed during the run (the installed app saves there; the sandbox HOME cannot reach them): ${changed.join(', ')}`)
   if (failure) console.error(`desktop check: ${failure}`)
   for (const line of found) console.error(`problem: ${line}`)
   console.log(`desktop check: ${lines.length} lines, ${found.length} problem(s)${failure ? ', run incomplete' : ''}; full output: ${logPath}`)
-  process.exit(touched || failure || found.length ? 1 : 0)
+  process.exit(failure || found.length ? 1 : 0)
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main()
