@@ -1,7 +1,6 @@
 // @vitest-environment node
 /** Argument, port and worktree-ownership handling of `scripts/screenshot-server.mjs` (#932). */
 import { describe, expect, it } from 'vitest'
-// @ts-expect-error plain .mjs without types
 import { isInside, parseArgs } from '../../scripts/screenshot-server.mjs'
 
 describe('parseArgs', () => {
