@@ -29,7 +29,7 @@ const isPublicCloud = process.env.NITRO_PRESET === 'cloudflare_module'
 const PUBLIC_CLOUD_IGNORED_ROUTES = ['api/notion/**', 'api/config/notion-key.ts', 'api/dev/**', 'middleware/notion-stub-failure.ts']
 /** Production relay route; its host is also in the desktop CSP `connect-src` (ADR 012). */
 // Keep this a quoted string literal: tests/config/tauri-csp.test.ts reads it from this source with a regex.
-const FEEDBACK_RELAY_PRODUCTION_URL = 'https://kando.julius-wuestefeld.workers.dev/api/feedback'
+const FEEDBACK_RELAY_PRODUCTION_URL = 'https://kan-do.julius-wuestefeld.de/api/feedback'
 // The public web instance (ADR 021), the relay's host. Link previews need an absolute image URL; `SITE_URL` overrides
 // it for another host.
 const SITE_URL = (process.env.SITE_URL || new URL(FEEDBACK_RELAY_PRODUCTION_URL).origin).replace(/\/+$/, '')

@@ -42,6 +42,36 @@ describe('canonical redirect: workers.dev → custom domain (#118)', () => {
     expect(res.status).not.toBe(301)
   })
 
+  describe('the feedback relay keeps answering on workers.dev for installed desktop versions (#921)', () => {
+    const relayApp = () => vi.fn(async () => new Response('{}', { status: 201 }))
+    const gated: WorkerEnv = { GATE: 'on', GATE_SECRET: SECRET }
+
+    it.each(['POST', 'OPTIONS'])('%s /api/feedback reaches the relay, without a cookie and without the 301', async (method) => {
+      const relay = relayApp()
+      const body = method === 'POST' ? '{}' : undefined
+      const res = await handleRequest(new Request(`${WORKERS_DEV}/api/feedback`, { method, body, headers: { Origin: 'tauri://localhost' } }), gated, relay, HASHES)
+      expect(res.status).not.toBe(301)
+      expect(res.headers.get('Location')).toBeNull()
+      expect(relay).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      ['GET', '/api/feedback'],
+      ['HEAD', '/api/feedback'],
+      ['POST', '/api/feedback/x'],
+      ['POST', '/api/feedbacks'],
+      ['POST', '/'],
+      ['GET', '/'],
+    ])('%s %s still redirects 301 to the domain', async (method, path) => {
+      const relay = relayApp()
+      const body = method === 'POST' ? '{}' : undefined
+      const res = await handleRequest(new Request(`${WORKERS_DEV}${path}?q=1`, { method, body }), gated, relay, HASHES)
+      expect(res.status).toBe(301)
+      expect(res.headers.get('Location')).toBe(`${DOMAIN}${path}?q=1`)
+      expect(relay).not.toHaveBeenCalled()
+    })
+  })
+
   it('the custom domain itself is not redirected', async () => {
     const res = await run(`${DOMAIN}/tasks`)
     expect(res.status).not.toBe(301)
