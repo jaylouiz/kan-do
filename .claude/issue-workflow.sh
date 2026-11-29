@@ -121,7 +121,7 @@ wf_e2e_selection_check() {
 # Pattern-check record (#586; rule: .claude/rules/ui-patterns.md): valid `Pattern:` lines, and for a `diverged from`
 # line a `Rule candidate:` line (#587). Skipped, never failed, when git cannot say what the diff touches.
 wf_pr_body_check() {
-  grep -q '^E2E-specs:' "$1" || { echo "missing the 'E2E-specs: a b c' line (basenames of the E2E specs you ran)"; return 1; }
+  grep -q '^E2E-specs:' "$1" || { echo "missing the 'E2E-specs: a b c' line (basenames of the E2E specs you ran; exact spelling with the hyphen). There is no 'none' form: the merge gate reads every word as a spec name. A diff with no E2E to run (gate files, docs, tests) names 'smoke', the spec the gate always runs; to see the gate's own selection: gh pr view <pr> --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs (#915)"; return 1; }
   [ "$(grep -c '^E2E-specs:' "$1")" -eq 1 ] || { echo "more than one line starts with 'E2E-specs:': keep one and edit it in place (the merge gate reads every such line as spec names)"; return 1; }
   local base lines bad
   bad=$(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://' | tr ' ' '\n' | grep -Ev '^[A-Za-z0-9_-]*$' | head -1)
@@ -129,7 +129,7 @@ wf_pr_body_check() {
   local root; root=$(git rev-parse --show-toplevel 2>/dev/null)
   if [ -n "$root" ] && [ -d "$root/tests/e2e" ]; then
     for bad in $(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://'); do
-      [ -n "$(find "$root/tests/e2e" -name "$bad.spec.ts" -print -quit)" ] || { echo "the 'E2E-specs:' line names '$bad', but no tests/e2e/**/$bad.spec.ts exists (a name written from memory escaped three PRs, wave 3)"; return 1; }
+      [ -n "$(find "$root/tests/e2e" -name "$bad.spec.ts" -print -quit)" ] || { echo "the 'E2E-specs:' line names '$bad', but no tests/e2e/**/$bad.spec.ts exists (a name written from memory escaped three PRs, wave 3)$([ "$bad" = none ] && echo "; 'none' is not a form: name 'smoke' when the diff has no E2E to run (#915)")"; return 1; }
     done
   fi
   base=$(git merge-base HEAD origin/main 2>/dev/null) || return 0

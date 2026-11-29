@@ -43,3 +43,29 @@ describe('wf_e2e_selection_check (#699)', () => {
     expect(check(['docs/a.md'], 'E2E-specs: smoke\n')).toBeNull()
   })
 })
+
+// #915: `E2E-specs: none` is not a form; the refusal says what to write instead.
+describe('wf_pr_body_check E2E-specs line (#915)', () => {
+  function bodyCheck(body: string): string {
+    const bodyFile = join(tmp, 'body-915.md')
+    writeFileSync(bodyFile, body)
+    try {
+      execFileSync('bash', ['-c', `source .claude/issue-workflow.sh; wf_pr_body_check "${bodyFile}"`], { cwd: root, stdio: 'pipe' })
+      return ''
+    } catch (err) {
+      return String((err as { stdout: Buffer }).stdout)
+    }
+  }
+
+  it("names 'smoke' for the spaced spelling 'E2E specs: none'", () => {
+    const out = bodyCheck('E2E specs: none\n')
+    expect(out).toContain('no \'none\' form')
+    expect(out).toContain('smoke')
+  })
+
+  it("names 'smoke' for 'E2E-specs: none'", () => {
+    const out = bodyCheck('E2E-specs: none\n')
+    expect(out).toContain('no tests/e2e/**/none.spec.ts')
+    expect(out).toContain("name 'smoke'")
+  })
+})
