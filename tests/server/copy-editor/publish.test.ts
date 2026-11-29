@@ -1,9 +1,9 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process'
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { TermEntry } from '~/lib/copy-editor/terms'
 import { run as realRun, type Runner } from '~/server/copy-editor/exec'
 import { branchName, commitBody, publish, type PublishDeps, type PublishStage } from '~/server/copy-editor/publish'
@@ -26,10 +26,16 @@ const terms: TermEntry[] = [{ id: 'src', de: 'Verbindung', en: 'connection', avo
 let remote: string
 let clone: string
 
-beforeEach(() => {
-  remote = tmp('copy-remote-')
+// The fixture (a bare remote and a dirty clone that tracks it) is built once with git and copied for each test: building it
+// per test cost 8 git processes each, which under machine load pushed the file past its timeouts (#928). Each test still
+// gets its own copy, so no git state is shared between tests.
+let template: string
+const buildFixture = (dir: string) => {
+  remote = join(dir, 'remote')
+  mkdirSync(remote)
   git(remote, 'init', '-q', '--bare', '-b', 'main')
-  clone = tmp('copy-clone-')
+  clone = join(dir, 'clone')
+  mkdirSync(clone)
   git(clone, 'init', '-q', '-b', 'main')
   // own identity, repo-local (worktrees share it): publish() commits without env, CI runners have no global one
   git(clone, 'config', 'user.name', 't')
@@ -49,6 +55,25 @@ beforeEach(() => {
   git(clone, 'push', '-q', 'origin', 'main')
   // a dirty checkout and an unrelated branch must stay untouched
   writeFileSync(join(clone, 'i18n/locales/de.json'), json({ ...de, b: 'LOCAL WIP' }))
+}
+
+beforeAll(() => {
+  template = mkdtempSync(join(tmpdir(), 'copy-template-'))
+  buildFixture(template)
+})
+
+afterAll(() => rmSync(template, { recursive: true, force: true }))
+
+beforeEach(() => {
+  const dir = tmp('copy-')
+  cpSync(template, dir, { recursive: true })
+  remote = join(dir, 'remote')
+  clone = join(dir, 'clone')
+  // origin is an absolute path: point the copy at its own remote
+  const config = join(clone, '.git', 'config')
+  const text = readFileSync(config, 'utf8').replaceAll(join(template, 'remote'), remote)
+  expect(text).toContain(`url = ${remote}\n`)
+  writeFileSync(config, text)
 })
 
 afterEach(() => {
@@ -66,7 +91,9 @@ const greenFollowUp = async (ctx: FollowUpContext): Promise<FollowUpOutcome> => 
 const base = (extra: Partial<PublishDeps> = {}) => ({ prepare: passingCheck, check: passingCheck, followUp: greenFollowUp, ...extra })
 const edits = [{ key: 'b', de: 'Zurück zur Liste', en: 'Back to the list' }]
 
-describe('copy editor publish', () => {
+// Each test runs the real publish flow (fetch, worktree, commit, push: about 40 git processes) against its throwaway remote, the
+// point of these tests; 30 s instead of the 15 s default covers that work on a loaded machine (#928).
+describe('copy editor publish', { timeout: 30_000 }, () => {
   it('lands one commit on main with the locale files and the rewritten test, and leaves the checkout alone', async () => {
     const stages: PublishStage[] = []
     const result = await publish({ edits }, { root: clone, run: withGh('https://github.com/o/r/pull/7'), terms, ...base({ onStage: stage => stages.push(stage) }), now: () => new Date(2026, 10, 9, 12, 30, 5) })

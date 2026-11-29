@@ -38,7 +38,9 @@ describe('kando_recorded_roots', () => {
   })
 })
 
-describe('turn snapshot (turn-start.sh, kando_turn_unchanged)', () => {
+// Each test makes a git repo and runs the turn hooks (git status and hashing per snapshot): the real subprocesses under test,
+// so 30 s instead of the 15 s default covers them on a loaded machine (#928).
+describe('turn snapshot (turn-start.sh, kando_turn_unchanged)', { timeout: 30_000 }, () => {
   const TURN_START = resolve(__dirname, '../../.claude/hooks/turn-start.sh')
 
   function repo(): { tmp: string, repo: string } {
