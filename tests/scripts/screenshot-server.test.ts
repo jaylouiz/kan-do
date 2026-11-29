@@ -37,7 +37,11 @@ describe('isInside', () => {
 
 describe('acquireLock', () => {
   const made: string[] = []
-  const dir = () => made[made.push(mkdtempSync(join(tmpdir(), 'shots-lock-'))) - 1]
+  const dir = (): string => {
+    const d = mkdtempSync(join(tmpdir(), 'shots-lock-'))
+    made.push(d)
+    return d
+  }
   afterAll(() => made.forEach((d) => rmSync(d, { recursive: true, force: true })))
   it.each([[''], ['abc']])('treats a lock with content %j as held, not stale', (text) => {
     const d = dir()
