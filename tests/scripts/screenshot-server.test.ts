@@ -1,7 +1,10 @@
 // @vitest-environment node
 /** Argument, port and worktree-ownership handling of `scripts/screenshot-server.mjs` (#932). */
+import { mkdtempSync, existsSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { isInside, parseArgs } from '../../scripts/screenshot-server.mjs'
+import { acquireLock, isInside, parseArgs } from '../../scripts/screenshot-server.mjs'
 
 describe('parseArgs', () => {
   it('accepts a mode and a port', () => {
@@ -29,5 +32,28 @@ describe('isInside', () => {
     expect(isInside('/w/a/sub', '/w/a')).toBe(true)
     expect(isInside('/w/a-2', '/w/a')).toBe(false)
     expect(isInside('', '/w/a')).toBe(false)
+  })
+})
+
+describe('acquireLock', () => {
+  const dir = () => mkdtempSync(join(tmpdir(), 'shots-lock-'))
+  it('refuses a second start on the same port while the first is alive, names its PID', () => {
+    const d = dir()
+    const release = acquireLock(d, 3102)
+    expect(() => acquireLock(d, 3102)).toThrow(new RegExp(`already running.*${process.pid}`))
+    release()
+    expect(existsSync(join(d, '.shots-3102.lock'))).toBe(false)
+    acquireLock(d, 3102)()
+  })
+  it('is per port', () => {
+    const d = dir()
+    const a = acquireLock(d, 3102)
+    acquireLock(d, 3103)()
+    a()
+  })
+  it('takes over a lock whose process is gone', () => {
+    const d = dir()
+    writeFileSync(join(d, '.shots-3102.lock'), '999999999')
+    acquireLock(d, 3102)()
   })
 })

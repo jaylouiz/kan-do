@@ -6,6 +6,7 @@
  *   npm run shots:server -- prod --port 3102   # stops the own stale listener, builds fresh, serves the production build
  *   npm run shots:server -- dev  --port 3102   # stops the own `nuxt dev` (listener and parent), starts a fresh one
  *
+ * One start per port: a lock file `.e2e-build/.shots-<port>.lock` (PID) makes a second start exit 1 naming the first.
  * Runs in the foreground (start it with `run_in_background`); Ctrl-C / SIGTERM stops the server too. Prints
  * `[screenshot-server] ready http://localhost:<port>` once the port answers. A process is only killed when its cwd is
  * inside this worktree: a listener of another worktree or the coordinator exits 1 with its PID, nothing is killed.
@@ -13,6 +14,7 @@
  * (Notion stub on). The nuxt binary is started directly, so stopping this script stops the dev server, not an `npx` wrapper.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -33,6 +35,37 @@ export function parseArgs(argv) {
 /** True when `cwd` is the worktree root or below it (a path prefix on a separator, `/a/b-2` is not inside `/a/b`). */
 export function isInside(cwd, dir = root) {
   return cwd === dir || cwd.startsWith(dir.endsWith(sep) ? dir : dir + sep)
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return error.code === 'EPERM'
+  }
+}
+
+/**
+ * One start per port: a second `prod` would find no listener yet (the first is still building) and share its build dir.
+ * Writes `<dir>/.shots-<port>.lock` with this PID; a lock of a dead process is taken over. Returns the release function.
+ */
+export function acquireLock(dir, port) {
+  const file = resolve(dir, `.shots-${port}.lock`)
+  mkdirSync(dir, { recursive: true })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(file, String(process.pid), { flag: 'wx' })
+      return () => rmSync(file, { force: true })
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error
+      const pid = Number(readFileSync(file, 'utf8'))
+      const alive = pid > 0 && isAlive(pid)
+      if (alive) throw new Error(`a screenshot server for port ${port} is already running (PID ${pid}). Stop it first or pick another port.`, { cause: error })
+      rmSync(file, { force: true })
+    }
+  }
+  throw new Error(`could not take the lock for port ${port} (another start won the race)`)
 }
 
 const out = (cmd, args) => spawnSync(cmd, args, { encoding: 'utf8' }).stdout ?? ''
@@ -66,6 +99,8 @@ async function freePort(mode, port) {
 
 async function main() {
   const { mode, port } = parseArgs(process.argv.slice(2))
+  const release = acquireLock(resolve(root, '.e2e-build'), port)
+  process.on('exit', release)
   await freePort(mode, port)
   const child =
     mode === 'prod'
