@@ -8,12 +8,13 @@ import { join, relative, resolve } from 'node:path'
 // purpose. Same scan as `task-source-contracts.test.ts`.
 
 const root = resolve(__dirname, '../..')
-const SKIP_DIRS = new Set(['node_modules', 'src-tauri', 'tests', 'docs', 'release-notes', 'public', 'scripts', '__tests__', 'types'])
+/** The app's source roots (plus `app.vue`): build output, tests and tooling are never scanned. */
+const SOURCE_ROOTS = ['app', 'assets', 'catalog', 'components', 'composables', 'dev-tools', 'integrations', 'layouts', 'lib', 'middleware', 'pages', 'plugins', 'server', 'store', 'utils']
 
 function sourceFiles(dir: string, pattern: RegExp): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) return entry.name.startsWith('.') || SKIP_DIRS.has(entry.name) ? [] : sourceFiles(path, pattern)
+    if (entry.isDirectory()) return entry.name.startsWith('.') || entry.name === '__tests__' ? [] : sourceFiles(path, pattern)
     return pattern.test(entry.name) && !/\.(test|spec)\.ts$/.test(entry.name) ? [path] : []
   })
 }
@@ -23,7 +24,7 @@ const withoutComments = (text: string) =>
   text.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 
 const read = (file: string) => withoutComments(readFileSync(resolve(root, file), 'utf8'))
-const files = sourceFiles(root, /\.(ts|vue|css)$/).map(path => ({ file: relative(root, path), code: withoutComments(readFileSync(path, 'utf8')) }))
+const files = [...SOURCE_ROOTS.flatMap(dir => sourceFiles(resolve(root, dir), /\.(ts|vue|css)$/)), resolve(root, 'app.vue')].map(path => ({ file: relative(root, path), code: withoutComments(readFileSync(path, 'utf8')) }))
 const appFiles = files.filter(({ file }) => !file.endsWith('.css'))
 
 /** The app files whose code matches `pattern`. */
@@ -32,8 +33,10 @@ const filesMatching = (pattern: RegExp, among = appFiles) => among.filter(({ cod
 describe('board places (#354)', () => {
   it('a sheet or the add flow opens under the place\'s base path, never a hard-coded /tasks/… or /all/…', () => {
     // `basePath` / `boardBasePath()` (composables/useBoardPlace.ts) closes the sheet back to the place it was opened on.
-    const hardCoded = /(navigateTo|router\.(push|replace))\(\s*(\{\s*path:\s*)?['"`]\/(tasks|all)\//
-    expect(filesMatching(hardCoded)).toEqual([])
+    const call = /(navigateTo|\.push|\.replace)\(\s*(\{[^}]*\bpath:\s*)?['"`]\/(tasks|all)\//
+    const link = /\bto="\/(tasks|all)\/|:to="\s*(\{[^}]*\bpath:\s*)?['`]\/(tasks|all)\//
+    expect(filesMatching(call)).toEqual([])
+    expect(filesMatching(link)).toEqual([])
   })
 })
 
@@ -92,8 +95,9 @@ describe('desktop shell (#370, #398)', () => {
     // The window-drag listener above them swallows its own pointerdown on purpose (lib/windowDrag.ts); the native-feel
     // block starts at the context-menu listener and runs to the end of the plugin.
     const shell = read('plugins/desktop-shell.client.ts')
-    const nativeFeel = shell.slice(shell.indexOf("addEventListener('contextmenu'"))
-    expect(nativeFeel.length).toBeGreaterThan(0)
+    const start = shell.indexOf("addEventListener('contextmenu'")
+    expect(start).toBeGreaterThan(-1)
+    const nativeFeel = shell.slice(start)
     expect(nativeFeel).toMatch(/addEventListener\('keydown'/)
     for (const [file, code] of [['plugins/desktop-shell.client.ts', nativeFeel], ['lib/nativeContextMenu.ts', read('lib/nativeContextMenu.ts')], ['lib/nativeShortcuts.ts', read('lib/nativeShortcuts.ts')]] as const) {
       expect(code, file).not.toMatch(/stop(Immediate)?Propagation\(/)
