@@ -289,6 +289,20 @@ describe('StatsTiles', () => {
     expect(toggle(w, 4).attributes('aria-expanded')).toBe('true')
   })
 
+  it('clears the keep-in-view fallback timer on unmount (#936)', async () => {
+    wide(false)
+    const w = mountIt(StatsTiles, { rhythm: THIN_RHYTHM, review: fullReview() })
+    vi.useFakeTimers()
+    try {
+      await toggle(w, 4).trigger('click')
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      w.unmount()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('reads the initial tile from the prop', () => {
     const w = mountIt(StatsTiles, { rhythm: THIN_RHYTHM, review: fullReview(), initialOpen: 3 })
     expect(toggle(w, 3).attributes('aria-expanded')).toBe('true')
