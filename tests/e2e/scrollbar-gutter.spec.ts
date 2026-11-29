@@ -11,6 +11,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { seedLocalBoard, fillerTasks, SEED_TASKS, type SeedTask } from './helpers/seed'
 import { goToPlace, waitForNavIdle } from './helpers/appNav'
 import { forceClassicScrollbar, tagElements, boxes, moved } from './helpers/layoutShift'
+import { installTauriStub } from './helpers/tauriStub'
 
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
 
@@ -133,4 +134,26 @@ test('the gutter follows the bar style while the page is open', async ({ page, c
   await expect.poll(hasGutter, { message: 'a classic bar appeared: gutter' }).toBe(true)
   await setBar('::-webkit-scrollbar { display: none; }')
   await expect.poll(hasGutter).toBe(false)
+})
+
+// #905: the floating Now window is a 280 x 42 pt page of its own. A gutter there left the glass bare at the pill's right
+// end (a flat block with a hard edge behind the check, on a Mac with a mouse or "always show scroll bars"): the pill
+// window reserves none, whatever the bar style
+test('the pill window reserves no gutter, so the pill is painted to its right end', async ({ page, context }) => {
+  await page.setViewportSize({ width: 280, height: 42 }) // the window is exactly the pill
+  await forceClassicScrollbar(page)
+  await installTauriStub(context, {})
+  await context.addInitScript(() => {
+    ;(window as unknown as { __overlaySnapshot: unknown }).__overlaySnapshot = { taskId: 'seed-1', title: 'Release notes schreiben', timeBoxSeconds: 1500, spentSeconds: 860, at: Date.now(), running: true, locale: 'de' }
+  })
+  await page.goto('/overlay')
+  const pill = page.getByTestId('now-pill')
+  await expect(pill).toBeVisible()
+  // no class, no gutter (Chromium reserves none under the page's `overflow: hidden`; the desktop WebKit did: the class is the cause)
+  const box = await page.evaluate(() => ({
+    gutter: window.innerWidth - document.documentElement.clientWidth,
+    classic: document.documentElement.classList.contains('kando-classic-scrollbar'),
+  }))
+  expect(box).toEqual({ gutter: 0, classic: false })
+  expect(await pill.evaluate(el => Math.round(el.getBoundingClientRect().right))).toBe(280)
 })

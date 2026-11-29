@@ -128,7 +128,6 @@ describe('overlay contract: the pill window never reaches the data file (ADR 011
     ['desktop-shell.client.ts', 'sets data-shell and window-drag listeners'],
     ['i18n-locale.client.ts', 'resolves the UI language from localStorage kando-locale; the snapshot overrides it'],
     ['route-arrival.client.ts', 'notes navigations in a module variable'],
-    ['scrollbar-gutter.client.ts', 'measures the scrollbar'],
   ])
   it('every client plugin guards on isOverlayWindow() or is listed as harmless', () => {
     for (const file of readdirSync(resolve(root, 'plugins')).filter(name => name.endsWith('.ts'))) {
@@ -138,10 +137,8 @@ describe('overlay contract: the pill window never reaches the data file (ADR 011
   })
 })
 
-describe('overlay contract: the light never leaves the capsule (#905)', () => {
-  it('clips the pill on its own curve, not only by overflow, so the wider moving light layer cannot show a square end', () => {
-    const vue = read('components/overlay/NowWindow.vue')
-    const pill = /\n\.now-pill \{([\s\S]*?)\n\}/.exec(vue)?.[1] ?? ''
-    expect(pill).toContain('clip-path: inset(0 round var(--now-radius))')
+describe('overlay contract: the pill window has no scroll bar gutter (#905)', () => {
+  it('the scrollbar-gutter plugin returns early in the pill window, so no gutter leaves the glass bare at the right end', () => {
+    expect(read('plugins/scrollbar-gutter.client.ts')).toMatch(/if \(isOverlayWindow\(\)\) return/)
   })
 })
