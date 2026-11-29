@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, matchesGlob } from 'node:path'
+import { join, resolve, matchesGlob as pathMatchesGlob } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import GateProgressReporter from '../../scripts/e2e-gate-reporter.mjs'
 import {
@@ -16,6 +16,16 @@ import {
 // checked-in rules in step with the tree.
 
 const root = resolve(__dirname, '../..')
+// `path.matchesGlob` compiles the glob on every call; the guards below try every map glob on every tracked file, which took
+// 21 s of a 30 s budget under machine load (#928). A file can only match a glob that starts with the glob's literal prefix
+// (the text before its first special character), so that cheap check runs first; the result is matchesGlob's own.
+const literalPrefix = new Map<string, string>()
+const matchesGlob = (file: string, glob: string) => {
+  let prefix = literalPrefix.get(glob)
+  if (prefix === undefined) literalPrefix.set(glob, prefix = glob.slice(0, glob.search(/[*?[{(!+@\\]|$/)))
+  return file.startsWith(prefix) && pathMatchesGlob(file, glob)
+}
+
 interface Config { smoke: string[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] }, map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[] }
 const config = JSON.parse(readFileSync(resolve(root, '.claude/hooks/e2e-gate.json'), 'utf8')) as Config
 const existingSpecs = listSpecs(root)

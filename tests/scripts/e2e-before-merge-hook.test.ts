@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -1126,15 +1126,22 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     const npmLog = join(bin, 'npm.log')
     const lockDir = join(dir, '.git', 'kando-e2e-gate.lock')
     const stampDir = join(dir, '.git', 'kando-e2e-pass')
-    const run = (env: Record<string, string> = {}) => spawnSync('bash', [resolve(root, '.claude/hooks/e2e-before-merge.sh')], {
-      input: JSON.stringify({ tool_input: { command: 'gh pr merge 77 --merge' } }),
-      encoding: 'utf8',
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_PROJECT_DIR: dir, GH_REPO: 'o/r', KANDO_TESTING_MODE: 'quality', E2E_GATE: '', FAKE_NPM_LOG: npmLog, ...env },
+    const hookEnv = (env: Record<string, string>) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_PROJECT_DIR: dir, GH_REPO: 'o/r', KANDO_TESTING_MODE: 'quality', E2E_GATE: '', E2E_GATE_LOCK_POLL_SECONDS: '0.2', FAKE_NPM_LOG: npmLog, ...env })
+    const input = JSON.stringify({ tool_input: { command: 'gh pr merge 77 --merge' } })
+    const hookPath = resolve(root, '.claude/hooks/e2e-before-merge.sh')
+    const run = (env: Record<string, string> = {}) => spawnSync('bash', [hookPath], { input, encoding: 'utf8', env: hookEnv(env) })
+    /** The hook in the background; `onStderr` sees its stderr as it grows (to act once it reports a state, not after a guessed delay). */
+    const runAsync = (env: Record<string, string>, onStderr: (stderr: string) => void) => new Promise<{ status: number | null, stderr: string }>((done) => {
+      const child = spawn('bash', [hookPath], { env: hookEnv(env), stdio: ['pipe', 'ignore', 'pipe'] })
+      let stderr = ''
+      child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); onStderr(stderr) })
+      child.on('close', status => done({ status, stderr }))
+      child.stdin.end(input)
     })
     const npmCalls = () => (existsSync(npmLog) ? readFileSync(npmLog, 'utf8').trim().split('\n') : [])
     const specsOf = (call = '') => call.split(' ').filter(arg => arg.endsWith('.spec.ts'))
     const ledgerRows = () => readFileSync(ledger, 'utf8').split('\n').filter(row => row.includes(sha)).map(row => row.split('\t'))
-    return { dir, sha, run, npmCalls, specsOf, lockDir, stampDir, ledgerRows }
+    return { dir, sha, run, runAsync, npmCalls, specsOf, lockDir, stampDir, ledgerRows }
   }
   /** A live process that holds the lock, as another gate's hook would. */
   const holdLock = (lockDir: string, owner?: (pid: number, started: string) => string) => {
@@ -1182,18 +1189,19 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     }
   }, 30_000)
 
-  it('waits for the running gate and runs once its lock is released', () => {
+  it('waits for the running gate and runs once its lock is released', async () => {
     const t = setup()
     const holder = holdLock(t.lockDir)
-    const release = spawn('sh', ['-c', `sleep 2; rm -f '${t.lockDir}/owner'; rmdir '${t.lockDir}'`], { stdio: 'ignore' })
     try {
-      const result = t.run({ E2E_GATE_LOCK_WAIT_SECONDS: '30' })
+      // the holder ends once the hook says it waits: a fixed delay raced the hook under machine load (#928)
+      const result = await t.runAsync({ E2E_GATE_LOCK_WAIT_SECONDS: '30' }, (stderr) => {
+        if (stderr.includes('waiting up to') && existsSync(t.lockDir)) rmSync(t.lockDir, { recursive: true, force: true })
+      })
       expect(result.status, result.stderr).toBe(0)
       expect(result.stderr).toContain('waiting up to 30 s for the running E2E gate (PR #55')
       expect(t.npmCalls()).toHaveLength(1)
     } finally {
       holder.kill()
-      release.kill()
     }
   }, 30_000)
 

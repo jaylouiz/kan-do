@@ -243,11 +243,17 @@ release_lock() { # only a lock this hook still owns
   lock_held=0
   [ "$(lock_owner | cut -f1)" = "$$" ] && rm -f "$lock_dir/owner" && rmdir "$lock_dir" 2>/dev/null
 }
+# stop_group <pgid> <grace in 0.2 s steps>: TERM the process group, KILL what is left after the grace. The grace ends as soon
+# as the group is gone (a fixed sleep cost every stop its full length, #928).
+stop_group() {
+  local i=0
+  kill -TERM -- "-$1" 2>/dev/null
+  while [ "$i" -lt "$2" ] && kill -0 -- "-$1" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+  kill -KILL -- "-$1" 2>/dev/null
+}
 cleanup() {
   if [ -n "$e2e_pid" ] && kill -0 "$e2e_pid" 2>/dev/null; then
-    kill -TERM -- "-$e2e_pid" 2>/dev/null
-    sleep 2
-    kill -KILL -- "-$e2e_pid" 2>/dev/null
+    stop_group "$e2e_pid" 10
   fi
   release_lock
   return 0
@@ -257,6 +263,9 @@ trap 'exit 143' TERM INT HUP
 lock_wait=${E2E_GATE_LOCK_WAIT_SECONDS:-300}
 case $lock_wait in '' | *[!0-9]*) lock_wait=300 ;; esac
 [ "$lock_wait" -gt $((HOOK_TIMEOUT / 2)) ] && lock_wait=$((HOOK_TIMEOUT / 2))
+# How often a waiter looks at the lock (seconds, fractions allowed; test seam, #928): the tests poll faster than 5 s.
+lock_poll=${E2E_GATE_LOCK_POLL_SECONDS:-5}
+[[ $lock_poll =~ ^[0-9]+(\.[0-9]+)?$ ]] && [[ ! $lock_poll =~ ^0+(\.0+)?$ ]] || lock_poll=5
 wait_start=$SECONDS
 announced=0
 until take_lock; do
@@ -278,7 +287,7 @@ until take_lock; do
   fi
   [ "$announced" = 1 ] || echo "e2e-before-merge: waiting up to ${lock_wait} s for the running E2E gate ($holder)." >&2
   announced=1
-  sleep 5
+  sleep "$lock_poll"
 done
 # the run that held the lock may have been this head's
 stamped && exit 0
@@ -337,13 +346,11 @@ timed_out=0
 while kill -0 "$e2e_pid" 2>/dev/null; do
   if [ "$SECONDS" -ge "$budget" ]; then
     timed_out=1
-    kill -TERM -- "-$e2e_pid" 2>/dev/null
-    sleep 3
-    kill -KILL -- "-$e2e_pid" 2>/dev/null
+    stop_group "$e2e_pid" 15
     lsof -ti "tcp:$port" -sTCP:LISTEN 2>/dev/null | xargs kill 2>/dev/null # the run's own server (random port)
     break
   fi
-  sleep 1
+  sleep 0.2 # a run that ends at once is seen at once (a 1 s poll added a second to every gate run, #928)
 done
 { wait "$e2e_pid"; } 2>/dev/null
 e2e_status=$?

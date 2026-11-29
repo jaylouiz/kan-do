@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 // The gate's E2E port picker (#349): never a port Chromium blocks, never one already listening.
@@ -18,11 +20,26 @@ describe('e2e-port.sh', () => {
   })
 
   it('always lands in 3200-3899 and never on a blocked port', () => {
-    for (let i = 0; i < 30; i++) {
-      const port = Number(pick().stdout.trim())
-      expect(port).toBeGreaterThanOrEqual(3200)
-      expect(port).toBeLessThan(3900)
-      expect(port).not.toBe(3659)
+    // The random picks, not busy ports, are under test: 30 picks in one bash with an `lsof` that finds no listener. Thirty
+    // spawns each running the real `lsof` (it walks every process on the machine) timed out under load (#928).
+    const bin = mkdtempSync(join(tmpdir(), 'e2e-port-'))
+    writeFileSync(join(bin, 'lsof'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+    try {
+      const result = spawnSync('/bin/bash', ['-c', `for i in $(seq 30); do /bin/bash "${script}" || exit 1; done`], {
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, E2E_PORT_START: '' },
+      })
+      expect(result.status, result.stderr).toBe(0)
+      const ports = result.stdout.trim().split('\n').map(Number)
+      expect(ports).toHaveLength(30)
+      for (const port of ports) {
+        expect(port).toBeGreaterThanOrEqual(3200)
+        expect(port).toBeLessThan(3900)
+        expect(port).not.toBe(3659)
+      }
+    }
+    finally {
+      rmSync(bin, { recursive: true, force: true })
     }
   })
 
