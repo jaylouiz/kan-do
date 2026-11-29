@@ -35,7 +35,7 @@ PORT=<free port> npm run test:e2e -- tests/e2e/visual-regression.spec.ts --updat
 
 ### State Management
 
-- `composables/useTaskSync.ts` is the single orchestrator: the only place that mutates both store and upstream service (`createTask(draft, source)` makes every new task, #321). `useTaskSync` never switches on a source name (`useIntegrationManager` keeps two Notion-only cases: the reconnect toast and the default-source check); `useTaskSources` resolves a source's `TaskSourceAdapter` (`integrations/sources/`, ADR 015).
+- `composables/useTaskSync.ts` is the single orchestrator: the only place that mutates both store and upstream service (`createTask(draft, source)` makes every new task, #321). `useTaskSync` never switches on a source name (`useIntegrationManager` still has a few Notion-only cases, e.g. the reconnect toast; do not add more); `useTaskSources` resolves a source's `TaskSourceAdapter` (`integrations/sources/`, ADR 015).
 - **Task source and identity** (ADR 015): every `Task` has `source` and `externalId`. `id` is the stable app-level identity and never changes; integrations receive `externalId`, never `id`. Read and write `boardConfig.sources` only as `.claude/rules/task-sources.md` says.
 - Stores use Pinia **Setup API** (`defineStore('id', () => { ... })`). Always include `acceptHMRUpdate()`.
 - Use `Record<string, T>` (not `Map`) — serializes naturally with `pinia-plugin-persistedstate`
@@ -131,7 +131,7 @@ Claude Code on the web gets its rules (no personal skills or plugins, REST inste
 
 ## Error Handling
 
-Use `useErrorHandler()` — `handleError(message, context)` for every error the user should see; `console.error` stays for dev-only diagnostics that need no UI. Context keys (e.g. `notion_setup`) map to German UI copy. An auth or configuration error never opens a setup dialog by itself (#319): it marks the source `broken` and the sync button's popover offers "Verbindung reparieren". Server errors: `createApiError('NOTION_API_ERROR', 502)`.
+Use `useErrorHandler()` — `handleError(message, context)` for every error the user should see; dev-only diagnostics may use `console.error` behind `if (import.meta.dev)`. Context keys (e.g. `notion_setup`) map to German UI copy. An auth or configuration error never opens a setup dialog by itself (#319): it marks the source `broken` and the sync button's popover offers "Verbindung reparieren". Server errors: `createApiError('NOTION_API_ERROR', 502)`.
 
 ## Key Reference Docs
 
