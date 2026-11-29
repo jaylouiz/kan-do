@@ -186,7 +186,8 @@ function onEnter(el: Element, done: () => void) {
   }
   const from = container.offsetHeight;
   container.style.height = '';
-  const to = (el as HTMLElement).offsetHeight;
+  const clipPad = parseFloat(getComputedStyle(container).paddingTop) + parseFloat(getComputedStyle(container).paddingBottom);
+  const to = (el as HTMLElement).offsetHeight + clipPad;
   const anim = container.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION.slowMs, easing: MOTION.emphasized });
   anim.finished.then(done, done);
 }
@@ -329,8 +330,8 @@ const handleNotionSetupComplete = async () => {
   }
 }
 
-/* 12px clip margin: the Back button sits 4px outside the body and its focus ring reaches 4px beyond it (2px offset + 2px width) */
-.setup-body { position: relative; overflow: clip; overflow-clip-margin: 12px; }
+/* The clip box is 12px wider than the content on every side: the Back button sits 8px outside the content edge and its focus ring reaches 4px further. Real padding undone by an equal negative margin, not `overflow-clip-margin`: WebKit (the desktop webview, Safari) parses it but does not paint the margin, so it clipped the button's hover fill flush at the content edge (#887). The padding counts in the height the step swap animates (`onEnter`) */
+.setup-body { position: relative; overflow: clip; margin: -12px; padding: 12px; }
 /* Steps read as steps in a row (#236): forward leaves to the left and the next enters from the right, back mirrors it.
    Leave `--duration-fast`, enter `--duration-slow` straight after it (no delay: a delay shows an empty sheet for a beat). Both ends rest at
    .12, not 0: out-in has one frame between leave and enter, and at 0 the sheet shows an empty block for a beat */

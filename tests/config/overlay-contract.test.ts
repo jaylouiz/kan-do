@@ -137,3 +137,11 @@ describe('overlay contract: the pill window never reaches the data file (ADR 011
     }
   })
 })
+
+describe('overlay contract: the light never leaves the capsule (#905)', () => {
+  it('clips the pill on its own curve, not only by overflow, so the wider moving light layer cannot show a square end', () => {
+    const vue = read('components/overlay/NowWindow.vue')
+    const pill = /\n\.now-pill \{([\s\S]*?)\n\}/.exec(vue)?.[1] ?? ''
+    expect(pill).toContain('clip-path: inset(0 round var(--now-radius))')
+  })
+})
