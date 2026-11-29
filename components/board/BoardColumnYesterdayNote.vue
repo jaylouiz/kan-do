@@ -93,6 +93,7 @@ import { useI18n } from 'vue-i18n'
 import type { Task } from '~/types/task'
 import BoardColumnNotice from '~/components/board/BoardColumnNotice.vue'
 import DisclosureCaret from '~/components/ui/DisclosureCaret.vue'
+import { useBoardPlace } from '~/composables/useBoardPlace'
 import { useLocaleFormat } from '~/composables/useLocaleFormat'
 import { useToday } from '~/composables/useToday'
 import { doneDayLabel, newestCompletedAt, weekdayName } from '~/utils/doneDayLabel'
@@ -117,6 +118,7 @@ const emit = defineEmits<{
 const { t } = useI18n()
 const { locale, formatDuration } = useLocaleFormat()
 const { today } = useToday()
+const { basePath } = useBoardPlace()
 const headingId = `yesterday-note-${useId()}`
 
 /** Open/closed is local view state: not persisted, closed again when the note returns. */
@@ -141,7 +143,7 @@ function timeSpent(task: Task): string {
 
 /** Opens the task in the sheet (same route as a card). */
 function openTask(taskId: string) {
-  navigateTo({ path: `/tasks/${taskId}` })
+  navigateTo({ path: `${basePath.value}/${taskId}` })
 }
 </script>
 

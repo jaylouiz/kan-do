@@ -79,6 +79,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue';
 import { navigateTo } from 'nuxt/app';
+import { useBoardPlace } from '~/composables/useBoardPlace';
 import { useI18n } from 'vue-i18n';
 import type { Task } from '~/types/task';
 import type { DragState } from '~/composables/useBoardDragState';
@@ -129,6 +130,7 @@ const gapsBefore = computed(() => (props.gaps ?? []).filter(gap => gap.afterId =
 const gapsAfter = computed(() => (props.gaps ?? []).filter(gap => gap.afterId !== null));
 
 const { draftTask, draftSaving } = useTaskDraft();
+const { basePath } = useBoardPlace();
 const isDrafting = computed(() => draftTask.value?.status === TaskStatus.Progress);
 
 /** The slot exists while Jetzt is empty and nothing is dragged, and always while it holds the Jetzt draft. */
@@ -151,7 +153,7 @@ const openAdHocTaskCreation = () => {
   if (import.meta.dev) {
     console.log('[BoardColumnProgress] Opening ad-hoc task creation');
   }
-  navigateTo({ path: "/tasks/add", query: { mode: "adhoc" } });
+  navigateTo({ path: `${basePath.value}/add`, query: { mode: "adhoc" } });
 };
 
 // No-ops for column hover interactions (handled at parent level)
