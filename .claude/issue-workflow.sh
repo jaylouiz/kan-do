@@ -135,8 +135,13 @@ wf_pr_body_check() {
       [ -n "$(find "$root/tests/e2e" -name "$bad.spec.ts" -print -quit)" ] || { echo "the 'E2E-specs:' line names '$bad', but no tests/e2e/**/$bad.spec.ts exists (a name written from memory escaped three PRs, wave 3)"; return 1; }
     done
   fi
-  base=$(git merge-base HEAD origin/main 2>/dev/null) || return 0
-  local changed; changed=$(git diff --name-only "$base" HEAD 2>/dev/null)
+  # WF_CHANGED_FILES (newline list, may be empty) replaces the git diff: tests pin the file list so the result does not depend on the checkout's branch (#925)
+  local changed
+  if [ -n "${WF_CHANGED_FILES+x}" ]; then changed=$WF_CHANGED_FILES
+  else
+    base=$(git merge-base HEAD origin/main 2>/dev/null) || return 0
+    changed=$(git diff --name-only "$base" HEAD 2>/dev/null)
+  fi
   wf_e2e_selection_check "$1" "$changed" || return 1
   # Theme and CSS changes (app.config.ts, assets/) are UI too: the design review is a hard gate for them (#342 skipped it).
   printf '%s\n' "$changed" | grep -Eq '^(components/.*\.vue|pages/.*\.vue|layouts/|app\.vue$|app\.config\.ts$|assets/)' || return 0
