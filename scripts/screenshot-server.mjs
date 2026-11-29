@@ -9,7 +9,8 @@
  * Runs in the foreground (start it with `run_in_background`); Ctrl-C / SIGTERM stops the server too. Prints
  * `[screenshot-server] ready http://localhost:<port>` once the port answers. A process is only killed when its cwd is
  * inside this worktree: a listener of another worktree or the coordinator exits 1 with its PID, nothing is killed.
- * `prod` is `scripts/e2e-server.mjs` (own build dir per port, Notion stub on, seed URLs work).
+ * `prod` is `scripts/e2e-server.mjs` (own build dir per port, Notion stub on, seed URLs work); `dev` runs like `npm run dev:e2e`
+ * (Notion stub on). The nuxt binary is started directly, so stopping this script stops the dev server, not an `npx` wrapper.
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { dirname, resolve, sep } from 'node:path'
@@ -69,13 +70,13 @@ async function main() {
   const child =
     mode === 'prod'
       ? spawn('node', ['scripts/e2e-server.mjs'], { cwd: root, stdio: 'inherit', env: { ...process.env, PORT: String(port) } })
-      : spawn('npx', ['nuxt', 'dev', '--port', String(port)], { cwd: root, stdio: 'inherit', env: { ...process.env, E2E_NOTION_STUB: '1' } })
+      : spawn(resolve(root, 'node_modules/.bin/nuxt'), ['dev', '--port', String(port)], { cwd: root, stdio: 'inherit', env: { ...process.env, E2E_NOTION_STUB: '1' } })
   const stop = () => child.kill('SIGTERM')
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, stop)
-  child.on('exit', (code) => process.exit(code ?? 0))
+  child.on('exit', (code, signal) => process.exit(code ?? (signal ? 1 : 0)))
   for (let i = 0; i < 1200; i++) {
     try {
-      await fetch(`http://localhost:${port}/`)
+      await fetch(`http://localhost:${port}/`, { signal: AbortSignal.timeout(5000) })
       console.log(`[screenshot-server] ready http://localhost:${port}`)
       return
     } catch {
