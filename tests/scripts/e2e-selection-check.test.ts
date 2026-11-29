@@ -44,7 +44,7 @@ describe('wf_e2e_selection_check (#699)', () => {
   })
 })
 
-// #915: `E2E-specs: none` is not a form; the refusal says what to write instead.
+// #915: a leading `none` on the line names no spec, as in the gate's `bodySpecNames`.
 describe('wf_pr_body_check E2E-specs line (#915)', () => {
   function bodyCheck(body: string): string {
     const bodyFile = join(tmp, 'body-915.md')
@@ -57,15 +57,15 @@ describe('wf_pr_body_check E2E-specs line (#915)', () => {
     }
   }
 
-  it("names 'smoke' for the spaced spelling 'E2E specs: none'", () => {
-    const out = bodyCheck('E2E specs: none\n')
-    expect(out).toContain('no \'none\' form')
-    expect(out).toContain('smoke')
+  it.each(['E2E-specs: none', 'E2E-specs: None (docs only)', 'E2E-specs: none, gate files only'])('accepts %s', (line) => {
+    expect(bodyCheck(`${line}\n`)).toBe('')
   })
 
-  it("names 'smoke' for 'E2E-specs: none'", () => {
-    const out = bodyCheck('E2E-specs: none\n')
-    expect(out).toContain('no tests/e2e/**/none.spec.ts')
-    expect(out).toContain("name 'smoke'")
+  it('still refuses an unknown spec name', () => {
+    expect(bodyCheck('E2E-specs: nonexistent-spec\n')).toContain('no tests/e2e/**/nonexistent-spec.spec.ts')
+  })
+
+  it('points the spaced spelling to the right line', () => {
+    expect(bodyCheck('E2E specs: none\n')).toContain("'E2E-specs: none'")
   })
 })
