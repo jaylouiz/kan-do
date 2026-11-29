@@ -58,6 +58,7 @@ const buildsRoot = join(root, '.e2e-build')
 if (existsSync(buildsRoot)) {
   for (const name of readdirSync(buildsRoot)) {
     const dir = join(buildsRoot, name)
+    if (name.startsWith('.')) continue // `.shots-<port>.lock` of scripts/screenshot-server.mjs
     if (Date.now() - statSync(dir).mtimeMs > 24 * 3600 * 1000) rmSync(dir, { recursive: true, force: true })
   }
 }
