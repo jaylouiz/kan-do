@@ -121,14 +121,17 @@ wf_e2e_selection_check() {
 # Pattern-check record (#586; rule: .claude/rules/ui-patterns.md): valid `Pattern:` lines, and for a `diverged from`
 # line a `Rule candidate:` line (#587). Skipped, never failed, when git cannot say what the diff touches.
 wf_pr_body_check() {
-  grep -q '^E2E-specs:' "$1" || { echo "missing the 'E2E-specs: a b c' line (basenames of the E2E specs you ran)"; return 1; }
+  grep -q '^E2E-specs:' "$1" || { echo "missing the 'E2E-specs: a b c' line (basenames of the E2E specs you ran; spelled with the hyphen). A diff the gate skips (docs, unit tests) writes 'E2E-specs: none' (a leading none names no spec, as in the gate; #915); any other diff names the specs the gate selects, which a later refusal lists"; return 1; }
   [ "$(grep -c '^E2E-specs:' "$1")" -eq 1 ] || { echo "more than one line starts with 'E2E-specs:': keep one and edit it in place (the merge gate reads every such line as spec names)"; return 1; }
-  local base lines bad
-  bad=$(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://' | tr ' ' '\n' | grep -Ev '^[A-Za-z0-9_-]*$' | head -1)
+  local base lines bad specs
+  specs=$(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://' | tr -d '\r')
+  # same rule as bodySpecNames in scripts/e2e-gate.mjs: a line whose first word is `none` names no spec, the rest is a comment (#915)
+  case "$(printf '%s' "$specs" | tr -s ' \t,' '\n\n\n' | grep -m1 . | tr '[:upper:]' '[:lower:]')" in none) specs="" ;; esac
+  bad=$(printf '%s\n' "$specs" | tr ' ' '\n' | grep -Ev '^[A-Za-z0-9_-]*$' | head -1)
   [ -z "$bad" ] || { echo "the 'E2E-specs:' line holds only spec basenames separated by spaces; '$bad' is not one (put results on another line)"; return 1; }
   local root; root=$(git rev-parse --show-toplevel 2>/dev/null)
   if [ -n "$root" ] && [ -d "$root/tests/e2e" ]; then
-    for bad in $(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://'); do
+    for bad in $specs; do
       [ -n "$(find "$root/tests/e2e" -name "$bad.spec.ts" -print -quit)" ] || { echo "the 'E2E-specs:' line names '$bad', but no tests/e2e/**/$bad.spec.ts exists (a name written from memory escaped three PRs, wave 3)"; return 1; }
     done
   fi

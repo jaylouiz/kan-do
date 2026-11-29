@@ -43,3 +43,39 @@ describe('wf_e2e_selection_check (#699)', () => {
     expect(check(['docs/a.md'], 'E2E-specs: smoke\n')).toBeNull()
   })
 })
+
+// #915: a leading `none` on the line names no spec, as in the gate's `bodySpecNames`.
+describe('wf_pr_body_check E2E-specs line (#915)', () => {
+  function bodyCheck(body: string): string {
+    const bodyFile = join(tmp, 'body-915.md')
+    writeFileSync(bodyFile, body)
+    try {
+      execFileSync('bash', ['-c', `source .claude/issue-workflow.sh; wf_pr_body_check "${bodyFile}"`], { cwd: root, stdio: 'pipe' })
+      return ''
+    } catch (err) {
+      return String((err as { stdout: Buffer }).stdout)
+    }
+  }
+
+  it.each(['E2E-specs: none', 'E2E-specs: None (docs only)', 'E2E-specs: none, gate files only'])('accepts %s', (line) => {
+    expect(bodyCheck(`${line}\n`)).toBe('')
+  })
+
+  it('accepts none with CRLF line endings', () => {
+    expect(bodyCheck('E2E-specs: none\r\n')).toBe('')
+  })
+
+  it('names the selected specs when none meets a diff that selects some', () => {
+    const out = check(['components/task/TaskMorphShell.vue', 'utils/sheetPlacement.ts'], 'E2E-specs: none\n')
+    expect(out).toContain('misses spec(s)')
+    expect(out).toContain('scrollbar-shift')
+  })
+
+  it('still refuses an unknown spec name', () => {
+    expect(bodyCheck('E2E-specs: nonexistent-spec\n')).toContain('no tests/e2e/**/nonexistent-spec.spec.ts')
+  })
+
+  it('points the spaced spelling to the right line', () => {
+    expect(bodyCheck('E2E specs: none\n')).toContain("'E2E-specs: none'")
+  })
+})

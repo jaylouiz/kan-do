@@ -54,18 +54,19 @@ const OLDER: Record<(typeof PERSISTED_KEYS)[number], { store: string, blob: Reco
   // before Apple Reminders (#551): no entry for it. A blob with no `sources` at all is the pre-#318 shape, rewritten on purpose
   'integration-health-store': { store: 'useIntegrationHealthStore', blob: { sources: { notion: { status: 'unconfigured', lastError: null, lastSuccessfulSync: null }, todoist: { status: 'unconfigured', lastError: null, lastSuccessfulSync: null } } }, loads: false },
   // before the day-end tracking (#537) and the work sessions (#600)
-  taskStatistics: { store: 'useTaskStatisticsStore', blob: { completionRecords: [] } },
+  taskStatistics: { store: 'useTaskStatisticsStore', blob: { completionRecords: [{ taskId: 'old-1', title: 'Old task', completedAt: '2026-01-01T09:00:00.000Z', timeBoxSeconds: 1800, actualTimeSpentSeconds: 1500, estimationAccuracy: 83, topic: 'Work', topicColorCode: null, activity: null, isUnplanned: false }] } },
   // before the not-planned limit (#357)
-  notionConfig: { store: 'useNotionConfigStore', blob: { config: null } },
+  notionConfig: { store: 'useNotionConfigStore', blob: { config: { token: 'secret_old', databaseId: 'db-old', dataSourceId: 'ds-old', propertyMapping: { title: 'Name', status: 'Status' }, statusMapping: { today: 'Today', doing: 'Doing', done: 'Done' } } } },
   // before the list roles and the done-occurrence ledger (#551)
-  remindersConfig: { store: 'useRemindersConfigStore', blob: {} },
+  remindersConfig: { store: 'useRemindersConfigStore', blob: { lists: { 'list-old': { role: 'off', title: 'Old list' } } } },
   propertyOptions: { store: 'usePropertyOptionsStore', blob: { lastSyncTimestamp: 1_700_000_000_000 } },
   // before the floating timer (#383), the update check (#746), the intro hints (#800) and `jetztUsed` (#853)
   'settings-store': { store: 'useSettingsStore', blob: { focusEnabled: false, uiScale: 110, workingHoursMinutes: null } },
   // before the new day (#356, #387) and the plan note (#711)
   'day-recap-store': { store: 'useDayRecapStore', blob: { lastShownDay: '2026-01-01', closedTaskIds: ['old-1'] } },
-  'trash-store': { store: 'useTrashStore', blob: { entries: [] } },
-  'topic-styles': { store: 'useTopicStylesStore', blob: { styles: {} } },
+  // before the uncertain-restore marker (#535); a recent `deletedAt`, because hydration prunes expired entries
+  'trash-store': { store: 'useTrashStore', blob: { entries: [{ taskId: 'old-1', task: { id: 'old-1', source: 'local', externalId: null, status: 0, title: 'Old task', activity: null, topic: null, topicColorCode: null, priority: 2, notes: null, timeBoxSeconds: null, timeSpentSeconds: 0, timerId: null }, deletedAt: Date.now() - 60_000, fromStatus: 0, carryOver: null }] } },
+  'topic-styles': { store: 'useTopicStylesStore', blob: { styles: { Work: { hue: 'blue', symbol: null } } } },
 }
 
 describe('older persisted data hydrates to the declared defaults', () => {
