@@ -36,8 +36,8 @@ describe('lib/legalLinks.ts', () => {
   })
 })
 
-describe('no Notion or Todoist logo (#745)', () => {
-  it('no app source names a brand icon of Notion or Todoist', async () => {
+describe('Notion and Todoist marks come only from the bundled kdsource collection (#745, #904)', () => {
+  it('no app source names a runtime brand icon collection (simple-icons, ph notion-logo)', async () => {
     const { spawnSync } = await import('node:child_process')
     const hits = spawnSync('git', ['grep', '-n', '-E', 'simple-icons[-:](notion|todoist)|ph[-:]notion-logo', '--', 'components', 'composables', 'pages', 'layouts', 'lib', 'utils', 'app.vue', 'app.config.ts', 'nuxt.config.ts', 'catalog'], { cwd: root, encoding: 'utf8' }).stdout.trim()
     expect(hits).toBe('')

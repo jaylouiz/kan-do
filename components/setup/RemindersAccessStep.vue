@@ -54,7 +54,7 @@
 
       <div class="flex items-start gap-3 rounded-lg bg-muted p-4" data-testid="reminders-prompt-preview">
         <span class="flex size-10 shrink-0 items-center justify-center rounded-md border border-default bg-default">
-          <UIcon name="i-ph-list-checks" class="size-5 text-highlighted" aria-hidden="true" />
+          <UIcon name="i-kdsource-reminders" class="size-5 text-highlighted" aria-hidden="true" />
         </span>
         <div class="min-w-0">
           <p class="text-sm text-muted">{{ t('onboarding.flow.reminders.access.previewLabel') }}</p>

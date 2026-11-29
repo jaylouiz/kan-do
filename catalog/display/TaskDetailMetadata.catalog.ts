@@ -7,7 +7,7 @@ export default {
   alternatives: [],
   variants: [
     { id: 'local', props: { icon: 'i-ph-desktop', createdAt: '09.11.2026' } },
-    { id: 'notion', props: { source: 'Notion', icon: 'i-ph-notebook', createdAt: '09.11.2026' } },
+    { id: 'notion', props: { source: 'Notion', icon: 'i-kdsource-notion', createdAt: '09.11.2026' } },
   ],
   states: [],
 } satisfies CatalogEntry

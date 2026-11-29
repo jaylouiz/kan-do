@@ -25,15 +25,15 @@
 
     <fieldset class="flex flex-col gap-2" data-testid="local-sources">
       <SectionHeader tag="legend" size="label" class="mb-2">{{ t('onboarding.flow.local.legend') }}</SectionHeader>
-      <ChoiceCard v-model="notion" icon="i-ph-notebook" :disabled="!notionAvailable" data-testid="local-source-notion">
+      <ChoiceCard v-model="notion" icon="i-kdsource-notion" :disabled="!notionAvailable" data-testid="local-source-notion">
         {{ t('onboarding.flow.local.notion') }}
         <template #hint>{{ notionAvailable ? t('onboarding.flow.local.notionHint') : t('onboarding.flow.local.notionCloudUnavailable') }}</template>
       </ChoiceCard>
-      <ChoiceCard v-model="reminders" icon="i-ph-list-checks" :disabled="!remindersSupported" data-testid="local-source-reminders">
+      <ChoiceCard v-model="reminders" icon="i-kdsource-reminders" :disabled="!remindersSupported" data-testid="local-source-reminders">
         {{ t('onboarding.flow.local.reminders') }}
         <template #hint>{{ remindersSupported || isDesktop ? t('onboarding.flow.local.remindersHint') : t('onboarding.flow.local.remindersWebOnly') }}</template>
       </ChoiceCard>
-      <ChoiceCard :model-value="false" icon="i-ph-check-square" disabled data-testid="local-source-todoist">
+      <ChoiceCard :model-value="false" icon="i-kdsource-todoist" disabled data-testid="local-source-todoist">
         {{ t('onboarding.flow.local.todoist') }}
         <template #hint>{{ t('onboarding.flow.local.todoistSoon') }}</template>
       </ChoiceCard>
