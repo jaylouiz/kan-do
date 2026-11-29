@@ -8,13 +8,12 @@ import { join, relative, resolve } from 'node:path'
 // purpose. Same scan as `task-source-contracts.test.ts`.
 
 const root = resolve(__dirname, '../..')
-/** The app's source roots (plus `app.vue`): build output, tests and tooling are never scanned. */
-const SOURCE_ROOTS = ['app', 'assets', 'catalog', 'components', 'composables', 'dev-tools', 'integrations', 'layouts', 'lib', 'middleware', 'pages', 'plugins', 'server', 'store', 'utils']
+const SKIP_DIRS = new Set(['node_modules', 'dist', 'src-tauri', 'tests', 'docs', 'release-notes', 'public', 'scripts', '__tests__', 'types'])
 
 function sourceFiles(dir: string, pattern: RegExp): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name)
-    if (entry.isDirectory()) return entry.name.startsWith('.') || entry.name === '__tests__' ? [] : sourceFiles(path, pattern)
+    if (entry.isDirectory()) return entry.name.startsWith('.') || SKIP_DIRS.has(entry.name) ? [] : sourceFiles(path, pattern)
     return pattern.test(entry.name) && !/\.(test|spec)\.ts$/.test(entry.name) ? [path] : []
   })
 }
@@ -24,7 +23,7 @@ const withoutComments = (text: string) =>
   text.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
 
 const read = (file: string) => withoutComments(readFileSync(resolve(root, file), 'utf8'))
-const files = [...SOURCE_ROOTS.flatMap(dir => sourceFiles(resolve(root, dir), /\.(ts|vue|css)$/)), resolve(root, 'app.vue')].map(path => ({ file: relative(root, path), code: withoutComments(readFileSync(path, 'utf8')) }))
+const files = sourceFiles(root, /\.(ts|vue|css)$/).map(path => ({ file: relative(root, path), code: withoutComments(readFileSync(path, 'utf8')) }))
 const appFiles = files.filter(({ file }) => !file.endsWith('.css'))
 
 /** The app files whose code matches `pattern`. */
@@ -33,10 +32,13 @@ const filesMatching = (pattern: RegExp, among = appFiles) => among.filter(({ cod
 describe('board places (#354)', () => {
   it('a sheet or the add flow opens under the place\'s base path, never a hard-coded /tasks/… or /all/…', () => {
     // `basePath` / `boardBasePath()` (composables/useBoardPlace.ts) closes the sheet back to the place it was opened on.
-    const call = /(navigateTo|\.push|\.replace)\(\s*(\{[^}]*\bpath:\s*)?['"`]\/(tasks|all)\//
-    const link = /\bto="\/(tasks|all)\/|:to="\s*(\{[^}]*\bpath:\s*)?['`]\/(tasks|all)\//
-    expect(filesMatching(call)).toEqual([])
-    expect(filesMatching(link)).toEqual([])
+    const q = `['"\`]`
+    const hardCoded = [
+      new RegExp(`(navigateTo|(router|useRouter\\(\\))\\.(push|replace))\\(\\s*${q}/(tasks|all)/`), // a path string
+      new RegExp(`\\b(path|to):\\s*${q}/(tasks|all)/`), // a location object or a link item, any key order
+      new RegExp(`\\bto=["']\\s*/(tasks|all)/|:to=["']\\s*${q}/(tasks|all)/`), // a template link
+    ]
+    for (const pattern of hardCoded) expect(filesMatching(pattern), String(pattern)).toEqual([])
   })
 })
 
