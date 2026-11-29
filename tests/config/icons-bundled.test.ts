@@ -4,14 +4,14 @@ import { join, resolve } from 'node:path'
 import collections from '@iconify/collections/collections.json'
 
 // Icons from a collection that is not bundled are fetched from api.iconify.design at runtime, which
-// the desktop CSP blocks (ADR 012, #228, #261). Only `ph` is installed and bundled (`simple-icons` left with the brand logos, #745, #753),
+// the desktop CSP blocks (ADR 012, #228, #261). Only `ph` and our own `kdsource` marks (assets/icons/source, #904) are bundled (`simple-icons` left with the brand logos, #745, #753),
 // so this is an allow-list: any other collection fails, whatever its name.
 //
 // The scan walks the repo instead of a folder list, so a new top-level folder is covered by default.
 // `nuxt.config.ts` `icon.clientBundle.scan.globInclude` must name the same folders: keep the two in step.
 
 const root = resolve(__dirname, '../..')
-const BUNDLED = ['ph']
+const BUNDLED = ['ph', 'kdsource']
 // Not app source: dependencies, build output, Rust, tests (their fixtures name foreign icons on purpose),
 // docs and assets. Dot directories (.git, .nuxt, .output, .claude, ...) are skipped as well.
 const SKIP_DIRS = new Set(['node_modules', 'src-tauri', 'tests', 'docs', 'release-notes', 'public'])
@@ -80,6 +80,21 @@ describe('icon collections', () => {
   it('catches the removed simple-icons collection (#753)', () => {
     expect(findUnbundledIcons("icon: 'simple-icons:notion'")).toEqual(["'simple-icons:notion'"])
     expect(findUnbundledIcons('<UIcon name="i-simple-icons-todoist" />')).toEqual(['i-simple-icons-todoist'])
+  })
+
+  it('accepts the kdsource marks (#904)', () => {
+    expect(findUnbundledIcons('<UIcon name="i-kdsource-notion" />')).toEqual([])
+    expect(findUnbundledIcons("icon: 'i-kdsource-todoist'")).toEqual([])
+  })
+
+  it('every i-kdsource-<name> used in source has an SVG in assets/icons/source (single-segment prefix, else the class falls back to a remote fetch)', () => {
+    const files = new Set(readdirSync(join(root, 'assets/icons/source')).filter(f => f.endsWith('.svg')).map(f => f.replace('.svg', '')))
+    const used = new Set<string>()
+    for (const file of sourceFiles(root)) {
+      for (const m of readFileSync(file, 'utf8').matchAll(/i-kdsource-([a-z-]+)/g)) used.add(m[1]!)
+    }
+    expect([...used].filter(n => !files.has(n))).toEqual([])
+    expect(files).toEqual(new Set(['notion', 'todoist', 'reminders']))
   })
 
   it('does not trip over words that merely contain "i-"', () => {

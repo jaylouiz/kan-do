@@ -55,9 +55,9 @@ export interface MoreSourceRow {
 /** Source icons, bundled (ADR 012): neutral ink, no brand colour. */
 export const SOURCE_ICONS: Record<SourceId, string> = {
   local: 'i-ph-desktop',
-  notion: 'i-ph-notebook',
-  todoist: 'i-ph-check-square',
-  reminders: 'i-ph-list-checks',
+  notion: 'i-kdsource-notion',
+  todoist: 'i-kdsource-todoist',
+  reminders: 'i-kdsource-reminders',
 }
 
 /** The integrations that can be connected from the page today (Apple Reminders only where it is supported, see `more`). */

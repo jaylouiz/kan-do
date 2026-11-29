@@ -10,7 +10,7 @@
 - Provides feedback on token validity
 - Manages token input state and validation process
 - Offers links to Notion integration setup
-- Under the field (#745): Kan-do's terms of use and privacy notice (Notion Developer Terms § 4.2) and the no-affiliation line (§ 5.9); Notion is named in plain text, no logo
+- Under the field (#745): Kan-do's terms of use and privacy notice (Notion Developer Terms § 4.2) and the no-affiliation line (§ 5.9); the monochrome Notion mark is allowed (#904), the line stays
 - No heading of its own: the setup's rail and the dialog's title name the step (#649)
 -->
 <template>

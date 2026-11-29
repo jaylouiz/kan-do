@@ -8,7 +8,7 @@
 @responsibility
 - One `nav` landmark named "Rechtliche Hinweise", the links as a list; each opens outside the app (ExternalLink: system browser on desktop)
 - 14 px links, not the 12 px of the version line: they stand in a list, not in a sentence, so WCAG 2.5.8 needs real targets; `standalone` makes each a 44 px row on a phone (#592); wraps on a narrow phone
-- `with-affiliation`: the line "Notion ist eine Marke von Notion Labs, Inc. … nicht verbunden" below the links (plain-text names, never a logo)
+- `with-affiliation`: the line "Notion ist eine Marke von Notion Labs, Inc. … nicht verbunden" below the links (the marks beside the app names are monochrome and unaltered, #904; this line says they are not ours)
 -->
 <template>
   <nav :aria-label="t('legal.label')" data-testid="legal-links">

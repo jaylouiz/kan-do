@@ -22,8 +22,8 @@ describe('TaskSourceIcon (#323)', () => {
 
   it('maps each source to a bundled ph icon, never a brand logo (#745)', () => {
     expect(render('local').attributes('name')).toBe('i-ph-desktop')
-    expect(render('notion').attributes('name')).toBe('i-ph-notebook')
-    expect(render('todoist').attributes('name')).toBe('i-ph-check-square')
+    expect(render('notion').attributes('name')).toBe('i-kdsource-notion')
+    expect(render('todoist').attributes('name')).toBe('i-kdsource-todoist')
   })
 
   it('follows the locale', () => {

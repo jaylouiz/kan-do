@@ -144,6 +144,8 @@ export default defineNuxtConfig({
   icon: {
     // Pre-bundle Phosphor icons to avoid async loading issues
     collections: ['ph'],
+    // Notion, Todoist and Reminders marks (#904): bundled SVGs (collection kdsource)
+    customCollections: [{ prefix: 'kdsource', dir: './assets/icons/source' }],
     // Use SVG mode for more reliable rendering
     mode: 'svg',
     // Client-side bundle for better reliability with SSR disabled
