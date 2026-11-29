@@ -352,11 +352,20 @@ export default defineNuxtConfig({
       // Pre-bundle deps that Vite otherwise discovers only at runtime. On a cold dep cache
       // (fresh checkout, CI, or after a dependency change) runtime discovery triggers a
       // re-optimization and a full reload of every open page, which aborts in-flight E2E tests.
+      // The Tauri modules are imported only where a desktop window runs, so a browser never finds them: the first
+      // `tauri:dev` after a dependency change reloaded both windows and logged WebKit's "TypeError: Importing a module
+      // script failed." for the import the reload cut off (#933). Every `@tauri-apps/*` module the app imports is here.
       include: [
         'pinia',
         'pinia-plugin-persistedstate',
         '@doist/todoist-api-typescript',
+        '@tauri-apps/api/app',
+        '@tauri-apps/api/core',
+        '@tauri-apps/api/event',
+        '@tauri-apps/api/window',
+        '@tauri-apps/plugin-dialog',
         '@tauri-apps/plugin-http',
+        '@tauri-apps/plugin-opener',
         '@dnd-kit/dom',
         '@dnd-kit/vue',
         '@dnd-kit/vue/sortable',

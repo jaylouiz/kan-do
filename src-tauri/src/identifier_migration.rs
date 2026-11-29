@@ -441,12 +441,6 @@ pub fn run(app: &tauri::AppHandle) -> Dirs {
     run_gated(cfg!(debug_assertions), &identifier, &config_dir, &default_folder, native_backends)
 }
 
-/// Whether the release has finished the data step: the new folder is authoritative (`done`, or `skipped` because it
-/// already held data). Any other state, an absent or an unreadable marker is "not yet".
-fn data_settled(config_dir: &Path) -> bool {
-    matches!(read_state(config_dir), Ok(state) if matches!(state.data.as_deref(), Some(DONE | SKIPPED)))
-}
-
 /// Whether the release's Keychain step is over: all four entries resolved (`done`) or given up after
 /// [`MAX_SECRET_ATTEMPTS`] starts. From then on the installed app uses the new service for good, so a debug build with
 /// the production identifier does too (`secrets::service_for`). While the move is pending the tokens still live under the

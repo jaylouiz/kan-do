@@ -8,10 +8,16 @@
  * The width is measured on a hidden scrolling box that stays in the page: a ResizeObserver on it fires when the bar
  * style changes (macOS switches between overlay and classic when a mouse is attached or the setting changes), with no
  * polling and no forced layout per window event.
+ *
+ * Not in the floating Now window (#905): it is exactly the pill (280 x 42 pt) and never scrolls, and a gutter there left
+ * the window's glass bare at the pill's right end (WKWebView reserves it even under the page's `overflow: hidden`).
  */
+import { isOverlayWindow } from '~/lib/overlayWindow'
+
 const CLASS_NAME = 'kando-classic-scrollbar'
 
 export default defineNuxtPlugin(() => {
+  if (isOverlayWindow()) return
   const root = document.documentElement
   const probe = document.createElement('div')
   probe.setAttribute('aria-hidden', 'true')

@@ -228,9 +228,6 @@ function onOpen(): void {
   align-items: center;
   padding: 0 8px 0 16px;
   overflow: hidden;
-  /* The light's layer is wider than the pill and composited (`will-change`), and `overflow: hidden` with a radius does not reliably clip a composited child in WebKit (the desktop webview): its square end showed as a hard-edged lighter block at the right cap (#905). `clip-path` clips it on the capsule's own curve; `isolation` keeps the layers inside this stacking context */
-  clip-path: inset(0 round var(--now-radius));
-  isolation: isolate;
   user-select: none;
   color: var(--now-text);
   border-radius: var(--now-radius);

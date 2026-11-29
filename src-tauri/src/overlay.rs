@@ -323,6 +323,35 @@ fn refresh_shadow<R: Runtime>(window: &WebviewWindow<R>) {
 #[cfg(not(target_os = "macos"))]
 fn refresh_shadow<R: Runtime>(_window: &WebviewWindow<R>) {}
 
+/// Sandbox capture of the real pill (`KANDO_SANDBOX_PILL_CAPTURE`, docs/testing/tauri-dev-sandbox.md "Capturing the
+/// pill"): the window goes on screen below every normal window (level -1, like `alwaysOnBottom`) with
+/// `orderFrontRegardless`, which neither activates the app nor makes the window key, so `screencapture -l` can take it
+/// while the user's windows stay in front. Debug sandbox runs only (the caller checks).
+#[cfg(target_os = "macos")]
+fn show_behind_everything<R: Runtime>(window: &WebviewWindow<R>) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+
+    let _ = window.set_always_on_top(false);
+    let _ = window.set_always_on_bottom(true);
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ptr) = target.ns_window() else { return };
+        if ptr.is_null() {
+            return;
+        }
+        // SAFETY: the live NSWindow, on the main thread; `orderFrontRegardless` takes no argument and returns nothing
+        unsafe {
+            let ns_window = &*(ptr as *const AnyObject);
+            let _: () = msg_send![ns_window, orderFrontRegardless];
+        }
+        log::info!("overlay: on screen behind every window (sandbox capture)");
+    });
+}
+
+#[cfg(not(target_os = "macos"))]
+fn show_behind_everything<R: Runtime>(_window: &WebviewWindow<R>) {}
+
 fn create_window<R: Runtime>(app: &AppHandle<R>) -> Option<WebviewWindow<R>> {
     let window = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("overlay".into()))
         .title("kan-do")
@@ -388,7 +417,11 @@ fn apply<R: Runtime>(app: &AppHandle<R>) {
         // A sandbox run puts nothing on the user's screen (docs/testing/tauri-dev-sandbox.md, #623): the decision is
         // logged instead, which is what an unattended check reads
         if crate::sandbox_background() {
-            log::info!("overlay: would show (sandbox run, not shown)");
+            if crate::sandbox_pill_capture() {
+                show_behind_everything(&window);
+            } else {
+                log::info!("overlay: would show (sandbox run, not shown)");
+            }
         } else {
             let _ = window.show();
         }

@@ -26,6 +26,12 @@ pub(crate) fn sandbox_background() -> bool {
   cfg!(debug_assertions) && background_requested(std::env::var_os("KANDO_SANDBOX_BACKGROUND").as_deref())
 }
 
+/// A sandbox run that also asked to put the pill on screen behind every window, for a capture
+/// (`KANDO_SANDBOX_PILL_CAPTURE`, docs/testing/tauri-dev-sandbox.md "Capturing the pill"). Never without the sandbox opt-in.
+pub(crate) fn sandbox_pill_capture() -> bool {
+  sandbox_background() && background_requested(std::env::var_os("KANDO_SANDBOX_PILL_CAPTURE").as_deref())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
   let builder = tauri::Builder::default();
@@ -39,6 +45,17 @@ pub fn run() {
   } else {
     builder
   };
+
+  // A web content process that dies is reloaded, and said so at warn (#933). Without a handler of ours tauri-runtime-wry
+  // installs its own and logs "web content process terminated" while *installing* it, at every new webview, so each
+  // window creation read as a crash in the `tauri dev` output.
+  #[cfg(target_os = "macos")]
+  let builder = builder.on_web_content_process_terminate(|webview| {
+    log::warn!("web content process of {} terminated, reloading", webview.label());
+    if let Err(error) = webview.reload() {
+      log::error!("reload after the web content process terminated failed: {error}");
+    }
+  });
 
   // Registered first: a second launch hands over to the running instance and exits (#222).
   #[cfg(desktop)]
