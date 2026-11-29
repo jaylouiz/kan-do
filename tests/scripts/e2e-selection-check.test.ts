@@ -61,6 +61,16 @@ describe('wf_pr_body_check E2E-specs line (#915)', () => {
     expect(bodyCheck(`${line}\n`)).toBe('')
   })
 
+  it('accepts none with CRLF line endings', () => {
+    expect(bodyCheck('E2E-specs: none\r\n')).toBe('')
+  })
+
+  it('names the selected specs when none meets a diff that selects some', () => {
+    const out = check(['components/task/TaskMorphShell.vue', 'utils/sheetPlacement.ts'], 'E2E-specs: none\n')
+    expect(out).toContain('misses spec(s)')
+    expect(out).toContain('scrollbar-shift')
+  })
+
   it('still refuses an unknown spec name', () => {
     expect(bodyCheck('E2E-specs: nonexistent-spec\n')).toContain('no tests/e2e/**/nonexistent-spec.spec.ts')
   })
