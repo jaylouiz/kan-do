@@ -2,7 +2,7 @@ import { TaskStatus } from "~/types/taskStatus";
 import type { CreateUncertain, PendingClear, Subtask, Task } from "@/types/task";
 import { useTaskSources } from '~/composables/useTaskSources';
 import { SourceNotConfiguredError, SourceReadOnlyError, type TaskSourceAdapter } from '~/integrations/sources/types';
-import { copySubtask, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
+import { copySubtask, generateSubtaskId, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
 import { useTasksStore } from "~/store/tasks";
 import { useIntegrationHealthStore } from "~/store/integrationHealth";
 import { useTaskStatisticsStore } from "~/store/taskStatistics";
@@ -69,6 +69,13 @@ const statusWritesByStore = new WeakMap<object, Map<string, StatusWrite>>();
  * reconnect and a manual sync) never create an offline-made task twice: the second sees its id and updates.
  */
 const pushesByStore = new WeakMap<object, Map<string, Promise<boolean>>>();
+/**
+ * The request id of a sub task create that has not settled (#940), per store and row: one per create attempt, kept
+ * while the attempt is retried (a timeout, a failed push) and dropped when the create resolved. A later create of the
+ * same row (undo after a pushed delete, the 404 path, a trash restore) is a new attempt and gets a new id; the row's own
+ * id would make a source that honours request ids answer with the item it created first.
+ */
+const createRequestsByStore = new WeakMap<object, Map<string, string>>();
 
 /**
  * Creates and restores of a source in flight (a page may be on its way), per Pinia app (#578). A removal of a page
@@ -162,6 +169,8 @@ export const useTaskSync = () => {
   statusWritesByStore.set(tasksStore, statusWritesInFlight);
   const pushesInFlight = pushesByStore.get(tasksStore) ?? new Map<string, Promise<boolean>>();
   pushesByStore.set(tasksStore, pushesInFlight);
+  const createRequests = createRequestsByStore.get(tasksStore) ?? new Map<string, string>();
+  createRequestsByStore.set(tasksStore, createRequests);
   const rateLimitedUntil = rateLimitsByStore.get(tasksStore) ?? new Map<SourceId, number>();
   rateLimitsByStore.set(tasksStore, rateLimitedUntil);
   const sourceWritesInFlight = sourceWritesByStore.get(tasksStore) ?? new Map<SourceId, number>();
@@ -555,10 +564,15 @@ export const useTaskSync = () => {
    */
   const pushSubtasks = async (taskId: string, adapter: TaskSourceAdapter): Promise<void> => {
     if (!adapter.addSubtask || !adapter.updateSubtask || !adapter.removeSubtask) return;
-    const first = tasksStore.task(taskId);
-    // Every row costs at most a delete, a rename, a tick, a create and a second create after a 404, plus one order write
-    const cap = ((first?.subtasks?.length ?? 0) + (first?.pendingSync?.subtasksHeld?.length ?? 0)) * 5 + 5;
+    // Every row costs at most a delete, a rename, a tick, a create and a second create after a 404, plus one order write.
+    // Read again every step: rows added while a write was on its way raise the allowance
+    const capOf = (): number => {
+      const current = tasksStore.task(taskId);
+      return ((current?.subtasks?.length ?? 0) + (current?.pendingSync?.subtasksHeld?.length ?? 0)) * 5 + 5;
+    };
+    let cap = capOf();
     for (let step = 0; step < cap; step++) {
+      cap = Math.max(cap, step + capOf());
       const live = tasksStore.task(taskId);
       const held = live?.pendingSync?.subtasksHeld;
       // Moved, deleted or disconnected while a write was on its way: nothing of this source is left to write for
@@ -577,7 +591,11 @@ export const useTaskSync = () => {
           await adapter.updateSubtask(write.externalId, { done: write.done });
           tasksStore.noteSubtaskWrite(taskId, write);
         } else if (write.kind === 'add') {
-          const externalId = await adapter.addSubtask(live, write.row, write.order);
+          const attempt = `${taskId}:${write.row.id}`;
+          const requestId = createRequests.get(attempt) ?? generateSubtaskId();
+          createRequests.set(attempt, requestId);
+          const externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
+          createRequests.delete(attempt);
           tasksStore.noteSubtaskWrite(taskId, write, { externalId });
         } else {
           for (const [index, externalId] of write.externalIds.entries()) {

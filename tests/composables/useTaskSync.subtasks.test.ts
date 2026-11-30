@@ -26,6 +26,8 @@ let unreachable = false
 let created = 0
 const failing = new Set<string>()
 const gone = new Set<string>()
+// `lost` makes one create reach Todoist (its request id is recorded) and the answer get lost
+const lost = new Set<string>()
 vi.mock('@doist/todoist-api-typescript', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     const guard = (call: string, id?: string) => {
@@ -46,6 +48,7 @@ vi.mock('@doist/todoist-api-typescript', () => ({
       addTask: async (args: { content: string; parentId?: string; order?: number }, requestId?: string) => {
         guard(`add:${args.content}:parent=${args.parentId}:order=${args.order}`)
         if (requestId) requestIds.push(requestId)
+        if (lost.delete(`add:${args.content}`)) throw new Error('Failed to fetch')
         return { id: `td-${++created}` }
       },
     }
@@ -86,6 +89,7 @@ describe('sub tasks through useTaskSync (#940)', () => {
     unreachable = false
     failing.clear()
     gone.clear()
+    lost.clear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -133,11 +137,14 @@ describe('sub tasks through useTaskSync (#940)', () => {
     const held = [row('s1', 'Eins', false, 'c1'), row('s2', 'Zwei', false, 'c2'), row('s3', 'Drei', true, 'c3')]
     const addParent = (subtasks?: Subtask[]) => useTasksStore().addTask(task('p1', 'todoist', subtasks ? { subtasks: subtasks.map((entry) => ({ ...entry })) } : {}))
 
-    it('new rows are created under the parent, in order, each with its row id as request id; the marker goes', async () => {
+    it('new rows are created under the parent, in order, each with a request id of its own; the marker goes', async () => {
       addParent()
       expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins'), row('s2', 'Zwei')])).toBe(true)
       expect(sdkCalls).toEqual(['add:Eins:parent=p1:order=1', 'add:Zwei:parent=p1:order=2'])
-      expect(requestIds).toEqual(['s1', 's2'])
+      expect(requestIds).toHaveLength(2)
+      expect(new Set(requestIds).size).toBe(2)
+      expect(requestIds).not.toContain('s1')
+      expect(requestIds).not.toContain('s2')
       expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1'], ['Zwei', false, 'td-2']])
       expect(stored('p1').pendingSync).toBeUndefined()
     })
@@ -266,6 +273,55 @@ describe('sub tasks through useTaskSync (#940)', () => {
       expect(rowsOf('p1')).toEqual([['Eins', false, 'c1'], ['Zwei', false, 'td-1'], ['Drei', true, 'c3']])
     })
 
+    it('undo of a pushed delete creates the row under a new request id, never the one of its first create', async () => {
+      addParent()
+      await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+      const first = requestIds[0]
+      const subtasks = useSubtasks('p1')
+      const restore = subtasks.remove('s1')!
+      await settled('p1')
+      restore()
+      await settled('p1')
+      expect(requestIds).toHaveLength(2)
+      expect(requestIds[1]).not.toBe(first)
+    })
+
+    it('the create after a 404 uses a new request id', async () => {
+      addParent(held)
+      gone.add('c1')
+      useSubtasks('p1').toggle('s1', true)
+      await settled('p1')
+      expect(requestIds).toHaveLength(1)
+      expect(requestIds[0]).not.toBe('s1')
+    })
+
+    it('a create whose answer was lost is retried with the same request id; the next create of that row gets a new one', async () => {
+      addParent()
+      lost.add('add:Eins')
+      expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])).toBe(false)
+      await useTaskSync().syncPendingChanges()
+      await settled('p1')
+      expect(requestIds).toHaveLength(2)
+      expect(requestIds[1]).toBe(requestIds[0])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
+
+      // After the create resolved, deleting and undoing is a new attempt
+      const restore = useSubtasks('p1').remove('s1')!
+      await settled('p1')
+      restore()
+      await settled('p1')
+      expect(requestIds).toHaveLength(3)
+      expect(requestIds[2]).not.toBe(requestIds[0])
+    })
+
+    it('marking the parent done closes it and reopens the children that were open: the rows stay as they were', async () => {
+      addParent(held)
+      await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Done })
+      await settled('p1')
+      expect(sdkCalls).toEqual(['close:p1', 'reopen:c1', 'reopen:c2'])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'c1'], ['Zwei', false, 'c2'], ['Drei', true, 'c3']])
+    })
+
     it('a task made anew (restore from the trash) gets every row created under the new task, ticked rows ticked', async () => {
       // What `TodoistSource.restore` hands back: the rows without their old ids and a record that says Todoist holds none
       useTasksStore().addTask(task('p1', 'todoist', {
@@ -276,6 +332,16 @@ describe('sub tasks through useTaskSync (#940)', () => {
       await settled('p1')
       expect(sdkCalls).toEqual(['add:Eins:parent=p-new:order=1', 'add:Zwei:parent=p-new:order=2', 'close:td-2'])
       expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('rows added while a push is under way do not end in a "did not settle" failure', async () => {
+      addParent()
+      const many = Array.from({ length: 12 }, (_, index) => row(`n${index}`, `Zeile ${index}`))
+      void useTaskSync().editSubtasks('p1', many.slice(0, 1))
+      useSubtasks('p1').add(many.slice(1).map((entry) => entry.title))
+      await settled('p1')
+      expect(stored('p1').pendingSync).toBeUndefined()
+      expect(sdkCalls.filter((call) => call.startsWith('add:'))).toHaveLength(12)
     })
 
     it('a fetch that lands while a change waits neither overwrites nor duplicates the list', async () => {

@@ -214,10 +214,11 @@ export interface TaskSourceAdapter {
    * that went through, so every method does exactly one thing and rejects on any failure.
    *
    * `addSubtask` creates `row` (open, with its title) under `parent` at the 1-based position `order` and resolves to the
-   * id the source gave it. `row.id` is sent as the request id, so a repeat of a create with an unknown outcome is the
-   * same request to a source that honours it.
+   * id the source gave it. `requestId` is sent as the request id: one per create attempt, the same for a retry of that
+   * attempt (a repeat after an unknown outcome is the same request to a source that honours it), a new one for a later
+   * create of the same row. Never `row.id`.
    */
-  addSubtask?(parent: Task, row: Subtask, order: number): Promise<string>
+  addSubtask?(parent: Task, row: Subtask, order: number, requestId: string): Promise<string>
 
   /** Writes a row's title, done state or 1-based position (whichever is given) to the item `externalId`. */
   updateSubtask?(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void>

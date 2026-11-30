@@ -36,6 +36,19 @@ function loadIntegration() {
   return integrationModule
 }
 
+/** "Not found" anywhere in the cause chain (the integration wraps the SDK's error). */
+function isGone(error: unknown): boolean {
+  const seen = new Set<unknown>()
+  let current: unknown = error
+  while (typeof current === 'object' && current !== null && !seen.has(current)) {
+    seen.add(current)
+    const status = current as { statusCode?: number; httpStatusCode?: number }
+    if (status.statusCode === 404 || status.httpStatusCode === 404) return true
+    current = (current as { cause?: unknown }).cause
+  }
+  return false
+}
+
 export class TodoistSource implements TaskSourceAdapter {
   readonly id = 'todoist' as const
   readonly syncsTime = false
@@ -94,9 +107,20 @@ export class TodoistSource implements TaskSourceAdapter {
       : held === TaskStatus.Done ? 'reopen' : null
     if (!write) return null // nothing to write: do not load the SDK chunk (offline it would reject and strand a pendingSync)
     const externalId = externalIdOf(task)
+    // The rows that are open (as the task holds them now) when the parent is closed: Todoist closes every open child
+    // with it and a reopen of the parent reopens none, but the checklist stays as it was (#940)
+    const openChildren = (task.subtasks ?? []).flatMap((row) => (!row.done && row.externalId ? [row.externalId] : []))
     const todoist = await this.load(token)
-    if (write === 'complete' && externalId) await todoist.completeTask(externalId)
-    else if (write === 'reopen' && externalId) await todoist.reopenTask(externalId)
+    if (write === 'complete' && externalId) {
+      await todoist.completeTask(externalId)
+      for (const child of openChildren) {
+        try {
+          await todoist.reopenTask(child)
+        } catch (error) {
+          if (!isGone(error)) throw error // a child Todoist no longer holds is the push of the rows to settle
+        }
+      }
+    } else if (write === 'reopen' && externalId) await todoist.reopenTask(externalId)
     return null
   }
 
@@ -141,11 +165,11 @@ export class TodoistSource implements TaskSourceAdapter {
 
   // Sub tasks (#940): one Todoist child task per row. Each call reads the token before its first `await`, as above.
 
-  async addSubtask(parent: Task, row: Subtask, order: number): Promise<string> {
+  async addSubtask(parent: Task, row: Subtask, order: number, requestId: string): Promise<string> {
     const token = this.token()
     const parentId = externalIdOf(parent)
-    const { id, title } = row
-    return (await this.load(token)).addSubtask(parentId, { title, order, requestId: id })
+    const { title } = row
+    return (await this.load(token)).addSubtask(parentId, { title, order, requestId })
   }
 
   async updateSubtask(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void> {
