@@ -76,7 +76,7 @@
       "vars": {
         "GATE": "access",
         "FEEDBACK_RELAY": "dry-run",
-        "ACCESS_TEAM_DOMAIN": "",
+        "ACCESS_TEAM_DOMAIN": "noisy-resonance-d7cb.cloudflareaccess.com",
         "ACCESS_AUD": "54c8b81d1f84bee82d9fdc838b6d33bc4e91a7ad5a9843304b15691e12b6514f",
       },
     },
