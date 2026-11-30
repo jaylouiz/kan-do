@@ -11,9 +11,9 @@
 export const DEV_ONLY_PAGE_FILES = ['pages/ui.vue', 'pages/error-test.vue'] as const
 
 /**
- * Whether this build is a dev instance (#246): a build made with `KANDO_DEV_INSTANCE=1`. It carries `/ui` and the live
- * copy editor like the E2E build. (The hosted dev instance was the Vercel Preview of the `dev` branch; Vercel is shut
- * down since #747, so no hosted build sets it.)
+ * Whether this build is a dev instance (#246, #946): a build made with `KANDO_DEV_INSTANCE=1`. It carries `/ui`,
+ * `/error-test`, the live copy editor and `?seed=` like the E2E build. The hosted one is the Worker `kando-dev`
+ * (`npm run build:cloudflare:dev`, `main`, behind Cloudflare Access; ADR 021 "Dev instance").
  */
 export function isDevInstance(env: Record<string, string | undefined>): boolean {
   return env.KANDO_DEV_INSTANCE === '1'

@@ -27,9 +27,10 @@ describe('Worker Previews config', () => {
   })
 })
 
-describe('branchKind', () => {
+describe('branchKind (#946: prod follows releases, main goes to the dev instance)', () => {
   it.each([
-    ['main', 'production'],
+    ['production', 'production'],
+    ['main', 'skip'],
     ['proto/812-quick-add', 'preview'],
     ['feat/812-quick-add', 'skip'],
     ['jaylouiz/feat-812-x', 'skip'],

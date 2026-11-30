@@ -283,3 +283,62 @@ describe('readCookie', () => {
     expect(readCookie(null, 'a')).toBeUndefined()
   })
 })
+
+describe('gate access (dev instance, #946)', () => {
+  const ENV: GateEnv = { GATE: 'access', ACCESS_TEAM_DOMAIN: 'team.cloudflareaccess.com', ACCESS_AUD: 'aud' }
+  const run = (path: string, verified: boolean, init: RequestInit = {}) => {
+    const app = vi.fn(async () => new Response('<p>app</p>', { headers: { 'Content-Type': 'text/html' } }))
+    // The token check itself is covered in access.test.ts; here only whether the gate follows it.
+    const headers = new Headers(init.headers)
+    if (verified) headers.set('Cf-Access-Jwt-Assertion', 'x.y.z')
+    const fetchCerts = vi.fn(async () => ({ keys: [] }))
+    return { app, fetchCerts, res: handle(new Request(SITE + path, { ...init, headers }), ENV, app, { fetchCerts, cache: new Map() }) }
+  }
+
+  it('denies without a valid Access token, on every path the token gate exempts too', async () => {
+    for (const [path, init] of [['/ui', {}], ['/favicon.svg', {}], ['/api/feedback', { method: 'POST' }], [`/?secret=${SECRET}`, {}]] as const) {
+      const { app, res } = run(path, false, init)
+      expect((await res).status).toBe(401)
+      expect(app).not.toHaveBeenCalled()
+    }
+  })
+
+  it('denies a request whose token does not verify (no published key)', async () => {
+    const { app, fetchCerts, res } = run('/ui', true)
+    expect((await res).status).toBe(401)
+    expect(fetchCerts).not.toHaveBeenCalled() // a malformed token fails before any key lookup
+    expect(app).not.toHaveBeenCalled()
+  })
+
+  it('ignores the token-gate cookie and secret entirely', async () => {
+    const app = vi.fn(async () => new Response('ok'))
+    const headers = new Headers({ Cookie: await validCookie() })
+    const res = await handle(new Request(`${SITE}/ui?secret=${SECRET}`, { headers }), { ...ENV, GATE_SECRET: SECRET }, app, { cache: new Map() })
+    expect(res.status).toBe(401)
+    expect(app).not.toHaveBeenCalled()
+  })
+
+  it('serves the app (noindex) and a disallow-all robots.txt to a verified Access token', async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']) as CryptoKeyPair
+    const jwk = { ...(await crypto.subtle.exportKey('jwk', pair.publicKey) as JsonWebKey), kid: 'k' }
+    const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url')
+    const input = `${part({ alg: 'RS256', kid: 'k' })}.${part({ aud: ['aud'], iss: 'https://team.cloudflareaccess.com', exp: Math.floor(Date.now() / 1000) + 600 })}`
+    const signature = Buffer.from(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', pair.privateKey, new TextEncoder().encode(input))).toString('base64url')
+    const app = vi.fn(async () => new Response('<p>app</p>', { headers: { 'Content-Type': 'text/html' } }))
+    const deps = { fetchCerts: async () => ({ keys: [jwk] }), cache: new Map() }
+    const headers = { 'Cf-Access-Jwt-Assertion': `${input}.${signature}` }
+    const res = await handle(new Request(`${SITE}/ui`, { headers }), ENV, app, deps)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('X-Robots-Tag')).toBe(ROBOTS_TAG)
+    expect(app).toHaveBeenCalledTimes(1)
+    const robots = await handle(new Request(`${SITE}/robots.txt`, { headers }), ENV, app, deps)
+    expect(await robots.text()).toContain('Disallow: /')
+  })
+
+  it('denies every request when the Access vars are missing', async () => {
+    const app = vi.fn(async () => new Response('ok'))
+    const res = await handle(new Request(`${SITE}/ui`, { headers: { 'Cf-Access-Jwt-Assertion': 'a.b.c' } }), { GATE: 'access' }, app)
+    expect(res.status).toBe(401)
+    expect(app).not.toHaveBeenCalled()
+  })
+})

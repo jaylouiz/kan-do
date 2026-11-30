@@ -10,6 +10,7 @@
  * The 401 page carries the share tags for the same crawlers.
  */
 
+import { verifyAccessJwt, type AccessDeps, type AccessEnv } from './access'
 import { logWorkerError } from './log'
 import { isPublicAssetRequest } from './public-assets'
 import { shareMeta } from './share'
@@ -21,7 +22,8 @@ export const ROBOTS_TAG = 'noindex, nofollow'
 /** The only path the gate lets through without the token, for POST and OPTIONS only. */
 export const FEEDBACK_PATH = '/api/feedback'
 
-export interface GateEnv {
+export interface GateEnv extends AccessEnv {
+  /** `"on"` (default, also when missing): the token gate. `"off"`: open. `"access"`: Cloudflare Access only (dev instance, #946). */
   GATE?: string
   GATE_SECRET?: string
 }
@@ -64,9 +66,15 @@ function isFeedbackRequest(request: Request, url: URL): boolean {
   return url.pathname === FEEDBACK_PATH && (request.method === 'POST' || request.method === 'OPTIONS')
 }
 
-export async function decide(request: Request, env: GateEnv): Promise<Decision> {
+export async function decide(request: Request, env: GateEnv, access: AccessDeps = {}): Promise<Decision> {
   if (!gateOn(env)) return { kind: 'pass' }
   const url = new URL(request.url)
+  // Dev instance (#946): Cloudflare Access is the only lock, and the Worker checks its token itself, so a missing Access
+  // application denies instead of opening. No exemption: no relay, no brand asset, no token cookie gets past it.
+  if (env.GATE === 'access') {
+    if (!(await verifyAccessJwt(request, env, access))) return { kind: 'deny' }
+    return url.pathname === '/robots.txt' ? { kind: 'robots' } : { kind: 'serve' }
+  }
   if (url.pathname === '/robots.txt') return { kind: 'robots' }
   // Checked before the secret: a `secret` parameter on the relay route is ignored, never turned into a redirect.
   if (isFeedbackRequest(request, url)) return { kind: 'serve' }
@@ -154,8 +162,8 @@ export function denyResponse(origin: string): Response {
 }
 
 /** The whole request path: decide, then answer or hand the request to the app with the gate's header on its response. */
-export async function handle(request: Request, env: GateEnv, app: AppHandler): Promise<Response> {
-  const decision = await decide(request, env)
+export async function handle(request: Request, env: GateEnv, app: AppHandler, access?: AccessDeps): Promise<Response> {
+  const decision = await decide(request, env, access)
   switch (decision.kind) {
     case 'pass':
       return app(request)
