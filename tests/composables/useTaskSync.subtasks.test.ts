@@ -385,7 +385,7 @@ describe('sub tasks through useTaskSync (#940)', () => {
         expect(stored('p1').pendingSync).toBeUndefined()
       })
 
-      it('ticks and unticks while the task is done send nothing; the reopen reopens the rows open by then', async () => {
+      it('while the task is done a tick goes out and an untick waits; the reopen reopens the rows open by then', async () => {
         addParent(held)
         todoistHolds(held)
         await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Done })
@@ -394,15 +394,75 @@ describe('sub tasks through useTaskSync (#940)', () => {
         await settled('p1')
         useSubtasks('p1').toggle('s3', false)
         await settled('p1')
-        expect(sdkCalls).toEqual(['close:p1'])
+        // The close of a child Todoist closed with the task is harmless; the untick would reopen the task
+        expect(sdkCalls).toEqual(['close:p1', 'close:c1'])
         expect(todoistState.get('p1')!.checked).toBe(true)
         fetchFromTodoist()
         expect(rowsOf('p1')).toEqual([['Eins', true, 'c1'], ['Zwei', false, 'c2'], ['Drei', false, 'c3']])
 
         await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Open })
         await settled('p1')
-        expect(sdkCalls).toEqual(['close:p1', 'reopen:p1', 'reopen:c2', 'reopen:c3'])
+        expect(sdkCalls).toEqual(['close:p1', 'close:c1', 'reopen:p1', 'reopen:c2', 'reopen:c3'])
         expect([...todoistState].map(([id, entry]) => [id, entry.checked])).toEqual([['p1', false], ['c1', true], ['c2', false], ['c3', false]])
+      })
+
+      it('a row added while the task is done and then ticked is closed in Todoist; the reopen leaves it closed', async () => {
+        addParent(held)
+        todoistHolds(held)
+        await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Done })
+        await settled('p1')
+        useSubtasks('p1').add(['Vier'])
+        await settled('p1')
+        // Todoist makes the child open under the closed task
+        expect(todoistState.get('td-1')).toEqual({ parentId: 'p1', checked: false })
+        const vier = stored('p1').subtasks!.find((entry) => entry.title === 'Vier')!
+        useSubtasks('p1').toggle(vier.id, true)
+        await settled('p1')
+        expect(sdkCalls).toEqual(['close:p1', 'add:Vier:parent=p1:order=4', 'close:td-1'])
+        expect(todoistState.get('td-1')!.checked).toBe(true)
+
+        await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Open })
+        await settled('p1')
+        expect(sdkCalls.slice(3)).toEqual(['reopen:p1', 'reopen:c1', 'reopen:c2'])
+        expect([...todoistState].map(([id, entry]) => [id, entry.checked]))
+          .toEqual([['p1', false], ['c1', false], ['c2', false], ['c3', true], ['td-1', true]])
+        expect(stored('p1').pendingSync).toBeUndefined()
+        // The fetch helper titles a child it does not know by its id: compare the state of each row
+        fetchFromTodoist()
+        expect(rowsOf('p1').map(([, done, id]) => [done, id])).toEqual([[false, 'c1'], [false, 'c2'], [true, 'c3'], [true, 'td-1']])
+      })
+
+      it('a restored done task: its ticked rows are closed in Todoist, and after a reopen Todoist holds what kan-do shows', async () => {
+        // What `TodoistSource.restore` hands back for a done task: made anew and closed, the rows without their old ids
+        todoistState.set('p-new', { checked: true })
+        useTasksStore().addTask(task('p1', 'todoist', {
+          externalId: 'p-new', status: TaskStatus.Done, subtasks: [row('s1', 'Eins'), row('s2', 'Zwei', true)],
+          pendingSync: { since: Date.now(), attempts: 0, lastError: null, upstreamDone: true, subtasksHeld: [] },
+        }))
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        expect(sdkCalls).toEqual(['add:Eins:parent=p-new:order=1', 'add:Zwei:parent=p-new:order=2', 'close:td-2'])
+        expect(stored('p1').pendingSync).toBeUndefined()
+
+        await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Open })
+        await settled('p1')
+        expect(sdkCalls.slice(3)).toEqual(['reopen:p-new', 'reopen:td-1'])
+        expect([...todoistState].map(([id, entry]) => [id, entry.checked])).toEqual([['p-new', false], ['td-1', false], ['td-2', true]])
+        expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1'], ['Zwei', true, 'td-2']])
+        expect(stored('p1').pendingSync).toBeUndefined()
+      })
+
+      it('a recurring task marked done: a tick of a row reaches Todoist (its children were reset with the close)', async () => {
+        addParent(held)
+        todoistHolds(held, { recurring: true })
+        await useTaskSync().updateTaskStatus({ taskId: 'p1', status: TaskStatus.Done })
+        await settled('p1')
+        expect(todoistState.get('c1')!.checked).toBe(false)
+        useSubtasks('p1').toggle('s1', true)
+        await settled('p1')
+        expect(sdkCalls).toEqual(['close:p1', 'close:c1'])
+        expect(todoistState.get('c1')!.checked).toBe(true)
+        expect(stored('p1').pendingSync).toBeUndefined()
       })
 
       it('a child reopen that fails after the task reopened is retried alone: no second close, no second reopen of the task', async () => {

@@ -121,8 +121,8 @@ export interface TaskSourceAdapter {
 
   /**
    * `true` for a source whose close of a task also closes its open sub tasks and whose reopen of a sub task also reopens
-   * the task (Todoist, #940). kan-do keeps the rows as they are: `update` closes only the task, no tick of a row is sent
-   * while the source holds the task closed, a fetch leaves the rows of a task the source holds closed alone, and after a
+   * the task (Todoist, #940). kan-do keeps the rows as they are: `update` closes only the task, no untick of a row is sent
+   * while the source holds the task closed (a tick is, for a child made while it was closed), a fetch leaves the rows of a task the source holds closed alone, and after a
    * reopen of the task the push reopens the rows that are open in kan-do.
    */
   readonly closesSubtasksWithTask?: boolean

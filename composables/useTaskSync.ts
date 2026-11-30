@@ -589,9 +589,12 @@ export const useTaskSync = () => {
           await adapter.updateSubtask(write.externalId, { title: write.title });
           tasksStore.noteSubtaskWrite(taskId, write);
         } else if (write.kind === 'done') {
-          // The source holds the task closed and with it every child (Todoist): a tick is what it holds already, and an
-          // untick would reopen the task. The record takes the row as it is; a reopen of the task reopens the open rows
-          if (adapter.closesSubtasksWithTask !== true || live.pendingSync?.upstreamDone !== true) {
+          // A tick always goes out: a child Todoist made while the task was closed (a restore, a row added meanwhile) is
+          // open there, and a close of a closed child is harmless. An untick waits while the source holds the task
+          // closed (Todoist): it would reopen the task. The record takes the row as it is; a reopen of the task marks
+          // every child closed and reopens the rows open in kan-do by then
+          const holdsBack = !write.done && adapter.closesSubtasksWithTask === true && live.pendingSync?.upstreamDone === true;
+          if (!holdsBack) {
             await adapter.updateSubtask(write.externalId, { done: write.done });
           }
           tasksStore.noteSubtaskWrite(taskId, write);
