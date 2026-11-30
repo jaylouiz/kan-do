@@ -96,18 +96,24 @@ describe('verifyAccessJwt', () => {
     expect(await verify(await sign(k1.privateKey, claims()))).toBe(false)
   })
 
-  it('caches the certs and refetches once for an unknown kid (key rotation)', async () => {
+  it('caches the certs; an unknown kid refetches at most once a minute (key rotation, no fetch burst)', async () => {
     const k1 = await keyPair('k1')
     const k2 = await keyPair('k2')
     let published = [k1.jwk]
+    let now = NOW
     const fetchCerts = vi.fn<CertsFetcher>(async () => ({ keys: published }))
     const cache = new Map()
-    const verify = (token: string) => verifyAccessJwt(new Request('https://x/', { headers: { [ACCESS_HEADER]: token } }), ENV, { fetchCerts, now: () => NOW, cache })
+    const verify = (token: string) => verifyAccessJwt(new Request('https://x/', { headers: { [ACCESS_HEADER]: token } }), ENV, { fetchCerts, now: () => now, cache })
     expect(await verify(await sign(k1.privateKey, claims()))).toBe(true)
     expect(await verify(await sign(k1.privateKey, claims()))).toBe(true)
     expect(fetchCerts).toHaveBeenCalledTimes(1)
+    // A burst of unknown kids inside the minute: no new fetch, all denied.
+    for (const kid of ['x1', 'x2', 'x3']) expect(await verify(await sign(k1.privateKey, claims(), { alg: 'RS256', kid }))).toBe(false)
+    expect(fetchCerts).toHaveBeenCalledTimes(1)
+    // Access rotates: after the minute, the new kid triggers one refetch and verifies.
     published = [k1.jwk, k2.jwk]
-    expect(await verify(await sign(k2.privateKey, claims(), { alg: 'RS256', kid: 'k2' }))).toBe(true)
+    now = NOW + 61
+    expect(await verify(await sign(k2.privateKey, claims({ exp: now + 600 }), { alg: 'RS256', kid: 'k2' }))).toBe(true)
     expect(fetchCerts).toHaveBeenCalledTimes(2)
   })
 })

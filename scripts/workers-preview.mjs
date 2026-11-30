@@ -3,7 +3,7 @@
  * Workers Builds branch handling and Worker Previews of design prototypes (ADR 021 "Prototype previews").
  *
  * Two Workers build from this repository through Workers Builds (#946, ADR 021 "Pipeline"):
- * - `kando` (production): its production branch is `production`, which only `.github/workflows/deploy-web.yml` moves, to a
+ * - `kando` (production): its production branch is `production`, which only `scripts/web-deploy.mjs` moves, to a
  *   released tag. Of the other branches only `proto/*` (design-round prototypes) builds, as a Worker Preview; `main` and
  *   every PR branch are a no-op: kan-do pushes 200+ PR branches a month, and Workers Free has one concurrent build.
  * - `kando-dev` (the dev instance, `wrangler.jsonc` `env.dev`): builds and deploys `main` only, with the dev tools in.
@@ -31,7 +31,7 @@ export const SUBDOMAIN = 'julius-wuestefeld'
 /** A DNS label holds 63 characters; the preview host's first label is `<name>-<worker>`. */
 export const MAX_NAME = 63 - WORKER.length - 1
 
-/** The production branch of the `kando` Worker: a released tag's commit (`deploy-web.yml`), never `main`. */
+/** The production branch of the `kando` Worker: a released tag's commit (`scripts/web-deploy.mjs`), never `main`. */
 export const PRODUCTION_BRANCH = 'production'
 /** The branch the dev instance `kando-dev` tracks. */
 export const DEV_BRANCH = 'main'

@@ -123,7 +123,7 @@ The issue body is the single current spec; comments hold the history. `inbox` is
 
 ## CI
 
-`.github/workflows/ci.yml`: a PR runs `quality` only (lint, typecheck, Vitest); a push to `main` and a manual run (`gh workflow run ci.yml`) also run every E2E spec. No merge waits for remote CI (owner decision 2026-11-12, alpha phase); a red `main` run means a merge broke something: fix forward. The local gate stays: `npm run verify` before opening a PR, `npm run build` when the PR touches `nuxt.config.ts`, `package.json`, `app.config.ts` or `server/`, the `E2E-specs: a b c` line in the PR body, and the pre-merge hook's tiered E2E run on `gh pr merge` (`.claude/rules/e2e-gate.md`). `main` deploys to the Access-guarded dev instance `kan-do-dev.julius-wuestefeld.de`, a published release (by `scripts/web-deploy-rule.mjs`) to production (ADR 021, #946); no Vercel (#747). Workflow detail: `.claude/rules/ci.md`.
+`.github/workflows/ci.yml`: a PR runs `quality` only (lint, typecheck, Vitest); a push to `main` and a manual run (`gh workflow run ci.yml`) also run every E2E spec. No merge waits for remote CI (owner decision 2026-11-12, alpha phase); a red `main` run means a merge broke something: fix forward. The local gate stays: `npm run verify` before opening a PR, `npm run build` when the PR touches `nuxt.config.ts`, `package.json`, `app.config.ts` or `server/`, the `E2E-specs: a b c` line in the PR body, and the pre-merge hook's tiered E2E run on `gh pr merge` (`.claude/rules/e2e-gate.md`). `main` deploys to the Access-guarded dev instance `kan-do-dev.julius-wuestefeld.de`, a published release to production (`scripts/web-deploy.mjs`, run by `npm run release`) (ADR 021, #946); no Vercel (#747). Workflow detail: `.claude/rules/ci.md`.
 
 ## Cloud sessions
 

@@ -10,8 +10,9 @@
 import { logWorkerError } from './log'
 
 export const ACCESS_HEADER = 'Cf-Access-Jwt-Assertion'
-/** Keys are refetched after this, and once at once for an unknown `kid` (Access rotates its keys). */
+/** Keys are refetched after this, and for an unknown `kid` (Access rotates its keys) at most once per FORCED_REFETCH_SECONDS. */
 const CERTS_TTL_SECONDS = 60 * 60
+const FORCED_REFETCH_SECONDS = 60
 const CLOCK_SKEW_SECONDS = 60
 
 export interface AccessEnv {
@@ -58,8 +59,11 @@ async function keysFor(team: string, kid: string, deps: Required<AccessDeps>): P
   const url = `https://${team}/cdn-cgi/access/certs`
   const cached = deps.cache.get(url)
   const fresh = cached && deps.now() - cached.fetchedAt < CERTS_TTL_SECONDS
-  const hit = fresh ? cached.keys.find(key => key.kid === kid) : undefined
-  if (hit) return hit
+  if (fresh) {
+    const hit = cached.keys.find(key => key.kid === kid)
+    // A burst of tokens with made-up `kid`s must not turn into as many fetches of the certs.
+    if (hit || deps.now() - cached.fetchedAt < FORCED_REFETCH_SECONDS) return hit
+  }
   const body = await deps.fetchCerts(url)
   const keys = Array.isArray(body.keys) ? body.keys : []
   deps.cache.set(url, { keys, fetchedAt: deps.now() })

@@ -386,7 +386,8 @@ export default defineNuxtConfig({
       // Tree-shaken to `false` in production.
       // The public web instance (#742): the Cloudflare build. Notion shows as not available there; desktop, dev, E2E keep it.
       '__PUBLIC_CLOUD__': isPublicCloud,
-      // The dev instance (#946) gets it for `?seed=` (plugins/e2e-seed.client.ts); it is a Cloudflare build, so Notion stays off.
+      // The dev instance (#946) gets it for `?seed=` (plugins/e2e-seed.client.ts). It also lets the Notion stub token and
+      // `?seed=notion` through there, but that build has no Notion routes (the Worker answers 404), so such a board only shows sync errors.
       '__NOTION_STUB_ALLOWED__': process.env.NOTION_STUB_ENABLED === 'true'
         || process.env.NODE_ENV !== 'production'
         || isDevInstance(process.env),

@@ -83,7 +83,7 @@ wf_proto_preview_url() {
   sha=$(git ls-remote origin "refs/heads/$1" | cut -f1)
   [ -n "$sha" ] || { echo "preview: $1 is not pushed" >&2; return 1; }
   while :; do
-    run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "Workers Builds: kando-dev")][0] | "\(.status) \(.conclusion)"' 2>/dev/null) || run=""
+    run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "Workers Builds: kando")][0] | "\(.status) \(.conclusion)"' 2>/dev/null) || run=""
     case "$run" in
       "completed success") node "$root/scripts/workers-preview.mjs" url "$1"; return 0 ;;
       completed*) echo "preview: Workers Builds ${run#completed } for $1 (${sha:0:7})" >&2; return 1 ;;

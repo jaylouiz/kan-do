@@ -458,6 +458,11 @@ function publish(options, context) {
     return
   }
   for (const step of publishSteps({ version })) execute(step, dryRun)
+  // The web instance follows the release (#946): scripts/web-deploy.mjs moves `production` when the rule says so. The
+  // release is already published, so a failure here only warns: `npm run web:deploy -- <version>` repeats it.
+  if (dryRun) return console.log(`$ node scripts/web-deploy.mjs ${version}   # move production to v${version} if the web deploy rule says so`)
+  const web = spawnSync('node', [join(ROOT, 'scripts/web-deploy.mjs'), version], { cwd: ROOT, stdio: 'inherit' })
+  if (web.status !== 0) console.warn(`Web deploy did not run through; repeat it with: npm run web:deploy -- ${version}`)
 }
 
 async function main() {

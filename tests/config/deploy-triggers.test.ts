@@ -55,34 +55,8 @@ describe('ci.yml triggers', () => {
   })
 })
 
-describe('deploy-web.yml (#946: the production web instance follows releases)', () => {
-  const text = read('.github/workflows/deploy-web.yml')
-  const doc = parse(text) as { on: Record<string, unknown>, permissions: unknown }
-
-  it('runs only on a published release and by hand, may push and holds no secret', () => {
-    expect(Object.keys(doc.on).sort()).toEqual(['release', 'workflow_dispatch'])
-    expect(doc.on.release).toEqual({ types: ['published'] })
-    expect(doc.permissions).toEqual({ contents: 'write' })
-    expect(text).not.toContain('${{ secrets.')
-    expect(text).not.toContain('pull_request')
-  })
-
-  it('applies the deploy rule and moves only the production branch', () => {
-    expect(text).toContain('node scripts/web-deploy-rule.mjs')
-    const pushes = text.split('\n').filter(line => /git push/.test(line))
-    expect(pushes).toEqual([expect.stringContaining('"HEAD:refs/heads/production"')])
-  })
-
-  it('reads user-controlled text only through env, never inline in a run script', () => {
-    for (const block of text.split(/\n\s+run: /).slice(1)) {
-      const script = block.split(/\n\s{6}- /)[0]!
-      expect(script).not.toMatch(/\$\{\{\s*(inputs|github\.event)/)
-    }
-  })
-})
-
 describe('third-party actions', () => {
-  it.each(['.github/workflows/ci.yml', '.github/workflows/release.yml', '.github/workflows/deploy-web.yml'])('%s pins every action by commit SHA with the version as a comment', (file) => {
+  it.each(['.github/workflows/ci.yml', '.github/workflows/release.yml'])('%s pins every action by commit SHA with the version as a comment', (file) => {
     const uses = read(file).split('\n').filter(line => /^\s*-?\s*uses:/.test(line))
     expect(uses.length).toBeGreaterThan(0)
     for (const line of uses) expect(line).toMatch(/uses: [\w.-]+\/[\w.-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/)
