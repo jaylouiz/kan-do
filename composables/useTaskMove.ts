@@ -65,8 +65,11 @@ export function useTaskMove() {
    */
   function moveTaskToSource(taskId: string, target: SourceId): boolean {
     // Neither out of nor into a source that is read-only in kan-do (Reminders, #551)
-    const from = tasksStore.task(taskId)?.source
+    const moving = tasksStore.task(taskId)
+    const from = moving?.source
     if (from !== undefined && (!sourceCan(from, 'moveOut') || !sourceCan(target, 'create'))) return false
+    // Sub tasks never get lost in a move (#940, D4): a source without them takes no task that has some
+    if ((moving?.subtasks?.length ?? 0) > 0 && !sourceCan(target, 'subtasks')) return false
     const previous = tasksStore.reassignSource(taskId, target)
     if (!previous) return false
     tasksStore.holdMove(taskId)

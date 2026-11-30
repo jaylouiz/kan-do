@@ -889,5 +889,15 @@
     "avoidEn": [],
     "status": "proposed",
     "note": "#853: the tour's first note on the sample board. The tasks on it are \"Beispiele\" / \"examples\"; the welcome page's button stays \"Beispiel anzeigen\"."
+  },
+  {
+    "id": "subtask",
+    "concept": "A step of a task: one row of the task's checklist, never a card of its own (#940)",
+    "de": "Teilaufgabe",
+    "en": "subtask",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#940: the tab \"Teilaufgaben\" of the task sheet and the next step on the card. Design's draft and code comments write \"sub task\"; the UI form is one word in both languages."
   }
 ]

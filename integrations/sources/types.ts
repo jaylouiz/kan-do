@@ -6,7 +6,7 @@
  * fetches every connected source through its adapter. Adapters are thin wrappers: the integration classes
  * keep their behaviour. Adapters receive tasks, never ids: an integration is addressed by `externalIdOf(task)`.
  */
-import type { CreateUncertain, PendingClear, Task } from '~/types/task'
+import type { CreateUncertain, PendingClear, Subtask, Task } from '~/types/task'
 import type { TaskStatus } from '~/types/taskStatus'
 import type { IntegrationHealth } from '~/types/integration'
 import type { SourceCapabilities, SourceId } from '~/types/taskSource'
@@ -206,6 +206,24 @@ export interface TaskSourceAdapter {
    * of a later restore makes a source that can tell look for the page first (Notion, through `create`).
    */
   restore(task: Task, ctx?: RestoreContext): Promise<Task>
+
+  /**
+   * Sub task writes (#940), present on a source that holds a task's sub tasks as items of its own (Todoist: child
+   * tasks; `capabilities.subtasks`). Local has none: its list lives in the store. `useTaskSync` sends one write at a
+   * time, the difference between what the source holds and the task's list (`nextSubtaskWrite`), and notes each one
+   * that went through, so every method does exactly one thing and rejects on any failure.
+   *
+   * `addSubtask` creates `row` (open, with its title) under `parent` at the 1-based position `order` and resolves to the
+   * id the source gave it. `row.id` is sent as the request id, so a repeat of a create with an unknown outcome is the
+   * same request to a source that honours it.
+   */
+  addSubtask?(parent: Task, row: Subtask, order: number): Promise<string>
+
+  /** Writes a row's title, done state or 1-based position (whichever is given) to the item `externalId`. */
+  updateSubtask?(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void>
+
+  /** Deletes the item `externalId` at the source. Rejects on failure; the caller takes "not found" (404) as done. */
+  removeSubtask?(externalId: string): Promise<void>
 
   /**
    * Whether archiving a task is a status write on the source's side (Notion with an archive status mapped, or

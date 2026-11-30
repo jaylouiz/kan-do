@@ -1,0 +1,300 @@
+/**
+ * #940: sub tasks through `useTaskSync.editSubtasks`, the one writer. A Local list lives in the store only; a source
+ * without the capability has none; a Todoist list is written as child tasks, one write at a time, resumable after a
+ * failure (the marker's `subtasksHeld` is the record of what Todoist holds). Sequences through the real adapter and
+ * integration; only the SDK is replaced and records the requests that went through.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+import { sourceOf } from '../helpers/taskSource'
+
+vi.mock('~/composables/useErrorHandler', () => ({
+  useErrorHandler: () => ({ handleError: vi.fn(), handleSuccess: vi.fn() }),
+}))
+vi.mock('~/store/taskStatistics', () => ({
+  useTaskStatisticsStore: () => ({
+    recordTaskCompletion: vi.fn(), removeTaskRecord: vi.fn(), updateTaskRecord: vi.fn(), setCompletionDate: vi.fn(() => true),
+    syncExistingDoneTasks: vi.fn(), removeDiscardedTime: vi.fn(),
+  }),
+}))
+
+// While `unreachable`, every request fails like a lost connection; `failing` makes one named request fail once
+// (the name up to its second colon, e.g. `add:Zwei`), `gone` makes every request for an id answer "not found".
+const sdkCalls: string[] = []
+const requestIds: string[] = []
+let unreachable = false
+let created = 0
+const failing = new Set<string>()
+const gone = new Set<string>()
+vi.mock('@doist/todoist-api-typescript', () => ({
+  TodoistApi: vi.fn().mockImplementation(function () {
+    const guard = (call: string, id?: string) => {
+      if (unreachable) throw new Error('Failed to fetch')
+      if (failing.delete(call)) throw new Error('HTTP 500')
+      if (id !== undefined && gone.has(id)) throw Object.assign(new Error('Not found'), { httpStatusCode: 404 })
+      sdkCalls.push(call)
+    }
+    return {
+      closeTask: async (id: string) => { guard(`close:${id}`, id); return true },
+      reopenTask: async (id: string) => { guard(`reopen:${id}`, id); return true },
+      deleteTask: async (id: string) => { guard(`delete:${id}`, id); return true },
+      updateTask: async (id: string, args: { content?: string; order?: number }) => {
+        guard(`update:${id}:${args.content !== undefined ? `title=${args.content}` : `order=${args.order}`}`, id)
+        return { id }
+      },
+      getProjects: async () => ({ results: [] }),
+      addTask: async (args: { content: string; parentId?: string; order?: number }, requestId?: string) => {
+        guard(`add:${args.content}:parent=${args.parentId}:order=${args.order}`)
+        if (requestId) requestIds.push(requestId)
+        return { id: `td-${++created}` }
+      },
+    }
+  }),
+}))
+
+/* eslint-disable import/first -- order-sensitive: mocks must be registered before the SUT is imported */
+import { useTaskSync } from '~/composables/useTaskSync'
+import { useSubtasks } from '~/composables/useSubtasks'
+import { useTasksStore } from '~/store/tasks'
+import { useBoardStore } from '~/store/board'
+import { TaskStatus } from '~/types/taskStatus'
+import type { Subtask, Task } from '~/types/task'
+import type { SourceId } from '~/types/taskSource'
+/* eslint-enable import/first */
+
+const task = (id: string, source: SourceId, overrides: Partial<Task> = {}): Task => ({
+  id, ...sourceOf(id, source), title: id, notes: null, status: TaskStatus.Open, priority: 1, timeBoxSeconds: 0, timeSpentSeconds: 0,
+  topicColorCode: null, topic: null, timerId: null, activity: null, createdAt: new Date('2026-01-01T00:00:00Z'), ...overrides,
+})
+const row = (id: string, title: string, done = false, externalId?: string): Subtask =>
+  ({ id, title, done, ...(externalId === undefined ? {} : { externalId }) })
+const stored = (id: string) => useTasksStore().task(id)!
+const rowsOf = (id: string) => (stored(id).subtasks ?? []).map((entry) => [entry.title, entry.done, entry.externalId])
+
+/** Waits until the pushes of the task have settled (`void`-started pushes are not awaited by their caller). */
+async function settled(taskId: string): Promise<void> {
+  await vi.waitFor(() => expect(useTaskSync().isPushing(taskId)).toBe(false))
+}
+
+describe('sub tasks through useTaskSync (#940)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    sdkCalls.length = 0
+    requestIds.length = 0
+    created = 0
+    unreachable = false
+    failing.clear()
+    gone.clear()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    useBoardStore().setSources({ connected: ['todoist', 'notion'], default: 'local' })
+    useBoardStore().boardConfig.todoistApiToken = 'token'
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  describe('Local', () => {
+    it('stores the list on the task: no marker, no request', async () => {
+      useTasksStore().addTask(task('a', 'local'))
+      expect(await useTaskSync().editSubtasks('a', [row('s1', 'Eins'), row('s2', 'Zwei', true)])).toBe(true)
+      expect(rowsOf('a')).toEqual([['Eins', false, undefined], ['Zwei', true, undefined]])
+      expect(stored('a').pendingSync).toBeUndefined()
+      expect(sdkCalls).toEqual([])
+    })
+
+    it('an emptied list leaves no list behind (nothing is stored for it)', async () => {
+      useTasksStore().addTask(task('a', 'local', { subtasks: [row('s1', 'Eins')] }))
+      await useTaskSync().editSubtasks('a', [])
+      expect(stored('a').subtasks).toBeUndefined()
+      expect(JSON.parse(JSON.stringify(stored('a')))).not.toHaveProperty('subtasks')
+    })
+  })
+
+  describe('a source without sub tasks (Notion)', () => {
+    it('refuses the list: false, nothing stored, no marker', async () => {
+      useTasksStore().addTask(task('n', 'notion'))
+      expect(await useTaskSync().editSubtasks('n', [row('s1', 'Eins')])).toBe(false)
+      expect(stored('n').subtasks).toBeUndefined()
+      expect(stored('n').pendingSync).toBeUndefined()
+    })
+
+    it('the UI composable is off and its actions do nothing', () => {
+      useTasksStore().addTask(task('n', 'notion'))
+      const subtasks = useSubtasks('n')
+      subtasks.add(['Eins'])
+      expect(subtasks.enabled.value).toBe(false)
+      expect(subtasks.rows.value).toEqual([])
+      expect(stored('n').subtasks).toBeUndefined()
+    })
+  })
+
+  describe('Todoist', () => {
+    const held = [row('s1', 'Eins', false, 'c1'), row('s2', 'Zwei', false, 'c2'), row('s3', 'Drei', true, 'c3')]
+    const addParent = (subtasks?: Subtask[]) => useTasksStore().addTask(task('p1', 'todoist', subtasks ? { subtasks: subtasks.map((entry) => ({ ...entry })) } : {}))
+
+    it('new rows are created under the parent, in order, each with its row id as request id; the marker goes', async () => {
+      addParent()
+      expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins'), row('s2', 'Zwei')])).toBe(true)
+      expect(sdkCalls).toEqual(['add:Eins:parent=p1:order=1', 'add:Zwei:parent=p1:order=2'])
+      expect(requestIds).toEqual(['s1', 's2'])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1'], ['Zwei', false, 'td-2']])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('a tick completes the child, an untick reopens it', async () => {
+      addParent(held)
+      const subtasks = useSubtasks('p1')
+      subtasks.toggle('s1', true)
+      await settled('p1')
+      subtasks.toggle('s3', false)
+      await settled('p1')
+      expect(sdkCalls).toEqual(['close:c1', 'reopen:c3'])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('a rename updates the content; an empty title is refused and sends nothing', async () => {
+      addParent(held)
+      const subtasks = useSubtasks('p1')
+      subtasks.rename('s2', '  Zwei neu ')
+      await settled('p1')
+      subtasks.rename('s2', '   ')
+      await settled('p1')
+      expect(sdkCalls).toEqual(['update:c2:title=Zwei neu'])
+      expect(rowsOf('p1')[1]).toEqual(['Zwei neu', false, 'c2'])
+    })
+
+    it('a delete deletes the child and only that one', async () => {
+      addParent(held)
+      useSubtasks('p1').remove('s2')
+      await settled('p1')
+      expect(sdkCalls).toEqual(['delete:c2'])
+      expect(rowsOf('p1').map(([title]) => title)).toEqual(['Eins', 'Drei'])
+    })
+
+    it('a new order is written as the position of every child', async () => {
+      addParent(held)
+      expect(useSubtasks('p1').move('s3', 0)).toBe(0)
+      await settled('p1')
+      expect(sdkCalls).toEqual(['update:c3:order=1', 'update:c1:order=2', 'update:c2:order=3'])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('the same list again sends nothing and sets no marker', async () => {
+      addParent(held)
+      expect(await useTaskSync().editSubtasks('p1', held)).toBe(true)
+      expect(sdkCalls).toEqual([])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('a push that fails after the first create keeps it; the retry creates only the rest: one create per row', async () => {
+      addParent()
+      failing.add('add:Zwei:parent=p1:order=2')
+      expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins'), row('s2', 'Zwei'), row('s3', 'Drei')])).toBe(false)
+      expect(sdkCalls).toEqual(['add:Eins:parent=p1:order=1'])
+      expect(stored('p1').pendingSync?.subtasksHeld).toEqual([row('s1', 'Eins', false, 'td-1')])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1'], ['Zwei', false, undefined], ['Drei', false, undefined]])
+
+      await useTaskSync().syncPendingChanges()
+      await settled('p1')
+      expect(sdkCalls).toEqual(['add:Eins:parent=p1:order=1', 'add:Zwei:parent=p1:order=2', 'add:Drei:parent=p1:order=3'])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1'], ['Zwei', false, 'td-2'], ['Drei', false, 'td-3']])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('changes made while Todoist is unreachable wait on the marker and go out together afterwards', async () => {
+      addParent(held)
+      unreachable = true
+      const subtasks = useSubtasks('p1')
+      subtasks.toggle('s1', true)
+      await settled('p1')
+      subtasks.add(['Vier'])
+      await settled('p1')
+      expect(sdkCalls).toEqual([])
+      // The record is what Todoist held before the first change, not the list as it is now
+      expect(stored('p1').pendingSync?.subtasksHeld).toEqual(held)
+
+      unreachable = false
+      await useTaskSync().syncPendingChanges()
+      await settled('p1')
+      expect(sdkCalls).toEqual(['close:c1', 'add:Vier:parent=p1:order=4'])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('a delete of a child Todoist no longer holds counts as done', async () => {
+      addParent(held)
+      gone.add('c2')
+      useSubtasks('p1').remove('s2')
+      await settled('p1')
+      expect(sdkCalls).toEqual([])
+      expect(stored('p1').pendingSync).toBeUndefined()
+      expect(rowsOf('p1').map(([title]) => title)).toEqual(['Eins', 'Drei'])
+    })
+
+    it('a tick of a child Todoist no longer holds creates the row again and ticks it', async () => {
+      addParent(held)
+      gone.add('c1')
+      useSubtasks('p1').toggle('s1', true)
+      await settled('p1')
+      expect(sdkCalls).toEqual(['add:Eins:parent=p1:order=1', 'close:td-1', 'update:td-1:order=1', 'update:c2:order=2', 'update:c3:order=3'])
+      expect(rowsOf('p1')[0]).toEqual(['Eins', true, 'td-1'])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('undo of a delete that was not sent yet: the row comes back as it was and no delete ever goes out', async () => {
+      addParent(held)
+      unreachable = true
+      const restore = useSubtasks('p1').remove('s2')!
+      await settled('p1')
+      restore()
+      await settled('p1')
+      unreachable = false
+      await useTaskSync().syncPendingChanges()
+      await settled('p1')
+      expect(sdkCalls).toEqual([])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'c1'], ['Zwei', false, 'c2'], ['Drei', true, 'c3']])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('undo of a delete that was sent: the row is created anew at its old place', async () => {
+      addParent(held)
+      const restore = useSubtasks('p1').remove('s2')!
+      await settled('p1')
+      restore()
+      await settled('p1')
+      expect(sdkCalls).toEqual(['delete:c2', 'add:Zwei:parent=p1:order=2', 'update:c1:order=1', 'update:td-1:order=2', 'update:c3:order=3'])
+      expect(rowsOf('p1')).toEqual([['Eins', false, 'c1'], ['Zwei', false, 'td-1'], ['Drei', true, 'c3']])
+    })
+
+    it('a task made anew (restore from the trash) gets every row created under the new task, ticked rows ticked', async () => {
+      // What `TodoistSource.restore` hands back: the rows without their old ids and a record that says Todoist holds none
+      useTasksStore().addTask(task('p1', 'todoist', {
+        externalId: 'p-new', subtasks: [row('s1', 'Eins'), row('s2', 'Zwei', true)],
+        pendingSync: { since: Date.now(), attempts: 0, lastError: null, subtasksHeld: [] },
+      }))
+      await useTaskSync().syncPendingChanges()
+      await settled('p1')
+      expect(sdkCalls).toEqual(['add:Eins:parent=p-new:order=1', 'add:Zwei:parent=p-new:order=2', 'close:td-2'])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('a fetch that lands while a change waits neither overwrites nor duplicates the list', async () => {
+      addParent(held)
+      unreachable = true
+      useSubtasks('p1').add(['Vier'])
+      await settled('p1')
+      const fetched = task('p1', 'todoist', { subtasks: held.map((entry) => ({ ...entry, id: entry.externalId! })) })
+      useTasksStore().mergeTasks('todoist', [fetched])
+      expect(rowsOf('p1').map(([title]) => title)).toEqual(['Eins', 'Zwei', 'Drei', 'Vier'])
+
+      unreachable = false
+      await useTaskSync().syncPendingChanges()
+      await settled('p1')
+      // The next list carries the new child: same rows, kan-do's own row ids kept
+      const next = task('p1', 'todoist', { subtasks: [...fetched.subtasks!, row('td-1', 'Vier', false, 'td-1')] })
+      useTasksStore().mergeTasks('todoist', [next])
+      expect(sdkCalls).toEqual(['add:Vier:parent=p1:order=4'])
+      expect(stored('p1').subtasks?.map((entry) => entry.id.startsWith('sub_') || entry.id)).toEqual(['s1', 's2', 's3', true])
+    })
+  })
+})

@@ -81,6 +81,26 @@ export interface PendingSync {
    * value the task lacks alone, so a value kan-do cannot read, or one set at the source since the last fetch, stays.
    */
   clears?: PendingClear[];
+  /**
+   * The task's sub tasks as its source holds them (#940), set with the marker before the first unpushed sub task change
+   * (`tasksStore.holdSubtasks`) and brought up to date after every sub task write that went through. A push sends the
+   * difference between it and `Task.subtasks` (`nextSubtaskWrite`, `lib/subtasks.ts`), so a push that failed half way or
+   * a restart sends only what is missing. Absent: no sub task change waits. Additive and tolerant: a malformed value
+   * reads as none (`normalizePendingSync`), which only means no sub task write is sent for this marker.
+   */
+  subtasksHeld?: Subtask[];
+}
+
+/**
+ * A sub task (#940): one row of a task's checklist, never a card of its own. `id` is kan-do's own and never changes;
+ * `externalId` is the id the task's source knows the row by (a Todoist child task), absent while the source does not
+ * hold it (a Local task's rows never have one).
+ */
+export interface Subtask {
+  id: string;
+  title: string;
+  done: boolean;
+  externalId?: string;
 }
 
 /** A field whose clear a push has to write (#780). */
@@ -183,6 +203,12 @@ interface Task {
    * adapter on every fetch; absent on every other source. Additive: older data has none.
    */
   reminders?: TaskReminders;
+  /**
+   * The task's checklist of sub tasks, in order (#940). Absent = none, so data stored before #940 loads as it was; a
+   * malformed stored list or row reads as none (`normalizeSubtasks`). Only a task whose source has the capability
+   * (`sourceCan(source, 'subtasks')`) shows or syncs it. Written only through `useTaskSync.editSubtasks`.
+   */
+  subtasks?: Subtask[];
   /** Unpushed local changes (absent = the source holds the task as it is). A Local task never has one. */
   pendingSync?: PendingSync;
   /** A move to another source that did not finish; always together with `pendingSync` */

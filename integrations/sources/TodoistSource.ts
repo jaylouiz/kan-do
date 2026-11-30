@@ -8,11 +8,11 @@
  * `useTaskSources` imports this adapter on every board, and a board without Todoist must not download the SDK.
  * `tests/config/lazy-sdk.test.ts` fails on a static import.
  */
-import type { Task } from '~/types/task'
+import type { Subtask, Task } from '~/types/task'
 import type { IntegrationHealth } from '~/types/integration'
 import { TaskStatus } from '~/types/taskStatus'
 import type { TodoistIntegration } from '~/integrations/TodoistIntegration'
-import { externalIdOf } from '~/lib/taskSources'
+import { SOURCE_CAPABILITIES, externalIdOf } from '~/lib/taskSources'
 import { SourceNotConfiguredError, type TaskSourceAdapter } from './types'
 
 export interface TodoistSourceDeps {
@@ -43,6 +43,8 @@ export class TodoistSource implements TaskSourceAdapter {
   readonly holdsOnlyOpenDone = true
   /** A Todoist task kan-do sees for the first time starts under "Alle Aufgaben" (#357); a card it already holds stays where it is (#387). */
   readonly startsNotPlanned = true
+  /** No create yet; sub tasks are Todoist's child tasks (#940). */
+  readonly capabilities = SOURCE_CAPABILITIES.todoist!
 
   constructor(private readonly deps: TodoistSourceDeps) {}
 
@@ -107,13 +109,16 @@ export class TodoistSource implements TaskSourceAdapter {
   /**
    * Todoist deleted the task for good: restoring creates it anew (new `externalId`, the app `id` stays). A done task
    * whose completion failed after the create (Todoist holds it open) keeps its status and comes back with a marker that
-   * says so, so the next push completes it once (#781).
+   * says so, so the next push completes it once (#781). Its sub tasks went with it (#940): the rows come back without
+   * their old ids and with a marker that says Todoist holds none, so the next push creates them under the new task.
    */
   async restore(task: Task): Promise<Task> {
     const token = this.token()
     const snapshot = { ...task }
     const created = await (await this.load(token)).createTask(snapshot)
     const heldOpen = snapshot.status === TaskStatus.Done && created.status !== TaskStatus.Done
+    const rows = (snapshot.subtasks ?? []).map(({ id, title, done }): Subtask => ({ id, title, done }))
+    const pending = heldOpen || rows.length > 0
     return {
       ...snapshot,
       ...created,
@@ -121,8 +126,40 @@ export class TodoistSource implements TaskSourceAdapter {
       source: 'todoist',
       externalId: created.externalId ?? created.id,
       status: snapshot.status,
-      ...(heldOpen ? { pendingSync: { since: Date.now(), attempts: 0, lastError: null, upstreamDone: false } } : {}),
+      ...(rows.length > 0 ? { subtasks: rows } : {}),
+      ...(pending
+        ? {
+          pendingSync: {
+            since: Date.now(), attempts: 0, lastError: null,
+            upstreamDone: heldOpen ? false : snapshot.status === TaskStatus.Done,
+            ...(rows.length > 0 ? { subtasksHeld: [] } : {}),
+          },
+        }
+        : {}),
     }
+  }
+
+  // Sub tasks (#940): one Todoist child task per row. Each call reads the token before its first `await`, as above.
+
+  async addSubtask(parent: Task, row: Subtask, order: number): Promise<string> {
+    const token = this.token()
+    const parentId = externalIdOf(parent)
+    const { id, title } = row
+    return (await this.load(token)).addSubtask(parentId, { title, order, requestId: id })
+  }
+
+  async updateSubtask(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void> {
+    const token = this.token()
+    const { title, done, order } = change
+    const todoist = await this.load(token)
+    if (title !== undefined || order !== undefined) await todoist.updateSubtask(externalId, { ...(title !== undefined ? { title } : {}), ...(order !== undefined ? { order } : {}) })
+    if (done === true) await todoist.completeTask(externalId)
+    else if (done === false) await todoist.reopenTask(externalId)
+  }
+
+  async removeSubtask(externalId: string): Promise<void> {
+    const token = this.token()
+    await (await this.load(token)).deleteTask(externalId)
   }
 
   archivesAsStatus(): boolean {

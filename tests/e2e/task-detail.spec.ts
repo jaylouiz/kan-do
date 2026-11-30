@@ -382,7 +382,7 @@ test.describe('Task Detail View', () => {
 
     // navigates to task detail page via direct URL: key elements of TaskDetailContent
     await expect.soft(page.getByRole('tab').first(), 'navigates to task detail page via direct URL: opens on Details').toHaveAttribute('aria-selected', 'true');
-    await expect.soft(page.getByRole('tab'), 'the tabs: Details and Notiz with its mark, no Eigenschaften on a board without them').toHaveText([/^Details$/, /^Notiz/]);
+    await expect.soft(page.getByRole('tab'), 'the tabs: Details, Teilaufgaben (a Local task has sub tasks, #940) and Notiz with its mark, no Eigenschaften on a board without them').toHaveText([/^Details$/, /^Teilaufgaben$/, /^Notiz/]);
     await expect.soft(page.getByTestId('task-notes-mark'), 'a task with a note marks its tab').toBeVisible();
 
     // Task 1 has status 1 (Progress) = "Jetzt"
@@ -1380,9 +1380,11 @@ test.describe('task sheet frame and extra properties (#870)', () => {
     await expect(page.getByRole('button', { name: 'Eigenschaft 1: Neuer Wert' })).toBeVisible()
   })
 
-  test('a task without extra properties has two tabs, Details and Notiz', async ({ page }) => {
+  test('a Local task without extra properties has three tabs, Details, Teilaufgaben (#940) and Notiz; a Notion task has no Teilaufgaben', async ({ page }) => {
+    await openSheet(page, '', 'frame-four')
+    await expect(page.getByRole('tab')).toHaveText([/^Details$/, /^Notiz$/, /^Eigenschaften/])
     await openSheet(page, '', 'frame-none')
-    await expect(page.getByRole('tab')).toHaveText([/^Details$/, /^Notiz$/])
+    await expect(page.getByRole('tab')).toHaveText([/^Details$/, /^Teilaufgaben$/, /^Notiz$/])
     await expect(page.getByTestId('task-custom-properties')).toHaveCount(0)
   })
 

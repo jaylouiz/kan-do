@@ -813,3 +813,45 @@ test.describe('the floating Now window (#383)', () => {
     await expect(page.getByTestId('focus-settings')).toMatchAriaSnapshot({ name: 'settings-board-desktop.aria.yml' })
   })
 })
+
+test.describe('sub tasks (#940)', () => {
+  const ROWS = [
+    { id: 'sub-1', title: 'Ziele sammeln', done: true },
+    { id: 'sub-2', title: 'Gliederung skizzieren', done: false },
+  ]
+  const withRows = (rows: SeedTask['subtasks']): SeedTask[] => SEED_TASKS.map(task => (task.id === 'seed-open-1' ? { ...task, subtasks: rows } : task))
+
+  async function openChecklist(page: Page, taskId: string) {
+    await page.goto(`/tasks/${taskId}`)
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect(page.getByTestId('subtask-checklist')).toBeVisible()
+    await settleAnimations(page)
+  }
+
+  test('the tab without sub tasks: one sentence and the add field (1280)', async ({ context, page }) => {
+    await seedLocalBoard(context)
+    await openChecklist(page, 'seed-open-2')
+    await expect(page.getByTestId('subtask-checklist')).toMatchAriaSnapshot({ name: 'subtasks-empty-1280.aria.yml' })
+  })
+
+  test('the tab with sub tasks: a named list, each row its handle, checkbox, title and delete button (390)', async ({ context, page }) => {
+    await page.setViewportSize(MOBILE)
+    await seedLocalBoard(context, withRows(ROWS))
+    await openChecklist(page, 'seed-open-1')
+    await expect(page.getByRole('tablist')).toMatchAriaSnapshot({ name: 'subtasks-tabs-390.aria.yml' })
+    await expect(page.getByTestId('subtask-checklist')).toMatchAriaSnapshot({ name: 'subtasks-rows-390.aria.yml' })
+  })
+
+  test('every sub task ticked: the question is a named group with one button (1280)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows(ROWS.map(row => ({ ...row, done: true }))))
+    await openChecklist(page, 'seed-open-1')
+    await expect(page.getByTestId('subtask-all-done')).toBeVisible()
+    await expect(page.getByTestId('subtask-checklist')).toMatchAriaSnapshot({ name: 'subtasks-all-done-1280.aria.yml' })
+  })
+
+  test('the board card: the next step with its tick button and the count as a sentence (1280)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows(ROWS))
+    await gotoBoard(page)
+    await expect(page.getByTestId('task-next-step')).toMatchAriaSnapshot({ name: 'subtasks-card-next-step-1280.aria.yml' })
+  })
+})

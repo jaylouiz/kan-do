@@ -10,6 +10,8 @@ const todoist = {
   completeTask: vi.fn(),
   reopenTask: vi.fn(),
   deleteTask: vi.fn(),
+  addSubtask: vi.fn(),
+  updateSubtask: vi.fn(),
 }
 vi.mock('~/integrations/TodoistIntegration', () => ({
   TodoistIntegration: vi.fn().mockImplementation(function () {
@@ -343,6 +345,47 @@ describe('TodoistSource', () => {
     const restored = await build().restore(todoistTask({ id: 'td-1' }))
     expect(todoist.createTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'td-1', title: 'T' }))
     expect(restored).toMatchObject({ id: 'td-1', externalId: 'td-9', source: 'todoist' })
+  })
+
+  it('restore of a task with sub tasks (#940): the rows lose their old ids and the marker says Todoist holds none', async () => {
+    todoist.createTask.mockResolvedValue(todoistTask({ id: 'td-9', externalId: 'td-9' }))
+    const restored = await build().restore(todoistTask({ subtasks: [{ id: 's1', title: 'Eins', done: true, externalId: 'old-1' }, { id: 's2', title: 'Zwei', done: false }] }))
+    expect(restored.subtasks).toEqual([{ id: 's1', title: 'Eins', done: true }, { id: 's2', title: 'Zwei', done: false }])
+    expect(restored.pendingSync).toMatchObject({ attempts: 0, lastError: null, upstreamDone: false, subtasksHeld: [] })
+  })
+
+  it('restore of a task without sub tasks leaves no marker and no list', async () => {
+    todoist.createTask.mockResolvedValue(todoistTask({ id: 'td-9', externalId: 'td-9' }))
+    const restored = await build().restore(todoistTask())
+    expect(restored.pendingSync).toBeUndefined()
+    expect(restored.subtasks).toBeUndefined()
+  })
+
+  it('sub task writes (#940): create under the parent\'s Todoist id, title and position as an update, done as close or reopen, delete', async () => {
+    todoist.addSubtask.mockResolvedValue('c9')
+    todoist.updateSubtask.mockResolvedValue(undefined)
+    const source = build()
+    expect(source.capabilities.subtasks).toBe(true)
+    await expect(source.addSubtask(todoistTask({ id: 'app-id', externalId: 'td-1' }), { id: 's1', title: 'Eins', done: true }, 2)).resolves.toBe('c9')
+    expect(todoist.addSubtask).toHaveBeenCalledWith('td-1', { title: 'Eins', order: 2, requestId: 's1' })
+    await source.updateSubtask('c9', { title: 'Neu' })
+    await source.updateSubtask('c9', { order: 1 })
+    expect(todoist.updateSubtask.mock.calls).toEqual([['c9', { title: 'Neu' }], ['c9', { order: 1 }]])
+    await source.updateSubtask('c9', { done: true })
+    await source.updateSubtask('c9', { done: false })
+    expect(todoist.completeTask).toHaveBeenCalledWith('c9')
+    expect(todoist.reopenTask).toHaveBeenCalledWith('c9')
+    expect(todoist.updateSubtask).toHaveBeenCalledTimes(2)
+    await source.removeSubtask('c9')
+    expect(todoist.deleteTask).toHaveBeenCalledWith('c9')
+  })
+
+  it('a sub task write without a token rejects as not configured and sends nothing', async () => {
+    token = null
+    await expect(build().addSubtask(todoistTask(), { id: 's1', title: 'Eins', done: false }, 1)).rejects.toBeInstanceOf(SourceNotConfiguredError)
+    await expect(build().removeSubtask('c1')).rejects.toBeInstanceOf(SourceNotConfiguredError)
+    expect(todoist.addSubtask).not.toHaveBeenCalled()
+    expect(todoist.deleteTask).not.toHaveBeenCalled()
   })
 
   it('fetches through the integration it loads on the first call (#275), and passes a failure on', async () => {

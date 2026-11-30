@@ -907,6 +907,24 @@
       ]
     },
     {
+      "area": "sub tasks (#940): the checklist in the task sheet's tab (add, paste, tick, rename, delete with undo, reorder by keyboard and by drag in its own dnd-kit provider, the all-done question) and the next step on the board card (its tick must never start a card drag or open the sheet); the list is written through useTaskSync.editSubtasks into the stored task. Flagged risk: it touches the task store, useTaskSync and a control on the draggable card",
+      "risk": true,
+      "paths": [
+        "components/task/Subtask*.vue",
+        "components/task/TaskCardNextStep.vue",
+        "components/task/TaskCard.vue",
+        "components/task/TaskDetailContent.vue",
+        "composables/useSubtasks.ts",
+        "composables/useSubtaskSortable.ts",
+        "lib/subtasks.ts",
+        "store/tasks.ts",
+        "composables/useTaskSync.ts"
+      ],
+      "specs": [
+        "subtasks"
+      ]
+    },
+    {
       "area": "task sheet shells (#468, #517): the add slideover moves the app bar (#290), the detail morph sheet must not, so a sheet component change, or the Board.vue mirror and the stylesheet that read `data-sheet-side`, runs the app bar spec (flagged risk so the fast tier selects it: #513 passed that tier without app-nav) and the scroll bar specs (the sheet's scroll lock and gutter must not shift the page: #317, #705 went red on main with the gate blind to it)",
       "risk": true,
       "paths": [
@@ -1202,6 +1220,7 @@
         "stack-width",
         "statistics-page",
         "sub-page-axis",
+        "subtasks",
         "task-detail",
         "task-detail-focus",
         "task-form-structure",

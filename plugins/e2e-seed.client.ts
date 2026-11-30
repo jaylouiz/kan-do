@@ -4,7 +4,8 @@
  * Activated by appending `?seed=<mode>` to any URL when running the dev server.
  *
  * Supported modes:
- *   ?seed=local   — Local source, pre-populated tasks across all 4 columns
+ *   ?seed=local[&subtasks=1] — Local source, pre-populated tasks across all 4 columns; `&subtasks=1` (#940) gives three
+ *                   of them a checklist of sub tasks (Offen 2/5, Jetzt 1/3, Wartet 4/12)
  *   ?seed=dayclose[&alldone=1] — Local source, board tailored to review the end-of-day closing sheet (#98, #237):
  *                   several tasks done today (three with a timebox: over, under, within; one without time, one with a long
  *                   title; two topics, one task without), one done yesterday, stale Offen/Jetzt/Wartet cards, a fresh card
@@ -239,7 +240,19 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
   if (seed === 'local') {
     localStorage.setItem('board-store', JSON.stringify(buildBoardStore('local')))
-    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('local')))
+    // `&subtasks=1` (#940): checklists on three cards: two of five done (Offen, with a topic), one of three (Jetzt),
+    // four of twelve (Wartet, no topic; the tab body scrolls)
+    const withSubtasks = url.searchParams.get('subtasks') === '1'
+    url.searchParams.delete('subtasks')
+    const rows = (prefix: string, titles: string[], done: number) => titles.map((title, index) => ({ id: `${prefix}-${index + 1}`, title, done: index < done }))
+    const seedSubtasks: Record<string, { id: string, title: string, done: boolean }[]> = {
+      'seed-open-1': rows('seed-sub-a', ['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben', 'Feedback von Jana einholen', 'Überarbeiten'], 2),
+      'seed-progress-1': rows('seed-sub-b', ['Änderungen durchlesen', 'Offene Fragen notieren', 'Kommentar abschicken'], 1),
+      'seed-waiting-1': rows('seed-sub-c', ['Angebote einholen', 'Budget abstimmen', 'Termin mit Jana finden', 'Raum buchen', 'Agenda schreiben', 'Einladung verschicken',
+        'Folien vorbereiten', 'Technik testen', 'Catering bestellen', 'Teilnehmerliste prüfen', 'Protokoll anlegen', 'Nachfassen'], 4),
+    }
+    const localTasks = withSubtasks ? seedTasks.map(task => (seedSubtasks[task.id] ? { ...task, subtasks: seedSubtasks[task.id] } : task)) : seedTasks
+    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('local', localTasks)))
   } else if (seed === 'demo') {
     // `&backlog=1` adds sample tasks under "Alle Aufgaben" ("Alle", README screenshots); they are not on today's board
     const backlog = url.searchParams.get('backlog') === '1'
