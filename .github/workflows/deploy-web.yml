@@ -1,0 +1,81 @@
+name: Deploy web
+
+# The production web instance (Worker `kando`, kan-do.julius-wuestefeld.de) runs released versions only (#946, ADR 021
+# "Pipeline"). Its Workers Builds connection deploys the branch `production`; this workflow is the only thing that moves
+# it, to the commit of a released tag, when scripts/web-deploy-rule.mjs says the release goes live:
+# below 1.0 every beta and stable release, from 1.0 only stable ones. `main` goes to the dev instance `kando-dev` instead.
+#
+# Triggers: a published release (a local `npm run release` publishes with the user's token, which fires this; the CI
+# release leaves a draft and a human publishes it), or a manual run with a version, which deploys whatever stage it is
+# ("on my saying") and may also move `production` back (a rollback). No Cloudflare credential is in GitHub: the push is
+# all it takes.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version X.Y.Z to put live (any stage; may be older than the current one, a rollback). The tag vX.Y.Z must exist.
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: false
+
+# Pushing the `production` branch; nothing else.
+permissions:
+  contents: write
+
+jobs:
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Tag names and inputs are user-controlled text, so they reach shell code only through env.
+      - name: Resolve the version
+        id: version
+        env:
+          RAW: ${{ inputs.version || github.event.release.tag_name }}
+        run: |
+          version="${RAW#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$RAW' is not a plain X.Y.Z version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/v${{ steps.version.outputs.version }}
+          fetch-depth: 0
+
+      - name: Apply the deploy rule
+        id: rule
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && '--manual' || '' }}
+        run: node scripts/web-deploy-rule.mjs "$VERSION" "release-notes/$VERSION.md" $MANUAL
+
+      - name: Move production to the release
+        if: steps.rule.outputs.deploy == 'true'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          # A release event only ever moves production forward: an older release published late must not replace a newer one.
+          if [ "$MANUAL" != "true" ] && git rev-parse --verify -q origin/production >/dev/null \
+            && ! git merge-base --is-ancestor origin/production HEAD; then
+            echo "::notice::v$VERSION is not ahead of production ($(git rev-parse --short origin/production)); left as it is. A manual run moves it anyway."
+            exit 0
+          fi
+          git push --force origin "HEAD:refs/heads/production"
+          echo "::notice::production is now v$VERSION ($(git rev-parse --short HEAD)); Workers Builds deploys it to kan-do.julius-wuestefeld.de."
+
+      - name: Report a skipped release
+        if: steps.rule.outputs.deploy != 'true'
+        env:
+          REASON: ${{ steps.rule.outputs.reason }}
+        run: |
+          echo "::notice::not deployed to the web: $REASON"

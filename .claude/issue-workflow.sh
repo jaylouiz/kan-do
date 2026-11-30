@@ -43,13 +43,14 @@ wf_after_merge() {
   .claude/hooks/cleanup-merged.sh
 }
 
-# Cloudflare Workers Builds deploy of main (ADR 021; the Vercel deployment is gone, #747), read from its GitHub check run
-# "Workers Builds: kando" on origin/main (cwd: main checkout, after the fast-forward); not green -> file an inbox issue.
+# Cloudflare Workers Builds deploy of main to the dev instance (ADR 021 "Dev instance", #946; production follows releases),
+# read from its GitHub check run "Workers Builds: kando-dev" on origin/main (cwd: main checkout, after the fast-forward;
+# the `kando` run on main is a no-op build); not green -> file an inbox issue.
 # Then the feedback relay's state (wf_relay_check below).
 wf_deploy_check() {
   local sha run
   sha=$(git rev-parse origin/main)
-  run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name | startswith("Workers Builds"))][0] | "\(.status) \(.conclusion)"') || { echo "deploy: lookup failed"; return 0; }
+  run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "Workers Builds: kando-dev")][0] | "\(.status) \(.conclusion)"') || { echo "deploy: lookup failed"; return 0; }
   case "$run" in
     "null null"|"") echo "deploy: Workers Builds not started yet for main (${sha:0:7}); check again later" ;;
     "completed success") echo "deploy: Workers Builds success" ;;
@@ -82,7 +83,7 @@ wf_proto_preview_url() {
   sha=$(git ls-remote origin "refs/heads/$1" | cut -f1)
   [ -n "$sha" ] || { echo "preview: $1 is not pushed" >&2; return 1; }
   while :; do
-    run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name | startswith("Workers Builds"))][0] | "\(.status) \(.conclusion)"' 2>/dev/null) || run=""
+    run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "Workers Builds: kando-dev")][0] | "\(.status) \(.conclusion)"' 2>/dev/null) || run=""
     case "$run" in
       "completed success") node "$root/scripts/workers-preview.mjs" url "$1"; return 0 ;;
       completed*) echo "preview: Workers Builds ${run#completed } for $1 (${sha:0:7})" >&2; return 1 ;;

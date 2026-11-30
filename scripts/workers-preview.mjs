@@ -2,12 +2,16 @@
 /**
  * Workers Builds branch handling and Worker Previews of design prototypes (ADR 021 "Prototype previews").
  *
- * Workers Builds runs one build command for every branch, then the deploy command on `main` and the preview command on
- * any other branch. Only `main` and `proto/*` (design-round prototypes) are worth a build: kan-do pushes 200+ PR
- * branches a month, and Workers Free has one concurrent build, so a PR branch would queue the production deploy.
+ * Two Workers build from this repository through Workers Builds (#946, ADR 021 "Pipeline"):
+ * - `kando` (production): its production branch is `production`, which only `.github/workflows/deploy-web.yml` moves, to a
+ *   released tag. Of the other branches only `proto/*` (design-round prototypes) builds, as a Worker Preview; `main` and
+ *   every PR branch are a no-op: kan-do pushes 200+ PR branches a month, and Workers Free has one concurrent build.
+ * - `kando-dev` (the dev instance, `wrangler.jsonc` `env.dev`): builds and deploys `main` only, with the dev tools in.
  *
- *   node scripts/workers-preview.mjs build            `npm run build:cloudflare`: builds unless Workers Builds builds a
- *                                                     branch that is neither `main` nor `proto/*` (then a no-op, exit 0)
+ *   node scripts/workers-preview.mjs build            `npm run build:cloudflare` (`kando`): builds unless Workers Builds
+ *                                                     builds a branch that is neither `production` nor `proto/*` (no-op, exit 0)
+ *   node scripts/workers-preview.mjs build-dev        `npm run build:cloudflare:dev` (`kando-dev`): builds `main` with
+ *                                                     `KANDO_DEV_INSTANCE=1`; any other Workers Builds branch is a no-op
  *   node scripts/workers-preview.mjs preview          the dashboard's preview command (`npm run preview:cloudflare`):
  *                                                     `wrangler preview` under the name of `previewName`, `proto/*` only
  *   node scripts/workers-preview.mjs url <branch>     the preview URL of a branch (agent-workflow's design rounds)
@@ -27,9 +31,14 @@ export const SUBDOMAIN = 'julius-wuestefeld'
 /** A DNS label holds 63 characters; the preview host's first label is `<name>-<worker>`. */
 export const MAX_NAME = 63 - WORKER.length - 1
 
-/** What Workers Builds does with a branch: `production` (main), `preview` (proto/*), `skip` (anything else). */
+/** The production branch of the `kando` Worker: a released tag's commit (`deploy-web.yml`), never `main`. */
+export const PRODUCTION_BRANCH = 'production'
+/** The branch the dev instance `kando-dev` tracks. */
+export const DEV_BRANCH = 'main'
+
+/** What the `kando` Worker's Workers Builds does with a branch: `production`, `preview` (proto/*), `skip` (anything else, `main` included). */
 export function branchKind(branch) {
-  if (branch === 'main') return 'production'
+  if (branch === PRODUCTION_BRANCH) return 'production'
   if (branch.startsWith('proto/')) return 'preview'
   return 'skip'
 }
@@ -61,8 +70,8 @@ function currentBranch() {
   return execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { encoding: 'utf8' }).trim()
 }
 
-function run(command, args, root) {
-  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit' })
+function run(command, args, root, env = process.env) {
+  const result = spawnSync(command, args, { cwd: root, stdio: 'inherit', env })
   process.exit(result.status ?? 1)
 }
 
@@ -74,20 +83,28 @@ function main() {
     case 'build': {
       const ciBranch = process.env.WORKERS_CI_BRANCH
       if (ciBranch && branchKind(ciBranch) === 'skip') {
-        say(`branch ${ciBranch} is neither main nor proto/*: no build, no preview`)
+        say(`branch ${ciBranch} is neither ${PRODUCTION_BRANCH} nor proto/*: no build, no preview`)
         return
       }
       return run('npm', ['run', 'build:cloudflare:run'], root)
+    }
+    case 'build-dev': {
+      const ciBranch = process.env.WORKERS_CI_BRANCH
+      if (ciBranch && ciBranch !== DEV_BRANCH) {
+        say(`branch ${ciBranch} is not ${DEV_BRANCH}: the dev instance builds nothing`)
+        return
+      }
+      return run('npm', ['run', 'build:cloudflare:run'], root, { ...process.env, KANDO_DEV_INSTANCE: '1' })
     }
     case 'preview': {
       const branch = currentBranch()
       const kind = branchKind(branch)
       if (kind === 'production') {
-        console.error('workers-preview: main deploys with `wrangler deploy`, never as a preview')
+        console.error(`workers-preview: ${PRODUCTION_BRANCH} deploys with \`wrangler deploy\`, never as a preview`)
         process.exit(1)
       }
       if (kind === 'skip') {
-        say(`branch ${branch} is neither main nor proto/*: no preview`)
+        say(`branch ${branch} is not proto/*: no preview`)
         return
       }
       say(`preview ${previewName(branch)} at ${previewUrl(branch)}`)
@@ -109,7 +126,7 @@ function main() {
       process.exit(result.status ?? 1)
     }
   }
-  console.error('usage: workers-preview.mjs build | preview | url <branch> | delete <branch>')
+  console.error('usage: workers-preview.mjs build | build-dev | preview | url <branch> | delete <branch>')
   process.exit(64)
 }
 

@@ -15,7 +15,7 @@ What a PR runs and the local gate: root `CLAUDE.md` "CI".
 
 ## Cloudflare (the public instance, #279, ADR 021)
 
-Worker `kando` (`wrangler.jsonc`, `worker/`); `main` deploys through Workers Builds (a dashboard connection, no token in the repository). `tests/config/cloudflare-deploy.test.ts` holds the deployed gate (`cloudflare.deployConfig: false`, `scripts/check-cloudflare-bundle.mjs`); reproduce the CI path with `WORKERS_CI=1 npm run build:cloudflare`. Worker tests: `worker/*.test.ts`; `npm run typecheck` includes `tsc -p worker`.
+Worker `kando` (`wrangler.jsonc`, `worker/`) runs released versions only (#946): Workers Builds deploys its branch `production`, which `.github/workflows/deploy-web.yml` moves to a released tag (`scripts/web-deploy-rule.mjs`: below 1.0 beta and stable, from 1.0 stable; a manual run deploys any version). `main` deploys to the dev instance `kando-dev` (`env.dev`, `npm run build:cloudflare:dev`, Cloudflare Access, `GATE: "access"` checks the Access token in `worker/access.ts`). Both are dashboard connections, no token in the repository. `tests/config/cloudflare-deploy.test.ts` holds the deployed gate (`cloudflare.deployConfig: false`, `scripts/check-cloudflare-bundle.mjs`); reproduce the CI path with `WORKERS_CI=1 npm run build:cloudflare`. Worker tests: `worker/*.test.ts`; `npm run typecheck` includes `tsc -p worker`.
 
 - `GATE_SECRET` lives in Cloudflare only: never write it into an issue, PR, commit, log or ledger. `vars.GATE` is `"on"` in `wrangler.jsonc` and nowhere else.
 - Pitfalls: the build image's npm must match the lockfile's (`packageManager`); of other branches only `proto/*` builds (a gated Preview, `scripts/workers-preview.mjs`); `compatibility_date` must not be newer than the pinned `wrangler`'s workerd.
