@@ -574,6 +574,23 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
+   * A status write of the task went through (#940): the marker notes that the source now holds it as completed or not
+   * (`upstreamDone`), so a later failure of the same push (a sub task write) never makes the retry send the status again
+   * (a recurring task would skip an occurrence). `subtasksClosed`: the source held every child closed when it reopened
+   * the task (Todoist closes them with the task), so the record of what it holds says so for each row it has; the push
+   * then reopens the rows that are open in kan-do. A task without a marker is left alone.
+   */
+  function noteStatusWritten(taskId: string, upstreamDone: boolean, options: { subtasksClosed?: boolean } = {}): void {
+    const target = tasks.value.find((el) => el.id === taskId);
+    const marker = target?.pendingSync;
+    if (!target || !marker) return;
+    marker.upstreamDone = upstreamDone;
+    if (!options.subtasksClosed) return;
+    const held = marker.subtasksHeld ?? (target.subtasks ?? []).filter((row) => row.externalId !== undefined).map(copySubtask);
+    if (held.length > 0 || marker.subtasksHeld !== undefined) marker.subtasksHeld = held.map((row) => ({ ...row, done: true }));
+  }
+
+  /**
    * The user planned a task of a source that plans by date and its date has to become today (#553): marks it pending like
    * any edit and sets `pendingSync.dateWrite` to the local day the plan is made for (`day`, `YYYY-MM-DD`), the only thing
    * that makes the adapter write a date, and only on that day. Returns the revision of `markPendingSync`.
@@ -1587,7 +1604,10 @@ export const useTasksStore = defineStore("tasks", () => {
         // list is (`mergeFetchedSubtasks`: a ticked row it no longer lists stays), and a source without them never
         // carries any, so what the task holds stays untouched (Local reads its own tasks back)
         if (base === fetchedTask) {
-          const rows = source !== 'local' && sourceCan(source, 'subtasks')
+          // A task the source holds completed keeps its own list too: Todoist closes the open children with the task, so
+          // its list would tick (or, unlisted, drop) every open row; the rows stay as they were and a reopen in kan-do
+          // reopens the open ones (`closesSubtasksWithTask`)
+          const rows = source !== 'local' && sourceCan(source, 'subtasks') && fetchedTask.status !== TaskStatus.Done
             ? mergeFetchedSubtasks(existingTask.subtasks, fetchedTask.subtasks)
             : existingTask.subtasks;
           if (rows && rows.length > 0) mergedTask.subtasks = rows;
@@ -2163,6 +2183,7 @@ export const useTasksStore = defineStore("tasks", () => {
     markDateWrite,
     holdSubtasks,
     noteSubtaskWrite,
+    noteStatusWritten,
     dropDateWrite,
     noteClears,
     pendingSyncRevision,

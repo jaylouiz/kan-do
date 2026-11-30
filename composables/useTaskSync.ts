@@ -565,14 +565,15 @@ export const useTaskSync = () => {
   const pushSubtasks = async (taskId: string, adapter: TaskSourceAdapter): Promise<void> => {
     if (!adapter.addSubtask || !adapter.updateSubtask || !adapter.removeSubtask) return;
     // Every row costs at most a delete, a rename, a tick, a create and a second create after a 404, plus one order write.
-    // Read again every step: rows added while a write was on its way raise the allowance
+    // Read again every step: rows added while a write was on its way raise the allowance by theirs, so the cap grows only
+    // with the list and a write that never settles on an unchanged list still ends at it
     const capOf = (): number => {
       const current = tasksStore.task(taskId);
       return ((current?.subtasks?.length ?? 0) + (current?.pendingSync?.subtasksHeld?.length ?? 0)) * 5 + 5;
     };
     let cap = capOf();
     for (let step = 0; step < cap; step++) {
-      cap = Math.max(cap, step + capOf());
+      cap = Math.max(cap, capOf());
       const live = tasksStore.task(taskId);
       const held = live?.pendingSync?.subtasksHeld;
       // Moved, deleted or disconnected while a write was on its way: nothing of this source is left to write for
@@ -588,7 +589,11 @@ export const useTaskSync = () => {
           await adapter.updateSubtask(write.externalId, { title: write.title });
           tasksStore.noteSubtaskWrite(taskId, write);
         } else if (write.kind === 'done') {
-          await adapter.updateSubtask(write.externalId, { done: write.done });
+          // The source holds the task closed and with it every child (Todoist): a tick is what it holds already, and an
+          // untick would reopen the task. The record takes the row as it is; a reopen of the task reopens the open rows
+          if (adapter.closesSubtasksWithTask !== true || live.pendingSync?.upstreamDone !== true) {
+            await adapter.updateSubtask(write.externalId, { done: write.done });
+          }
           tasksStore.noteSubtaskWrite(taskId, write);
         } else if (write.kind === 'add') {
           const attempt = `${taskId}:${write.row.id}`;
@@ -732,6 +737,12 @@ export const useTaskSync = () => {
           // A total the user set (kd#4) is written even at 0; the entry lives until the push carried it
           ...timeEditFlag(task.id),
           ...carried,
+        });
+        // The status went through: a failure later in this push must not send it again (a recurring task would skip an
+        // occurrence). A reopen of a task the source closed with its children (Todoist) leaves every child closed: the
+        // checklist step below reopens the rows that are open in kan-do (#940)
+        tasksStore.noteStatusWritten(task.id, sentDone, {
+          subtasksClosed: adapter.closesSubtasksWithTask === true && heldDone === true && !sentDone,
         });
         if (synced) applySyncedTask(task.id, synced, operationVersion, tasksStore.pendingSyncRevision(task.id) !== revision);
         // The checklist (#940) goes after the task itself: a failure here keeps the marker with what is still to send

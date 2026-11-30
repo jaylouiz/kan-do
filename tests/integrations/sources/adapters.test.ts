@@ -428,24 +428,15 @@ describe('TodoistSource', () => {
     expect(todoist.reopenTask).toHaveBeenCalledTimes(1)
   })
 
-  it('completing the parent reopens the children that were open, so the checklist stays as it was (#940)', async () => {
+  it('completing the parent sends one close and nothing for its children: Todoist closes them with it (#940)', async () => {
     const subtasks = [
       { id: 's1', title: 'Eins', done: false, externalId: 'c1' }, { id: 's2', title: 'Zwei', done: true, externalId: 'c2' },
-      { id: 's3', title: 'Drei', done: false, externalId: 'c3' }, { id: 's4', title: 'Neu', done: false },
     ]
-    const order: string[] = []
-    todoist.completeTask.mockImplementation(async (id: string) => { order.push(`close:${id}`) })
-    todoist.reopenTask.mockImplementation(async (id: string) => { order.push(`reopen:${id}`) })
-    await build().update(todoistTask({ status: TaskStatus.Done, subtasks }), { previousStatus: TaskStatus.Open })
-    expect(order).toEqual(['close:td-1', 'reopen:c1', 'reopen:c3'])
-  })
-
-  it('a child Todoist no longer holds does not fail the completion; another failure does (#940)', async () => {
-    const subtasks = [{ id: 's1', title: 'Eins', done: false, externalId: 'c1' }]
-    todoist.reopenTask.mockRejectedValueOnce(Object.assign(new Error('Not found'), { httpStatusCode: 404 }))
-    await expect(build().update(todoistTask({ status: TaskStatus.Done, subtasks }), { previousStatus: TaskStatus.Open })).resolves.toBeNull()
-    todoist.reopenTask.mockRejectedValueOnce(new Error('HTTP 500'))
-    await expect(build().update(todoistTask({ status: TaskStatus.Done, subtasks }), { previousStatus: TaskStatus.Open })).rejects.toThrow('HTTP 500')
+    const source = build()
+    expect(source.closesSubtasksWithTask).toBe(true)
+    await expect(source.update(todoistTask({ status: TaskStatus.Done, subtasks }), { previousStatus: TaskStatus.Open })).resolves.toBeNull()
+    expect(todoist.completeTask.mock.calls).toEqual([['td-1']])
+    expect(todoist.reopenTask).not.toHaveBeenCalled()
   })
 
   it('reopening the parent leaves the children alone (#940)', async () => {

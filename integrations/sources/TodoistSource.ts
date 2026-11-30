@@ -36,19 +36,6 @@ function loadIntegration() {
   return integrationModule
 }
 
-/** "Not found" anywhere in the cause chain (the integration wraps the SDK's error). */
-function isGone(error: unknown): boolean {
-  const seen = new Set<unknown>()
-  let current: unknown = error
-  while (typeof current === 'object' && current !== null && !seen.has(current)) {
-    seen.add(current)
-    const status = current as { statusCode?: number; httpStatusCode?: number }
-    if (status.statusCode === 404 || status.httpStatusCode === 404) return true
-    current = (current as { cause?: unknown }).cause
-  }
-  return false
-}
-
 export class TodoistSource implements TaskSourceAdapter {
   readonly id = 'todoist' as const
   readonly syncsTime = false
@@ -58,6 +45,8 @@ export class TodoistSource implements TaskSourceAdapter {
   readonly startsNotPlanned = true
   /** No create yet; sub tasks are Todoist's child tasks (#940). */
   readonly capabilities = SOURCE_CAPABILITIES.todoist!
+  /** Closing a task closes its open child tasks; reopening a child reopens its parent (#940). */
+  readonly closesSubtasksWithTask = true
 
   constructor(private readonly deps: TodoistSourceDeps) {}
 
@@ -107,20 +96,11 @@ export class TodoistSource implements TaskSourceAdapter {
       : held === TaskStatus.Done ? 'reopen' : null
     if (!write) return null // nothing to write: do not load the SDK chunk (offline it would reject and strand a pendingSync)
     const externalId = externalIdOf(task)
-    // The rows that are open (as the task holds them now) when the parent is closed: Todoist closes every open child
-    // with it and a reopen of the parent reopens none, but the checklist stays as it was (#940)
-    const openChildren = (task.subtasks ?? []).flatMap((row) => (!row.done && row.externalId ? [row.externalId] : []))
     const todoist = await this.load(token)
-    if (write === 'complete' && externalId) {
-      await todoist.completeTask(externalId)
-      for (const child of openChildren) {
-        try {
-          await todoist.reopenTask(child)
-        } catch (error) {
-          if (!isGone(error)) throw error // a child Todoist no longer holds is the push of the rows to settle
-        }
-      }
-    } else if (write === 'reopen' && externalId) await todoist.reopenTask(externalId)
+    // One request, never more: a close of the parent also closes its open children in Todoist (#940); kan-do keeps the
+    // rows as they are and reopens the open ones after a reopen of the parent (`closesSubtasksWithTask`)
+    if (write === 'complete' && externalId) await todoist.completeTask(externalId)
+    else if (write === 'reopen' && externalId) await todoist.reopenTask(externalId)
     return null
   }
 
