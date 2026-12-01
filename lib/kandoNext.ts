@@ -10,7 +10,7 @@
  * - Reload test data: the seed replaces the data file through `importApply` (Rust keeps a `pre-restore` backup), writes
  *   freeze, the window reloads onto the board
  */
-import { applyDataStatus, dataState, freezeWrites, getDataBackend, seedDesktopStores } from '~/lib/dataStorage'
+import { applyDataStatus, dataState, freezeWrites, getDataBackend, seedDesktopStores, unfreezeWrites } from '~/lib/dataStorage'
 import { localSeedStores } from '~/lib/seedBoard'
 import { CURRENT_SCHEMA_VERSION, type DataEnvelope } from '~/utils/dataFile/envelope'
 import { clearWebviewCopy } from '~/utils/dataFile/resetApp'
@@ -40,23 +40,36 @@ export function seedFirstStart(now: Date = new Date()): Promise<boolean> {
   })
 }
 
-export type ReloadTestDataResult = 'reloading' | 'blocked' | 'failed'
+export type ReloadTestDataResult = 'reloading' | 'blocked' | 'failed' | 'busy'
+
+/** A reload is running in this page life: a second click must not take a second `pre-restore` backup. */
+let reloading = false
+
+/** Test seam: a fresh page life. */
+export function resetReloadState(): void {
+  reloading = false
+}
 
 /**
  * "Testdaten neu laden": replaces the data file with the seed board and reloads onto it. Refused while the data state
- * blocks replacing the file (conflict, newer schema, folder unavailable), like a restore.
+ * blocks replacing the file (conflict, newer schema, folder unavailable), like a restore; runs once per page life.
  */
 export async function reloadTestData(appVersion: string, now: Date = new Date()): Promise<ReloadTestDataResult> {
+  if (reloading) return 'busy'
   const backend = getDataBackend()
   if (!backend || restoreBlockedBy(dataState.status) !== null) return 'blocked'
+  reloading = true
   await backend.flush().catch(() => undefined)
+  // Frozen before the replace: a store write landing while Rust swaps the file (a running Jetzt timer, a debounced
+  // save) would otherwise put old state into the seed
+  freezeWrites()
   try {
     applyDataStatus(await backend.importApply(seedEnvelopeText(dataState.deviceId, appVersion, now)))
   } catch {
+    unfreezeWrites()
+    reloading = false
     return 'failed'
   }
-  // Replaced: nothing of the old state may be written again before the reload
-  freezeWrites()
   if (typeof localStorage !== 'undefined') clearWebviewCopy(localStorage)
   reloadApp('/tasks')
   return 'reloading'

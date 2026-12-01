@@ -8,11 +8,13 @@
  * quits the app with the Next bundle id and only replaces `~/Applications/Kan-do Next.app`.
  *
  * Persisted state, all under the cache folder (`~/Library/Caches/kan-do-next`):
- * - `state.json`: `{ build, lastSha, lockHash }`: the number of the last installed build, the `next` commit it was
- *   built from, the hash of the `package-lock.json` the cached `node_modules` was installed from. Written only after a
- *   successful install; unreadable reads as "no build yet".
- * - `lock`: the PID of the running build; a lock whose PID is gone is stale and taken over.
- * - `pending`: a call during a build asks for one more build; the running build builds again at its end.
+ * - `state.json`: `{ build, lastSha }`: the number of the last installed build and the `next` commit it was built from.
+ *   Written only after a successful install; unreadable reads as "no build yet".
+ * - `deps-lock-hash`: the hash of the `package-lock.json` the cached `node_modules` was installed from. Removed before
+ *   `npm ci`, written as soon as it succeeds, whatever the build does after (a failed build must not leave a stale hash).
+ * - `lock`: the PID of the running build; a lock whose PID is gone is stale and taken over (moved aside atomically).
+ * - `pending`: a call during a build asks for one more build; the running build builds again at its end, also when the
+ *   request lands between its last look and the unlock.
  * - `worktree/` (a detached worktree of this repository), `target/` (Cargo), `builds/<N>.md` (reports), `logs/`.
  */
 import { createHash } from 'node:crypto'
@@ -67,6 +69,7 @@ export function paths(home) {
     worktree: join(cache, 'worktree'),
     target: join(cache, 'target'),
     state: join(cache, 'state.json'),
+    deps: join(cache, 'deps-lock-hash'),
     lock: join(cache, 'lock'),
     pending: join(cache, 'pending'),
     builds: join(cache, 'builds'),
@@ -90,7 +93,7 @@ export const BUILD_ARGS = ['tauri', 'build', '--config', 'src-tauri/tauri.next.c
 
 /** A state that is missing or unreadable is "no build yet"; a field of the wrong type reads as absent. */
 export function parseState(text) {
-  const empty = { build: 0, lastSha: null, lockHash: null }
+  const empty = { build: 0, lastSha: null }
   if (text == null) return empty
   try {
     const raw = JSON.parse(text)
@@ -98,7 +101,6 @@ export function parseState(text) {
     return {
       build: Number.isInteger(raw.build) && raw.build > 0 ? raw.build : 0,
       lastSha: typeof raw.lastSha === 'string' && /^[0-9a-f]{40}$/.test(raw.lastSha) ? raw.lastSha : null,
-      lockHash: typeof raw.lockHash === 'string' ? raw.lockHash : null,
     }
   } catch {
     return empty
@@ -177,17 +179,34 @@ export function checkInstall({ identifier, target, home }) {
   if (target !== paths(home).app) throw new NextInstallError(`refusing to install outside ${paths(home).app}: ${target}`)
 }
 
+const holderAlive = (text, pid, isAlive) => {
+  const holder = Number.parseInt(text ?? '', 10)
+  return Number.isInteger(holder) && holder > 0 && holder !== pid && isAlive(holder)
+}
+
 /**
  * Takes the lock for `pid`: free, or stale (its PID is gone). `busy` while another live build holds it.
- * @param {{ readLock: () => string | null, writeLock: (pid: number) => boolean, removeLock: () => void, isAlive: (pid: number) => boolean }} io
- *   `writeLock` creates the file exclusively and returns false when it already exists
+ * A stale lock is never deleted by name: two callers that both saw the dead PID could otherwise delete each other's fresh
+ * lock. It is moved aside atomically (only one rename of that file succeeds), and when the moved file is not the one
+ * that was read stale (another caller took the lock in between) and its holder lives, it goes back.
+ * @param {{ readLock: () => string | null, writeLock: (pid: number) => boolean, moveAside: () => string | null,
+ *   restoreAside: () => void, dropAside: () => void, isAlive: (pid: number) => boolean }} io
+ *   `writeLock` creates the file exclusively and returns false when it already exists; `moveAside` renames the lock to a
+ *   name of this caller and returns its content (null when there was nothing to move); `restoreAside` puts it back
+ *   unless a lock exists again
  */
 export function acquireLock(pid, io) {
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     if (io.writeLock(pid)) return 'acquired'
-    const holder = Number.parseInt(io.readLock() ?? '', 10)
-    if (Number.isInteger(holder) && holder > 0 && holder !== pid && io.isAlive(holder)) return 'busy'
-    io.removeLock() // stale or unreadable: its build is gone
+    const seen = io.readLock()
+    if (holderAlive(seen, pid, io.isAlive)) return 'busy'
+    const moved = io.moveAside()
+    if (moved === null) continue // gone already: try to create it again
+    if (moved !== seen && holderAlive(moved, pid, io.isAlive)) {
+      io.restoreAside()
+      return 'busy'
+    }
+    io.dropAside()
   }
   return 'busy'
 }
@@ -236,6 +255,8 @@ export async function buildOnce(opts, deps) {
   // The worktree is this command's own: local changes and untracked files go, ignored caches (node_modules) stay
   if (!deps.exists(p.worktree)) {
     deps.mkdir(p.cache)
+    // A purged cache folder leaves the worktree registered, and `worktree add` refuses a registered path
+    await git(['worktree', 'prune'])
     await git(['worktree', 'add', '--detach', p.worktree, sha])
   } else {
     await git(['checkout', '--detach', '--force', sha], p.worktree)
@@ -244,9 +265,11 @@ export async function buildOnce(opts, deps) {
 
   const env = buildEnv(deps.env, p.target)
   const lockHash = sha256(deps.read(join(p.worktree, 'package-lock.json')) ?? '')
-  if (lockHash !== state.lockHash || !deps.exists(join(p.worktree, 'node_modules'))) {
+  if (lockHash !== deps.read(p.deps)?.trim() || !deps.exists(join(p.worktree, 'node_modules'))) {
     deps.log('npm ci')
+    deps.remove(p.deps)
     await deps.run(deps.npm, ['ci', '--no-audit', '--no-fund'], { cwd: p.worktree, env })
+    deps.write(p.deps, `${lockHash}\n`)
   }
   deps.log(`building Kan-do Next from ${sha.slice(0, 12)}`)
   await deps.run(deps.cargo, BUILD_ARGS, { cwd: p.worktree, env })
@@ -261,7 +284,7 @@ export async function buildOnce(opts, deps) {
   deps.mkdir(p.builds)
   const text = report({ build, sha, ref: opts.ref, since, prs })
   deps.write(join(p.builds, `${build}.md`), text)
-  deps.write(p.state, `${JSON.stringify({ build, lastSha: sha, lockHash }, null, 2)}\n`)
+  deps.write(p.state, `${JSON.stringify({ build, lastSha: sha }, null, 2)}\n`)
   deps.log(text)
   deps.log(`report: ${join(p.builds, `${build}.md`)}`)
   const note = notification({ build, prs })
@@ -332,10 +355,24 @@ async function replaceApp(p, deps) {
 export async function work(opts, deps) {
   const p = paths(deps.home)
   deps.mkdir(p.cache)
+  const aside = `${p.lock}.stale-${deps.pid}`
   const lockIo = {
     readLock: () => deps.read(p.lock),
     writeLock: pid => deps.createExclusive(p.lock, String(pid)),
-    removeLock: () => deps.remove(p.lock),
+    moveAside: () => {
+      try {
+        deps.rename(p.lock, aside)
+      } catch {
+        return null
+      }
+      return deps.read(aside) ?? ''
+    },
+    restoreAside: () => {
+      const text = deps.read(aside)
+      if (text !== null) deps.createExclusive(p.lock, text)
+      deps.remove(aside)
+    },
+    dropAside: () => deps.remove(aside),
     isAlive: deps.isAlive,
   }
   if (acquireLock(deps.pid, lockIo) === 'busy') {
@@ -343,21 +380,26 @@ export async function work(opts, deps) {
     deps.log('a Kan-do Next build is running: it builds once more when it is done')
     return 'queued'
   }
-  let result = 'built'
-  try {
-    do {
-      deps.remove(p.pending)
-      try {
-        await buildOnce(opts, deps)
-      } catch (error) {
-        const line = firstErrorLine(`${error?.output ?? ''}\n${error?.message ?? error}`)
-        deps.log(`FAILED: ${line}`)
-        await deps.notify('Next build failed', `${line} (log: ${deps.logPath ?? p.logs})`)
-        result = 'failed'
-      }
-    } while (deps.exists(p.pending))
-  } finally {
-    deps.remove(p.lock)
+  let result
+  for (;;) {
+    try {
+      do {
+        deps.remove(p.pending)
+        try {
+          await buildOnce(opts, deps)
+          result = 'built'
+        } catch (error) {
+          const line = firstErrorLine(`${error?.output ?? ''}\n${error?.message ?? error}`)
+          deps.log(`FAILED: ${line}`)
+          await deps.notify('Next build failed', `${line} (log: ${deps.logPath ?? p.logs})`)
+          result = 'failed'
+        }
+      } while (deps.exists(p.pending))
+    } finally {
+      deps.remove(p.lock)
+    }
+    // A request that landed after the last look but before the unlock found the lock held and left: build it here,
+    // unless another worker has taken the lock meanwhile (it sees the flag itself)
+    if (!deps.exists(p.pending) || acquireLock(deps.pid, lockIo) === 'busy') return result
   }
-  return result
 }

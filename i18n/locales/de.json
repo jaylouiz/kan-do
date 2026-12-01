@@ -2018,6 +2018,7 @@
     "noAffiliation": "Notion ist eine Marke von Notion Labs, Inc. Todoist ist eine Marke von Doist. Kan-do ist mit keinem der beiden Unternehmen verbunden."
   },
   "kandoNext": {
-    "reloadFailed": "Die Testdaten konnten nicht neu geladen werden. Versuche es erneut."
+    "reloadFailed": "Die Testdaten konnten nicht neu geladen werden. Versuche es erneut.",
+    "reloadBlocked": "Die Testdaten können gerade nicht neu geladen werden. Sieh unter Einstellungen → Daten & Speicher nach."
   }
 }

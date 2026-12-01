@@ -61,13 +61,13 @@ describe('the build environment (release rules)', () => {
 
 describe('state', () => {
   it('reads a missing, unreadable or malformed state as "no build yet"', () => {
-    const empty = { build: 0, lastSha: null, lockHash: null }
+    const empty = { build: 0, lastSha: null }
     expect(parseState(null)).toEqual(empty)
     expect(parseState('{')).toEqual(empty)
     expect(parseState('[]')).toEqual({ ...empty })
     expect(parseState('null')).toEqual(empty)
-    expect(parseState(JSON.stringify({ build: -2, lastSha: 'nope', lockHash: 3 }))).toEqual(empty)
-    expect(parseState(JSON.stringify({ build: 4, lastSha: SHA, lockHash: 'h' }))).toEqual({ build: 4, lastSha: SHA, lockHash: 'h' })
+    expect(parseState(JSON.stringify({ build: -2, lastSha: 'nope' }))).toEqual(empty)
+    expect(parseState(JSON.stringify({ build: 4, lastSha: SHA, lockHash: 'h' }))).toEqual({ build: 4, lastSha: SHA })
   })
 })
 
@@ -123,13 +123,17 @@ describe('firstErrorLine', () => {
 })
 
 describe('acquireLock', () => {
-  const io = (holder: string | null, alive: boolean) => {
+  const io = (holder: string | null, alive: boolean | ((pid: number) => boolean), onRead?: () => void) => {
     let file = holder
+    let aside: string | null = null
     return {
-      readLock: () => file,
+      readLock: () => { const seen = file; onRead?.(); return seen },
       writeLock: (pid: number) => (file === null ? ((file = String(pid)), true) : false),
-      removeLock: () => { file = null },
-      isAlive: () => alive,
+      moveAside: () => { if (file === null) return null; aside = file; file = null; return aside },
+      restoreAside: () => { if (file === null) file = aside; aside = null },
+      dropAside: () => { aside = null },
+      isAlive: (pid: number) => (typeof alive === 'function' ? alive(pid) : alive),
+      replace: (text: string) => { file = text },
       get file() { return file },
     }
   }
@@ -144,6 +148,13 @@ describe('acquireLock', () => {
     const lock = io('7', true)
     expect(acquireLock(42, lock)).toBe('busy')
     expect(lock.file).toBe('7')
+  })
+
+  it('never removes a live lock that replaced the stale one between the read and the takeover', () => {
+    // B reads the crashed build's PID 7; before B takes over, A has already taken the lock (PID 8, alive)
+    const lock: ReturnType<typeof io> = io('7', pid => pid === 8, () => lock.replace('8'))
+    expect(acquireLock(42, lock)).toBe('busy')
+    expect(lock.file).toBe('8')
   })
 
   it('takes over a stale or unreadable lock', () => {
@@ -213,6 +224,7 @@ describe('buildOnce', () => {
     const order = m.calls.filter(c => /^(git fetch|git worktree|npm ci|cargo|plutil|osascript|ditto|rename)/.test(c))
     expect(order).toEqual([
       'git fetch origin next main',
+      'git worktree prune',
       `git worktree add --detach ${P.worktree} ${SHA}`,
       'npm ci --no-audit --no-fund',
       `cargo ${BUILD_ARGS.join(' ')}`,
@@ -225,6 +237,7 @@ describe('buildOnce', () => {
     expect(m.files[`${P.app}/Contents/Info.plist`]).toBe('new')
     expect(m.files[`${P.app}.old/Contents/Info.plist`]).toBeUndefined()
     expect(parseState(m.files[P.state]!)).toMatchObject({ build: 1, lastSha: SHA })
+    expect(m.files[P.deps]).toBeDefined()
     expect(m.files[`${P.builds}/1.md`]).toContain('- Try: open a stack')
     expect(m.notes).toEqual(['Next build 1 ready | 1 PR: Stacks'])
     // the first build compares against main
@@ -242,7 +255,8 @@ describe('buildOnce', () => {
     const lock = 'lockfile'
     const { sha256 } = await import('../../scripts/next-install/core.mjs')
     const m = machine({ files: {
-      [P.state]: JSON.stringify({ build: 4, lastSha: OLD, lockHash: sha256(lock) }),
+      [P.state]: JSON.stringify({ build: 4, lastSha: OLD }),
+      [P.deps]: sha256(lock),
       [`${P.worktree}/package-lock.json`]: lock,
       [`${P.worktree}/node_modules/.package-lock.json`]: '{}',
     } })
@@ -254,8 +268,39 @@ describe('buildOnce', () => {
     expect(m.notes[0]).toMatch(/^Next build 5 ready/)
   })
 
+  it('records the lockfile node_modules was installed from as soon as npm ci succeeds, even when the build then fails', async () => {
+    const { sha256 } = await import('../../scripts/next-install/core.mjs')
+    // build N+1 installs lock L2 and fails in cargo; a later build back on L1 must run npm ci again
+    const m = machine({
+      files: { [P.deps]: sha256('L1'), [`${P.worktree}/package-lock.json`]: 'L2', [`${P.worktree}/node_modules/x`]: '1' },
+      fail: cmd => (cmd === 'cargo' ? 'error: aborting' : null),
+    })
+    await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
+    expect(m.files[P.deps]?.trim()).toBe(sha256('L2'))
+    m.files[`${P.worktree}/package-lock.json`] = 'L1'
+    m.calls.length = 0
+    await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
+    expect(m.calls).toContain('npm ci --no-audit --no-fund')
+    expect(m.files[P.deps]?.trim()).toBe(sha256('L1'))
+  })
+
+  it('a failed npm ci leaves no stamp, so the next run installs again', async () => {
+    const { sha256 } = await import('../../scripts/next-install/core.mjs')
+    const m = machine({ files: { [P.deps]: sha256('L1'), [`${P.worktree}/package-lock.json`]: 'L2', [`${P.worktree}/node_modules/x`]: '1' }, fail: cmd => (cmd === 'npm' ? 'npm error code E404' : null) })
+    await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
+    expect(m.files[P.deps]).toBeUndefined()
+  })
+
+  it('prunes a registered worktree whose folder is gone before adding it again', async () => {
+    const m = machine()
+    await buildOnce(parseArgs([]), m.deps)
+    const prune = m.calls.indexOf('git worktree prune')
+    expect(prune).toBeGreaterThanOrEqual(0)
+    expect(prune).toBeLessThan(m.calls.findIndex(c => c.startsWith('git worktree add')))
+  })
+
   it('falls back to main..next when the last build is no longer an ancestor (next was reset)', async () => {
-    const m = machine({ files: { [P.state]: JSON.stringify({ build: 2, lastSha: OLD, lockHash: null }) }, fail: (cmd, args) => (args[0] === 'merge-base' ? 'not ancestor' : null) })
+    const m = machine({ files: { [P.state]: JSON.stringify({ build: 2, lastSha: OLD }) }, fail: (cmd, args) => (args[0] === 'merge-base' ? 'not ancestor' : null) })
     await buildOnce(parseArgs([]), m.deps)
     expect(m.calls).toContain(`git log --first-parent --format=%H%x09%s origin/main..${SHA}`)
   })
@@ -301,7 +346,7 @@ describe('buildOnce', () => {
 describe('work (the background worker)', () => {
   it('a failed build notifies its first error line, keeps the app and the state, and frees the lock', async () => {
     const m = machine({
-      files: { [P.state]: JSON.stringify({ build: 3, lastSha: OLD, lockHash: null }), [`${P.app}/Contents/Info.plist`]: 'old' },
+      files: { [P.state]: JSON.stringify({ build: 3, lastSha: OLD }), [`${P.app}/Contents/Info.plist`]: 'old' },
       fail: cmd => (cmd === 'cargo' ? 'Compiling app\nerror[E0308]: mismatched types\nerror: aborting' : null),
     })
     expect(await work(parseArgs([]), m.deps)).toBe('failed')
@@ -334,6 +379,39 @@ describe('work (the background worker)', () => {
     expect(parseState(m.files[P.state]!).build).toBe(2)
     expect(m.files[P.pending]).toBeUndefined()
     expect(m.files[P.lock]).toBeUndefined()
+  })
+
+  it('a request queued after the last pending check but before the unlock is still built', async () => {
+    const m = machine()
+    let builds = 0
+    let checks = 0
+    const exists = m.deps.exists
+    m.deps.exists = (path: string) => {
+      // the worker's last look at the flag says "none"; the caller writes it right after, before the lock is gone
+      if (path === P.pending && builds === 1 && ++checks === 1) { const seen = exists(path); m.files[P.pending] = 'late'; return seen }
+      return exists(path)
+    }
+    const run = m.deps.run
+    m.deps.run = async (cmd, args, opts) => { if (cmd === 'cargo') builds++; return run(cmd, args, opts) }
+    expect(await work(parseArgs([]), m.deps)).toBe('built')
+    expect(builds).toBe(2)
+    expect(m.files[P.pending]).toBeUndefined()
+    expect(m.files[P.lock]).toBeUndefined()
+  })
+
+  it('reports the outcome of the last pass: a failed build followed by a good queued one is built', async () => {
+    const m = machine()
+    let builds = 0
+    const run = m.deps.run
+    m.deps.run = async (cmd, args, opts) => {
+      if (cmd === 'cargo' && ++builds === 1) {
+        m.files[P.pending] = 'queued'
+        throw Object.assign(new Error('cargo failed'), { output: 'error: aborting' })
+      }
+      return run(cmd, args, opts)
+    }
+    expect(await work(parseArgs([]), m.deps)).toBe('built')
+    expect(m.notes.map(n => n.split(' |')[0])).toEqual(['Next build failed', 'Next build 1 ready'])
   })
 
   it('takes over the lock of a build that died', async () => {

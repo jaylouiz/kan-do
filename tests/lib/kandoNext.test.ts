@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appStorage, initDataStorage, isWritesFrozen, resetDataStorage } from '~/lib/dataStorage'
-import { reloadTestData, seedEnvelopeText, seedFirstStart } from '~/lib/kandoNext'
+import { reloadTestData, resetReloadState, seedEnvelopeText, seedFirstStart } from '~/lib/kandoNext'
 import { localSeedStores, localSeedTasks, seedBoardStore } from '~/lib/seedBoard'
 import { CURRENT_SCHEMA_VERSION, isDataEnvelope } from '~/utils/dataFile/envelope'
 import { createFakeDataBackend } from '../helpers/fakeDataBackend'
@@ -19,6 +19,7 @@ const envelope = (stores: Record<string, unknown>) => ({
 
 beforeEach(() => {
   events.length = 0
+  resetReloadState()
   localStorage.clear()
   resetDataStorage()
 })
@@ -86,17 +87,38 @@ describe('reloadTestData (menu "Testdaten neu laden")', () => {
     const backend = createFakeDataBackend({ envelope: envelope({}) })
     await initDataStorage({ backend })
     await reloadTestData('0.24.0', NOW)
-    resetDataStorage()
+    resetDataStorage() // the reload: a fresh page life
+    resetReloadState()
     await initDataStorage({ backend })
     expect(await reloadTestData('0.24.0', NOW)).toBe('reloading')
     expect(backend.calls.filter(call => call === 'importApply')).toHaveLength(2)
+  })
+
+  it('drops a store write that lands while the file is being replaced (writes are frozen before the replace)', async () => {
+    const backend = createFakeDataBackend({ envelope: envelope({ 'tasks-store': { tasks: [{ id: 'mine' }] } }) })
+    await initDataStorage({ backend })
+    const importApply = backend.importApply.bind(backend)
+    backend.importApply = async (contents: string) => {
+      appStorage.setItem('tasks-store', JSON.stringify({ tasks: [{ id: 'late timer write' }] }))
+      return importApply(contents)
+    }
+    expect(await reloadTestData('0.24.0', NOW)).toBe('reloading')
+    expect(JSON.stringify(backend.sets)).not.toContain('late timer write')
+  })
+
+  it('runs once for a double click', async () => {
+    const backend = createFakeDataBackend({ envelope: envelope({}) })
+    await initDataStorage({ backend })
+    const [first, second] = await Promise.all([reloadTestData('0.24.0', NOW), reloadTestData('0.24.0', NOW)])
+    expect([first, second]).toEqual(['reloading', 'busy'])
+    expect(backend.calls.filter(call => call === 'importApply')).toHaveLength(1)
   })
 
   it('keeps everything when the mandatory backup fails', async () => {
     const backend = createFakeDataBackend({ envelope: envelope({ 'tasks-store': { tasks: [{ id: 'mine' }] } }), failBackup: true })
     await initDataStorage({ backend })
     expect(await reloadTestData('0.24.0', NOW)).toBe('failed')
-    expect(isWritesFrozen()).toBe(false)
+    expect(isWritesFrozen()).toBe(false) // unfrozen again: the old state stays and keeps saving
     expect(events).toEqual([])
   })
 

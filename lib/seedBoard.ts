@@ -2,7 +2,7 @@
  * @module seedBoard
  * @description The Local seed board (`?seed=local`): six tasks across Offen, Jetzt, Wartet and Erledigt with carry-over
  * cues, and the store blobs that hold it. Shared by the dev/E2E seed plugin (`plugins/e2e-seed.client.ts`, which also
- * builds its other modes on `seedTasksStore` and `seedBoardStore`) and Kan-do Next (#953, `plugins/kando-next.client.ts`),
+ * builds its other modes on `seedTasksStore` and `seedBoardStore`) and Kan-do Next (#953, `plugins/01.kando-next.client.ts`),
  * which starts on this board and resets to it from the menu.
  */
 import { localDateKey } from '~/utils/carryOver'

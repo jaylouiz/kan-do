@@ -47,7 +47,9 @@ export function useNativeMenu(): void {
     ...(__KANDO_NEXT__
       ? {
           reloadTestData: async () => {
-            if (await reloadTestData(appVersion) !== 'reloading') handleError(new LocalizedError('kandoNext.reloadFailed'))
+            const result = await reloadTestData(appVersion)
+            if (result === 'blocked') handleError(new LocalizedError('kandoNext.reloadBlocked'))
+            else if (result === 'failed') handleError(new LocalizedError('kandoNext.reloadFailed'))
           },
         }
       : {}),
