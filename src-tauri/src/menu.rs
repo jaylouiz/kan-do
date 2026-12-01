@@ -25,6 +25,7 @@ pub const MENU_ACTIONS: &[&str] = &[
   "app.go-trash",
   "app.feedback",
   "app.whats-new",
+  "app.reload-test-data",
 ];
 
 /// The translated titles, one per menu entry (camelCase on the wire, i18n `menu.*` on the web side).
@@ -63,6 +64,9 @@ pub struct MenuLabels {
   pub help: String,
   pub feedback: String,
   pub whats_new: String,
+  /// Kan-do Next only (#953): "Testdaten neu laden" in the app menu. Absent in every other build, so the item is not built.
+  #[serde(default)]
+  pub reload_test_data: Option<String>,
 }
 
 /// The id to forward for a clicked item, or None for anything outside the whitelist.
@@ -106,25 +110,33 @@ fn build<R: Runtime>(app: &AppHandle<R>, l: &MenuLabels) -> tauri::Result<tauri:
     ..Default::default()
   };
 
-  let app_menu = Submenu::with_items(
-    app,
-    &l.app,
-    true,
-    &[
-      &P::about(app, Some(&l.about), Some(about_metadata))?,
-      &item("app.check-updates", &l.check_updates, None)?,
-      &P::separator(app)?,
-      &item("app.settings", &l.settings, Some("CmdOrCtrl+,"))?,
-      &P::separator(app)?,
-      &P::services(app, Some(&l.services))?,
-      &P::separator(app)?,
-      &P::hide(app, Some(&l.hide))?,
-      &P::hide_others(app, Some(&l.hide_others))?,
-      &P::show_all(app, Some(&l.show_all))?,
-      &P::separator(app)?,
-      &P::quit(app, Some(&l.quit))?,
-    ],
-  )?;
+  let about = P::about(app, Some(&l.about), Some(about_metadata))?;
+  let check_updates = item("app.check-updates", &l.check_updates, None)?;
+  let reload_test_data = l.reload_test_data.as_deref().map(|text| item("app.reload-test-data", text, None)).transpose()?;
+  let settings = item("app.settings", &l.settings, Some("CmdOrCtrl+,"))?;
+  let (sep1, sep2, sep3, sep4) = (P::separator(app)?, P::separator(app)?, P::separator(app)?, P::separator(app)?);
+  let services = P::services(app, Some(&l.services))?;
+  let hide = P::hide(app, Some(&l.hide))?;
+  let hide_others = P::hide_others(app, Some(&l.hide_others))?;
+  let show_all = P::show_all(app, Some(&l.show_all))?;
+  let quit = P::quit(app, Some(&l.quit))?;
+  let mut app_items: Vec<&dyn tauri::menu::IsMenuItem<R>> = vec![&about, &check_updates];
+  if let Some(reload_test_data) = &reload_test_data {
+    app_items.push(reload_test_data);
+  }
+  app_items.extend([
+    &sep1 as &dyn tauri::menu::IsMenuItem<R>,
+    &settings,
+    &sep2,
+    &services,
+    &sep3,
+    &hide,
+    &hide_others,
+    &show_all,
+    &sep4,
+    &quit,
+  ]);
+  let app_menu = Submenu::with_items(app, &l.app, true, &app_items)?;
   let file_menu = Submenu::with_items(
     app,
     &l.file,
@@ -220,6 +232,15 @@ mod tests {
     let labels: MenuLabels = serde_json::from_str(&labels_json(None)).expect("all fields present");
     assert_eq!(labels.check_updates, "checkUpdates");
     assert_eq!(labels.whats_new, "whatsNew");
+  }
+
+  #[test]
+  fn the_reload_test_data_label_is_optional() {
+    let labels: MenuLabels = serde_json::from_str(&labels_json(None)).expect("all required fields present");
+    assert_eq!(labels.reload_test_data, None, "absent outside Kan-do Next");
+    let with = labels_json(None).replace("{", "{\"reloadTestData\":\"Testdaten neu laden\",");
+    let labels: MenuLabels = serde_json::from_str(&with).expect("optional field present");
+    assert_eq!(labels.reload_test_data.as_deref(), Some("Testdaten neu laden"));
   }
 
   #[test]

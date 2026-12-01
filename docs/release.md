@@ -186,6 +186,29 @@ A repository secret is readable by any workflow a repository writer can run (a w
 - **403 with "rate limited".** GitHub's request limit; try again later.
 - **If the real update cannot parse `latest.json`** from the signed-storage redirect, stop and hand issue #225 back. The documented fallback is a manifest on a dedicated branch (ADR 009, direction B); it is a decision, not a silent switch.
 
+## Kan-do Next (internal test app)
+
+Kan-do Next (#953, epic #957) is not a release: an internal build of the `next` branch for testing sprint results, installed
+beside the real app as `~/Applications/Kan-do Next.app`. After a merge into `next` an agent runs:
+
+```bash
+npm run next:install            # detached; a macOS notification says "Next build N ready" (or the first error line)
+npm run next:install -- --dry-run [--ref <ref>]   # the plan only: fetches, builds, quits and writes nothing
+```
+
+`scripts/next-install.mjs` builds `origin/next` in its own cached worktree (`~/Library/Caches/kan-do-next`, also the Cargo
+target, the build reports `builds/<N>.md` and the logs) with `KANDO_NEXT=1` and the overlay `src-tauri/tauri.next.conf.json`.
+It stays inside the one rule above: the build child gets the release script's neutral environment (no updater key, no
+Apple credential, no token), the bundle is signed ad hoc, there are no updater artifacts, no DMG, no tag, no push and no
+GitHub release. It quits only the app with the bundle id `io.github.jaylouiz.kan-do.next` and replaces only
+`~/Applications/Kan-do Next.app`; the production app is never quit, read or replaced.
+
+The app has its own identifier, so its own data folder and Keychain service; the identifier migration never runs for it
+(`NEXT_IDENTIFIER`, `src-tauri/src/identifier_migration.rs`), and its updater is off (empty `pubkey`). It starts on the
+Local seed board; *Testdaten neu laden* in the app menu puts that board back (the previous state goes to `backups/`). Its
+data is disposable: no migration. Integrations in Next only against the Notion sandbox (`docs/testing/notion-sandbox.md`):
+it starts without any token, so connect the sandbox integration, never the real workspace.
+
 ## Where things live
 
 | What | Where |
@@ -197,3 +220,4 @@ A repository secret is readable by any workflow a repository writer can run (a w
 | Updater UI | `pages/settings/updates.vue`, `components/updates/UpdateDialog.vue`, `composables/useAppUpdater.ts` |
 | Release notes (#226) | `release-notes/`, parser `lib/releaseNotesFormat.mjs`, gate `scripts/release/notes.mjs`, app `lib/releaseNotes.ts`, `composables/useWhatsNew.ts`, `components/updates/WhatsNewDialog.vue`, `lib/updateNotes.ts` |
 | Log file | `~/Library/Logs/io.github.jaylouiz.kan-do/kan-do.log` (5 files, about 1 MB each) |
+| Kan-do Next (#953, #954) | overlay `src-tauri/tauri.next.conf.json`, icons `src-tauri/icons/next/`, web side `lib/kandoNext.ts`, `plugins/01.kando-next.client.ts`, command `scripts/next-install.mjs` + `scripts/next-install/core.mjs` |

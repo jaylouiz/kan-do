@@ -91,5 +91,27 @@ describe('buildMenuLabels', () => {
     const labels = buildMenuLabels(key => `<${key}>`)
     expect(labels.settings).toBe('<menu.settings>')
     expect(Object.keys(labels)).toHaveLength(31)
+    expect(labels.reloadTestData).toBeUndefined()
+  })
+
+  it('adds "Testdaten neu laden" only for Kan-do Next (#953)', () => {
+    const labels = buildMenuLabels(key => `<${key}>`, { kandoNext: true })
+    expect(labels.reloadTestData).toBe('<menu.reloadTestData>')
+    expect(Object.keys(labels)).toHaveLength(32)
+  })
+})
+
+describe('app.reload-test-data (#953)', () => {
+  it('runs the Kan-do Next handler, even while a dialog is open', async () => {
+    const reloadTestData = vi.fn()
+    const { d } = deps({ reloadTestData, dialogOpen: () => true })
+    await menuActionHandlers(d)['app.reload-test-data']()
+    expect(reloadTestData).toHaveBeenCalledOnce()
+  })
+
+  it('does nothing outside Kan-do Next (no handler passed)', async () => {
+    const { d, calls } = deps()
+    await expect(menuActionHandlers(d)['app.reload-test-data']()).resolves.toBeUndefined()
+    expect(calls).toEqual([])
   })
 })

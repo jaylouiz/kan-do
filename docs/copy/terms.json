@@ -889,5 +889,15 @@
     "avoidEn": [],
     "status": "proposed",
     "note": "#853: the tour's first note on the sample board. The tasks on it are \"Beispiele\" / \"examples\"; the welcome page's button stays \"Beispiel anzeigen\"."
+  },
+  {
+    "id": "test-data",
+    "concept": "The seeded board of Kan-do Next, the internal sprint test app, that its menu puts back (#953)",
+    "de": "Testdaten",
+    "en": "test data",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#953: only in Kan-do Next (menu \"Testdaten neu laden\"). Not the welcome page's sample board, which is \"Beispiel\" / \"sample\"."
   }
 ]

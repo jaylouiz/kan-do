@@ -1,0 +1,23 @@
+{
+  "productName": "Kan-do Next",
+  "identifier": "io.github.jaylouiz.kan-do.next",
+  "bundle": {
+    "createUpdaterArtifacts": false,
+    "targets": ["app"],
+    "macOS": {
+      "signingIdentity": "-"
+    },
+    "icon": [
+      "icons/next/32x32.png",
+      "icons/next/128x128.png",
+      "icons/next/128x128@2x.png",
+      "icons/next/icon.icns",
+      "icons/next/icon.ico"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": ""
+    }
+  }
+}

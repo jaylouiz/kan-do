@@ -343,7 +343,8 @@
     "zoom": "Zoomen",
     "help": "Hilfe",
     "feedback": "Feedback senden…",
-    "whatsNew": "Was ist neu"
+    "whatsNew": "Was ist neu",
+    "reloadTestData": "Testdaten neu laden"
   },
   "task": {
     "delete": {
@@ -2015,5 +2016,9 @@
     "terms": "Nutzungsbedingungen",
     "label": "Rechtliche Hinweise",
     "noAffiliation": "Notion ist eine Marke von Notion Labs, Inc. Todoist ist eine Marke von Doist. Kan-do ist mit keinem der beiden Unternehmen verbunden."
+  },
+  "kandoNext": {
+    "reloadFailed": "Die Testdaten konnten nicht neu geladen werden. Versuche es erneut.",
+    "reloadBlocked": "Die Testdaten können gerade nicht neu geladen werden. Sieh unter Einstellungen → Daten & Speicher nach."
   }
 }

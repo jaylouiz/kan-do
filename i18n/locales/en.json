@@ -343,7 +343,8 @@
     "zoom": "Zoom",
     "help": "Help",
     "feedback": "Send feedback…",
-    "whatsNew": "What's new"
+    "whatsNew": "What's new",
+    "reloadTestData": "Reload test data"
   },
   "task": {
     "delete": {
@@ -2015,5 +2016,9 @@
     "terms": "Terms of use",
     "label": "Legal information",
     "noAffiliation": "Notion is a trademark of Notion Labs, Inc. Todoist is a trademark of Doist. Kan-do is not affiliated with either."
+  },
+  "kandoNext": {
+    "reloadFailed": "The test data couldn't be reloaded. Try again.",
+    "reloadBlocked": "The test data can't be reloaded right now. Check Settings → Data & storage."
   }
 }
