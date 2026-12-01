@@ -7,6 +7,7 @@
 npm run dev           # Nuxt dev server on port 3000
 npm run dev:e2e       # Dev server with Notion stub enabled (E2E_NOTION_STUB=1)
 npm run tauri:dev     # Tauri desktop app with hot reload (the user only; agents: skill desktop-verify)
+npm run next:install  # build + install Kan-do Next from origin/next (#954, detached; `-- --dry-run`); docs/release.md "Kan-do Next"
 npx npm@11.19.0 install <pkg>  # dependency installs (local npm 11.6 drops `@emnapi` lockfile entries CI needs)
 
 # Test
