@@ -11,14 +11,18 @@
  *
  * Never signs with a Developer ID, notarizes, tags, pushes or releases; never quits or touches the production app.
  */
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildOnce, NextInstallError, parseArgs, paths, work } from './next-install/core.mjs'
+import { buildOnce, NextInstallError, parseArgs, paths, repoRoot, work } from './next-install/core.mjs'
 
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// git and gh run in the main checkout: the worktree this script was started from may be removed mid-build
+const repo = repoRoot(execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], {
+  cwd: resolve(dirname(fileURLToPath(import.meta.url)), '..'),
+  encoding: 'utf8',
+}).trim())
 const home = homedir()
 const p = paths(home)
 

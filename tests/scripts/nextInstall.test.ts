@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  acquireLock, APP_BUNDLE, BUILD_ARGS, buildEnv, buildOnce, checkInstall, firstErrorLine, NEXT_IDENTIFIER, notification,
+  acquireLock, APP_BUNDLE, MAX_LOCK_AGE_MS, repoRoot, BUILD_ARGS, buildEnv, buildOnce, checkInstall, firstErrorLine, NEXT_IDENTIFIER, notification,
   parseArgs, parseState, paths, prsFromLog, report, tryLines, work,
 } from '../../scripts/next-install/core.mjs'
 
@@ -23,6 +23,13 @@ describe('parseArgs', () => {
     expect(() => parseArgs(['--sign'])).toThrow(/unknown argument/)
     expect(() => parseArgs(['--ref'])).toThrow(/needs a ref/)
     expect(() => parseArgs(['--ref', '--foreground'])).toThrow(/needs a ref/)
+  })
+})
+
+describe('repoRoot', () => {
+  it('is the main checkout, never the worktree that started the command (cleanup may remove that one mid-build)', () => {
+    expect(repoRoot('/Users/me/dev/kan-do/.git')).toBe('/Users/me/dev/kan-do')
+    expect(repoRoot('/Users/me/dev/kan-do/.git/')).toBe('/Users/me/dev/kan-do')
   })
 })
 
@@ -128,7 +135,7 @@ describe('acquireLock', () => {
     let aside: string | null = null
     return {
       readLock: () => { const seen = file; onRead?.(); return seen },
-      writeLock: (pid: number) => (file === null ? ((file = String(pid)), true) : false),
+      writeLock: (text: string) => (file === null ? ((file = text), true) : false),
       moveAside: () => { if (file === null) return null; aside = file; file = null; return aside },
       restoreAside: () => { if (file === null) file = aside; aside = null },
       dropAside: () => { aside = null },
@@ -138,31 +145,40 @@ describe('acquireLock', () => {
     }
   }
 
-  it('takes a free lock', () => {
+  const NOW = 1_800_000_000_000
+
+  it('takes a free lock and stamps it with its start time', () => {
     const lock = io(null, false)
-    expect(acquireLock(42, lock)).toBe('acquired')
-    expect(lock.file).toBe('42')
+    expect(acquireLock(42, lock, NOW)).toBe('acquired')
+    expect(lock.file).toBe(`42 ${NOW}`)
   })
 
   it('stays away from a live build', () => {
-    const lock = io('7', true)
-    expect(acquireLock(42, lock)).toBe('busy')
-    expect(lock.file).toBe('7')
+    const lock = io(`7 ${NOW - 60_000}`, true)
+    expect(acquireLock(42, lock, NOW)).toBe('busy')
+    expect(lock.file).toBe(`7 ${NOW - 60_000}`)
+    expect(acquireLock(42, io('7', true), NOW)).toBe('busy') // a lock without a time: the PID alone decides
+  })
+
+  it('takes over a lock older than any build, even when its PID now belongs to another process (reboot, PID reuse)', () => {
+    const lock = io(`7 ${NOW - MAX_LOCK_AGE_MS - 1}`, true)
+    expect(acquireLock(42, lock, NOW)).toBe('acquired')
+    expect(lock.file).toBe(`42 ${NOW}`)
   })
 
   it('never removes a live lock that replaced the stale one between the read and the takeover', () => {
     // B reads the crashed build's PID 7; before B takes over, A has already taken the lock (PID 8, alive)
-    const lock: ReturnType<typeof io> = io('7', pid => pid === 8, () => lock.replace('8'))
-    expect(acquireLock(42, lock)).toBe('busy')
-    expect(lock.file).toBe('8')
+    const lock: ReturnType<typeof io> = io('7', pid => pid === 8, () => lock.replace(`8 ${NOW}`))
+    expect(acquireLock(42, lock, NOW)).toBe('busy')
+    expect(lock.file).toBe(`8 ${NOW}`)
   })
 
   it('takes over a stale or unreadable lock', () => {
-    const stale = io('7', false)
-    expect(acquireLock(42, stale)).toBe('acquired')
-    expect(stale.file).toBe('42')
+    const stale = io(`7 ${NOW}`, false)
+    expect(acquireLock(42, stale, NOW)).toBe('acquired')
+    expect(stale.file).toBe(`42 ${NOW}`)
     const garbage = io('not a pid', true)
-    expect(acquireLock(42, garbage)).toBe('acquired')
+    expect(acquireLock(42, garbage, NOW)).toBe('acquired')
   })
 })
 
@@ -324,6 +340,18 @@ describe('buildOnce', () => {
     await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
     expect(m.files[`${P.app}/Contents/Info.plist`]).toBe('old')
     expect(Object.keys(m.files).some(f => f.startsWith(`${P.app}.new`))).toBe(false)
+    expect(m.files[P.state]).toBeUndefined()
+  })
+
+  it('puts the old app back when the new one cannot be moved into place', async () => {
+    const m = machine({ files: { [`${P.app}/Contents/Info.plist`]: 'old' } })
+    const rename = m.deps.rename
+    m.deps.rename = (a: string, b: string) => {
+      if (a === `${P.app}.new`) throw new Error('EPERM')
+      rename(a, b)
+    }
+    await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow('EPERM')
+    expect(m.files[`${P.app}/Contents/Info.plist`]).toBe('old')
     expect(m.files[P.state]).toBeUndefined()
   })
 

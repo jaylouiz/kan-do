@@ -12,13 +12,14 @@
  *   Written only after a successful install; unreadable reads as "no build yet".
  * - `deps-lock-hash`: the hash of the `package-lock.json` the cached `node_modules` was installed from. Removed before
  *   `npm ci`, written as soon as it succeeds, whatever the build does after (a failed build must not leave a stale hash).
- * - `lock`: the PID of the running build; a lock whose PID is gone is stale and taken over (moved aside atomically).
+ * - `lock`: `<pid> <start ms>` of the running build; a lock whose PID is gone, or that is older than any build can be
+ *   (`MAX_LOCK_AGE_MS`: a reboot or a kill mid-build, then PID reuse), is stale and taken over (moved aside atomically).
  * - `pending`: a call during a build asks for one more build; the running build builds again at its end, also when the
  *   request lands between its last look and the unlock.
  * - `worktree/` (a detached worktree of this repository), `target/` (Cargo), `builds/<N>.md` (reports), `logs/`.
  */
 import { createHash } from 'node:crypto'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { neutralEnv } from '../release/signing.mjs'
 
 export const NEXT_IDENTIFIER = 'io.github.jaylouiz.kan-do.next'
@@ -28,6 +29,8 @@ export const DEFAULT_REF = 'origin/next'
 export const BASE_REF = 'origin/main'
 /** How many PR titles the notification names; the report lists all. */
 const NOTIFY_TITLES = 3
+/** No build runs this long (a cold build takes about 10 minutes): an older lock is stale whatever its PID says. */
+export const MAX_LOCK_AGE_MS = 3 * 60 * 60 * 1000
 /** Bounded wait for a quitting Kan-do Next (polls of `QUIT_POLL_MS`). */
 const QUIT_POLLS = 40
 const QUIT_POLL_MS = 250
@@ -59,6 +62,14 @@ export function parseArgs(argv) {
   }
   if (!opts.ref) throw new NextInstallError('--ref needs a ref')
   return opts
+}
+
+/**
+ * The main checkout from `git rev-parse --git-common-dir`: git and `gh` run there, never in the worktree that started
+ * the command, which `cleanup-merged.sh` may remove while a build or a queued rebuild still runs.
+ */
+export function repoRoot(commonDir) {
+  return dirname(commonDir.replace(/\/+$/, ''))
 }
 
 /** Every path the command uses, from the home folder. */
@@ -179,9 +190,11 @@ export function checkInstall({ identifier, target, home }) {
   if (target !== paths(home).app) throw new NextInstallError(`refusing to install outside ${paths(home).app}: ${target}`)
 }
 
-const holderAlive = (text, pid, isAlive) => {
-  const holder = Number.parseInt(text ?? '', 10)
-  return Number.isInteger(holder) && holder > 0 && holder !== pid && isAlive(holder)
+const holderAlive = (text, pid, isAlive, now) => {
+  const [holder, started] = (text ?? '').trim().split(/\s+/).map(part => Number.parseInt(part, 10))
+  if (!Number.isInteger(holder) || holder <= 0 || holder === pid) return false
+  if (Number.isInteger(started) && now - started > MAX_LOCK_AGE_MS) return false
+  return isAlive(holder)
 }
 
 /**
@@ -189,20 +202,20 @@ const holderAlive = (text, pid, isAlive) => {
  * A stale lock is never deleted by name: two callers that both saw the dead PID could otherwise delete each other's fresh
  * lock. It is moved aside atomically (only one rename of that file succeeds), and when the moved file is not the one
  * that was read stale (another caller took the lock in between) and its holder lives, it goes back.
- * @param {{ readLock: () => string | null, writeLock: (pid: number) => boolean, moveAside: () => string | null,
+ * @param {{ readLock: () => string | null, writeLock: (text: string) => boolean, moveAside: () => string | null,
  *   restoreAside: () => void, dropAside: () => void, isAlive: (pid: number) => boolean }} io
- *   `writeLock` creates the file exclusively and returns false when it already exists; `moveAside` renames the lock to a
+ *   `writeLock` creates the file exclusively with `text` and returns false when it already exists; `moveAside` renames the lock to a
  *   name of this caller and returns its content (null when there was nothing to move); `restoreAside` puts it back
  *   unless a lock exists again
  */
-export function acquireLock(pid, io) {
+export function acquireLock(pid, io, now = Date.now()) {
   for (let attempt = 0; attempt < 3; attempt++) {
-    if (io.writeLock(pid)) return 'acquired'
+    if (io.writeLock(`${pid} ${now}`)) return 'acquired'
     const seen = io.readLock()
-    if (holderAlive(seen, pid, io.isAlive)) return 'busy'
+    if (holderAlive(seen, pid, io.isAlive, now)) return 'busy'
     const moved = io.moveAside()
     if (moved === null) continue // gone already: try to create it again
-    if (moved !== seen && holderAlive(moved, pid, io.isAlive)) {
+    if (moved !== seen && holderAlive(moved, pid, io.isAlive, now)) {
       io.restoreAside()
       return 'busy'
     }
@@ -341,8 +354,15 @@ async function replaceApp(p, deps) {
     deps.remove(fresh)
     throw error
   }
-  if (deps.exists(p.app)) deps.rename(p.app, old)
-  deps.rename(fresh, p.app)
+  const hadApp = deps.exists(p.app)
+  if (hadApp) deps.rename(p.app, old)
+  try {
+    deps.rename(fresh, p.app)
+  } catch (error) {
+    if (hadApp) deps.rename(old, p.app) // the installed build stays as it was
+    deps.remove(fresh)
+    throw error
+  }
   deps.remove(old)
   deps.log(`installed ${p.app}`)
 }
@@ -358,7 +378,7 @@ export async function work(opts, deps) {
   const aside = `${p.lock}.stale-${deps.pid}`
   const lockIo = {
     readLock: () => deps.read(p.lock),
-    writeLock: pid => deps.createExclusive(p.lock, String(pid)),
+    writeLock: text => deps.createExclusive(p.lock, text),
     moveAside: () => {
       try {
         deps.rename(p.lock, aside)
