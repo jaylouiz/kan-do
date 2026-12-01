@@ -13,7 +13,7 @@
 //!    retried for [`MAX_SECRET_ATTEMPTS`] starts, then the step gives up. Only for the production identifier: the service
 //!    is a fixed constant and sandbox runs must never read or create real entries.
 //!
-//! The dev identity of `npm run tauri:dev` (#413) runs neither step and starts empty. Debug builds with the production identifier run neither step either. Until a release has finished a step they keep
+//! The dev identity of `npm run tauri:dev` (#413) and Kan-do Next (#953, in every build type) run neither step and start empty. Debug builds with the production identifier run neither step either. Until a release has finished a step they keep
 //! using the legacy folder and Keychain service; afterwards they follow the marker, read-only, and use the folder and
 //! service the installed app uses, see [`run_gated`] and [`secrets_settled`] (kd#60).
 //!
@@ -37,6 +37,10 @@ pub const PRODUCTION_IDENTIFIER: &str = "io.github.jaylouiz.kan-do";
 /// single-instance socket, so a dev run never reaches the installed app's data. It never migrates: the legacy folder is the
 /// installed app's history, not the dev run's.
 pub const DEV_IDENTIFIER: &str = "io.github.jaylouiz.kan-do.dev";
+/// The identifier of Kan-do Next (`src-tauri/tauri.next.conf.json`, #953): the internal sprint test app, a release build
+/// installed beside the real one. Its data is disposable test data: it never migrates, in any build type, so the legacy
+/// folder (the real app's history) is never copied into it and no Keychain entry of the real app is ever read.
+pub const NEXT_IDENTIFIER: &str = "io.github.jaylouiz.kan-do.next";
 const STATE_FILE: &str = "identifier-migration.json";
 const BACKUPS_DIR: &str = "backups";
 /// Names the app's own writer leaves behind (`data_file`: `.kan-do-data.json.tmp*`, `.kan-do-probe*`); never copied.
@@ -468,6 +472,11 @@ pub fn run_gated(
     default_folder: &Path,
     backends: impl FnOnce() -> Option<(Box<dyn Backend>, Box<dyn Backend>)>,
 ) -> Dirs {
+    if identifier == NEXT_IDENTIFIER {
+        // #953: a release build with a foreign identifier would otherwise run the data step below
+        log::info!("identifier migration: Kan-do Next has its own folder and never migrates");
+        return Dirs { config_dir: config_dir.to_path_buf(), default_folder: default_folder.to_path_buf() };
+    }
     if debug_build && identifier == DEV_IDENTIFIER {
         // #413: a dev identity starts empty; copying the legacy folder would put the user's real data into it
         log::info!("identifier migration: the dev identity has its own folder and never migrates");

@@ -7,6 +7,7 @@
  * - Web: a no-op (no Tauri, no menu)
  * - Listens before it installs, so no click can be missed
  * - Reuses the actions of the command palette (`useAppUpdater`, `useDayClose`, `useFeedback`, `useWhatsNew`)
+ * - Kan-do Next only (#953): sends the "Testdaten neu laden" label and handles its item (`lib/kandoNext.ts`)
  */
 import { nextTick, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -18,6 +19,9 @@ import { useDayClose } from '~/composables/useDayClose'
 import { useFeedback } from '~/composables/useFeedback'
 import { useWhatsNew } from '~/composables/useWhatsNew'
 import { boardBasePath, todayLocation } from '~/composables/useBoardPlace'
+import { useErrorHandler } from '~/composables/useErrorHandler'
+import { reloadTestData } from '~/lib/kandoNext'
+import { LocalizedError } from '~/lib/errorMessages'
 
 export function useNativeMenu(): void {
   if (!isTauri()) return
@@ -27,6 +31,8 @@ export function useNativeMenu(): void {
   const dayClose = useDayClose()
   const feedback = useFeedback()
   const whatsNew = useWhatsNew()
+  const { handleError } = useErrorHandler()
+  const appVersion = String(useRuntimeConfig().public.clientVersion ?? '')
 
   const handlers = menuActionHandlers({
     navigate: path => navigateTo(path),
@@ -37,6 +43,14 @@ export function useNativeMenu(): void {
     openDayClose: dayClose.open,
     openFeedback: feedback.open,
     openWhatsNew: () => whatsNew.openReopen(),
+    // Kan-do Next only (#953); a literal at build time, so every other build drops the handler and its module
+    ...(__KANDO_NEXT__
+      ? {
+          reloadTestData: async () => {
+            if (await reloadTestData(appVersion) !== 'reloading') handleError(new LocalizedError('kandoNext.reloadFailed'))
+          },
+        }
+      : {}),
     // The day-close stage (#480) is a region, not a dialog: it counts as one here, so nothing opens on top of it
     dialogOpen: () => dayClose.isOpen.value || !!document.querySelector('[role="dialog"]'),
   })
@@ -44,7 +58,7 @@ export function useNativeMenu(): void {
   async function install(): Promise<void> {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('menu_install', { labels: buildMenuLabels(key => t(key)) })
+      await invoke('menu_install', { labels: buildMenuLabels(key => t(key), { kandoNext: __KANDO_NEXT__ }) })
     } catch (error) {
       // The default menu stays; nothing the user can act on.
       if (import.meta.dev) console.warn('[menu] install failed:', error)

@@ -437,6 +437,30 @@ fn the_dev_identifier_is_neither_the_production_nor_the_legacy_one() {
     assert_eq!(conf["identifier"], DEV_IDENTIFIER);
 }
 
+#[test]
+fn kan_do_next_never_migrates_in_a_debug_or_a_release_build() {
+    // #953: Kan-do Next is a release build with its own identifier. The generic path would copy the legacy folder (the
+    // user's real pre-0.12 data) into it; its data is disposable test data and must never come from the real app.
+    for debug_build in [true, false] {
+        let t = Support::new();
+        t.seed_default_install();
+        let before = snapshot(&t.old);
+        let dirs = run_gated(debug_build, NEXT_IDENTIFIER, &t.new, &t.new, || panic!("Kan-do Next must not open the Keychain"));
+        assert_eq!(dirs, Dirs { config_dir: t.new.clone(), default_folder: t.new.clone() }, "debug_build={debug_build}");
+        assert!(!t.new.exists(), "nothing copied, no state file (debug_build={debug_build})");
+        assert_eq!(snapshot(&t.old), before, "the legacy folder is not written (debug_build={debug_build})");
+    }
+}
+
+#[test]
+fn the_next_identifier_is_its_own_and_matches_the_next_overlay() {
+    for other in [PRODUCTION_IDENTIFIER, LEGACY_IDENTIFIER, DEV_IDENTIFIER] {
+        assert_ne!(NEXT_IDENTIFIER, other);
+    }
+    let conf: Value = serde_json::from_str(include_str!("../../tauri.next.conf.json")).unwrap();
+    assert_eq!(conf["identifier"], NEXT_IDENTIFIER);
+}
+
 /// Writes the marker the release leaves behind (states only) into the new config dir.
 fn put_marker(t: &Support, state: State) {
     write_state(&t.new, &state).unwrap();
