@@ -30,6 +30,7 @@ export const FORCE_FULL_PATHS = [
   'scripts/ci-e2e-plan.mjs',
   'scripts/e2e-gate.mjs',
   'scripts/testing-mode.mjs',
+  'scripts/sprint-base.mjs',
   'scripts/release/e2e.mjs',
   'scripts/e2e-server.mjs',
   'tests/e2e/playwright.config.ts',
@@ -62,10 +63,12 @@ export function planE2e({ event, decision }) {
   const specs = decision?.specs
   const named = Array.isArray(specs) && specs.every(spec => typeof spec === 'string') ? specs : null
   if (tier === 'full') return fullPlan(`gate: ${decision?.reason ?? 'full'}`)
-  if (tier === 'skip' || ((tier === 'style' || tier === 'targeted') && named?.length === 0)) {
+  // `sprint` (#955, a PR into `next`) is a targeted list like `targeted`
+  const listed = tier === 'style' || tier === 'targeted' || tier === 'sprint'
+  if (tier === 'skip' || (listed && named?.length === 0)) {
     return { run: false, tier, reason: `gate: ${decision?.reason ?? tier}`, specs: [], total: 0, shards: [] }
   }
-  if ((tier === 'targeted' || tier === 'style') && named) {
+  if (listed && named) {
     const total = shardCount(named.length)
     return { run: true, tier, reason: `gate: ${decision?.reason ?? tier}`, specs: named, total, shards: range(total) }
   }

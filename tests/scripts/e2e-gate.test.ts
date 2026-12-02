@@ -26,7 +26,7 @@ const matchesGlob = (file: string, glob: string) => {
   return file.startsWith(prefix) && pathMatchesGlob(file, glob)
 }
 
-interface Config { smoke: string[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] }, map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[] }
+interface Config { smoke: string[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] }, sprint?: { specs: string[] }, map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[] }
 const config = JSON.parse(readFileSync(resolve(root, '.claude/hooks/e2e-gate.json'), 'utf8')) as Config
 const existingSpecs = listSpecs(root)
 /** One file per glob of the former `full` list (#446): none of them selects the whole suite any more. */
@@ -646,6 +646,60 @@ describe('selectE2e in fast testing mode (#693)', () => {
     expect(specs.length).toBeLessThan(existingSpecs.length)
     expect(specs).toEqual([...specs].sort())
     expect(fastReleaseSpecs({ smoke: ['a'], map: [{ specs: ['b'], risk: true }, { specs: ['c'] }] }, ['a', 'b', 'c'])).toEqual(['a', 'b'])
+  })
+})
+
+// #955: a PR into the sprint integration branch `next` gets the light sprint tier; a PR into `main` exactly the tiers above.
+describe('selectE2e sprint tier (#955)', () => {
+  const gate = (input: { files: string[] | null, base?: string, body?: string, env?: Record<string, string>, styleOnlyVue?: string[], mode?: string }) =>
+    selectE2e({
+      files: input.files,
+      body: input.body,
+      env: input.env,
+      mode: input.mode ?? 'quality',
+      base: input.base,
+      config,
+      existingSpecs,
+      isStyleOnlyVueFile: file => ({ styleOnly: (input.styleOnlyVue ?? []).includes(file), failed: false }),
+      specsImportingHelper: helpers => specsImportingHelpers(helpers, e2eSources),
+      changedStrings: () => ({ strings: ['Offen'], failed: [] }),
+      specsMentioning: strings => specsMentioning(strings, e2eSources),
+      cataloguedComponents: () => listCataloguedComponents(root),
+    })
+  const risky = ['store/tasks.ts', 'components/board/ColumnDropZone.vue', 'tests/e2e/day-close.spec.ts']
+
+  it('runs the sprint smoke, the touched specs and the E2E-specs line for a PR into next, in both modes', () => {
+    for (const mode of ['quality', 'fast']) {
+      const decision = gate({ files: risky, base: 'next', body: 'E2E-specs: task-detail nonexistent\n', mode })
+      expect(decision.tier, mode).toBe('sprint')
+      expect(decision.specs, mode).toEqual(['day-close', 'smoke', 'task-detail'])
+      expect(decision.unknown, mode).toEqual(['nonexistent'])
+      expect(decision.unmapped, mode).toEqual([])
+    }
+    expect(config.sprint?.specs).toEqual(['smoke'])
+  })
+
+  it('runs only touched and named specs for a style-only PR into next, none when there are none', () => {
+    expect(gate({ files: ['assets/css/board.css'], base: 'next' }).tier).toBe('style')
+    // a changed baseline selects its spec in every tier (#684), the sprint tier included (review of PR #960)
+    expect(gate({ files: ['tests/e2e/snapshots/visual-regression.spec.ts/board.png'], base: 'next' })).toMatchObject({ tier: 'sprint', specs: ['visual-regression'] })
+    expect(gate({ files: ['components/board/ColumnDropZone.vue'], base: 'next', styleOnlyVue: ['components/board/ColumnDropZone.vue'], body: 'E2E-specs: smoke\n' })).toMatchObject({ tier: 'sprint', specs: ['smoke'] })
+  })
+
+  it('keeps docs-only skip, E2E_GATE=full and the unresolved-list fallback for a PR into next', () => {
+    expect(gate({ files: ['docs/a.md', 'tests/store/x.test.ts'], base: 'next' }).tier).toBe('skip')
+    expect(gate({ files: risky, base: 'next', env: { E2E_GATE: 'full' } }).tier).toBe('full')
+    expect(gate({ files: null, base: 'next' }).tier).toBe('full')
+  })
+
+  it('decides a PR into main (or with no base) exactly as before, in both modes', () => {
+    for (const mode of ['quality', 'fast']) {
+      const before = gate({ files: risky, mode, body: 'E2E-specs: task-detail\n' })
+      expect(before.tier, mode).toBe(mode === 'fast' ? 'fast' : 'targeted')
+      expect(gate({ files: risky, mode, base: 'main', body: 'E2E-specs: task-detail\n' }), mode).toEqual(before)
+      expect(before.specs.length, mode).toBeGreaterThan(5)
+      expect(before.specs, mode).toEqual(expect.arrayContaining([...config.smoke, 'day-close', 'task-detail']))
+    }
   })
 })
 

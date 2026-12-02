@@ -26,6 +26,12 @@
  * (`tests/e2e/snapshots/<name>.spec.ts/*`) selects `<name>` in every tier, and the style tier honours the `E2E-specs:` line. `KANDO_TESTING_MODE` in the environment overrides the file (the gate's CLI tests). `quality` (the default, also for a missing or unknown value) is the
  * behaviour above, unchanged. `E2E_GATE=full` and an unresolved list still run everything in both modes.
  *
+ * Sprint tier (#955, the user's decision of 2026-12-01, limited to `next`): a PR whose base is the sprint integration
+ * branch (`INTEGRATION_BRANCH` of `scripts/sprint-base.mjs`) gets tier `sprint` = `sprint.specs` of the rules (`smoke`) +
+ * its touched specs + the `E2E-specs:` line, in both testing modes; a style-only one runs only its touched and named specs
+ * (else tier `style`). Docs-only `skip`, `E2E_GATE=full` and an unresolved list come first as for any PR. The hardening
+ * PR `next` -> `main` has base `main` and gets the tiers above. Every other base: unchanged.
+ *
  * CLI (the hook calls it from the worktree that has the PR head, so the PR's own config is used):
  *   `gh pr view --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`  -> decision as JSON
  *   `node scripts/e2e-gate.mjs summary <log>`                                    -> `{ failed, flaky }` of a run log
@@ -39,6 +45,7 @@ import { dirname, join, matchesGlob, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { e2eArgs, FULL_KEY, parseSummary, stampKey } from './release/e2e.mjs'
+import { INTEGRATION_BRANCH } from './sprint-base.mjs'
 import { parseTestingMode, readTestingMode } from './testing-mode.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -265,11 +272,12 @@ export function isStyleOnlyVue(before, after) {
  * @param {{
  *   files: string[] | null | undefined,
  *   body?: string,
- *   config: { smoke: string[], map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] } },
+ *   config: { smoke: string[], map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] }, sprint?: { specs: string[] } },
  *   existingSpecs: string[],
  *   cataloguedComponents?: () => Set<string>,
  *   env?: Record<string, string | undefined>,
  *   mode?: string,
+ *   base?: string,
  *   specsImportingHelper?: (helpers: string[]) => string[],
  *   changedStrings?: (files: string[]) => { strings: string[], failed: string[] },
  *   specsMentioning?: (strings: string[]) => string[],
@@ -278,9 +286,10 @@ export function isStyleOnlyVue(before, after) {
  *   file from the diff against the merge base (default: never style-only); a file whose judgement `failed`
  *   (git could not read a side, #380) is named in the `reason` of a non-style decision; `changedStrings` reads the
  *   labels and test ids the diff changed (#525, default none) and `specsMentioning` finds the specs that name one
- * @returns {{ tier: 'skip' | 'style' | 'full' | 'targeted' | 'fast', reason: string, specs: string[], unmapped: string[], unknown: string[], byText: string[], key: string }}
+ *   `base` is the PR's base branch (`baseRefName`, default `main`); the integration branch selects the sprint tier (#955)
+ * @returns {{ tier: 'skip' | 'style' | 'full' | 'targeted' | 'fast' | 'sprint', reason: string, specs: string[], unmapped: string[], unknown: string[], byText: string[], key: string }}
  */
-export function selectE2e({ files, body = '', config, existingSpecs, env = {}, mode: rawMode = 'quality', isStyleOnlyVueFile = () => ({ styleOnly: false, failed: false }), specsImportingHelper = () => [], changedStrings = () => ({ strings: [], failed: [] }), specsMentioning: findByText = () => [], cataloguedComponents = () => new Set() }) {
+export function selectE2e({ files, body = '', config, existingSpecs, env = {}, mode: rawMode = 'quality', base = 'main', isStyleOnlyVueFile = () => ({ styleOnly: false, failed: false }), specsImportingHelper = () => [], changedStrings = () => ({ strings: [], failed: [] }), specsMentioning: findByText = () => [], cataloguedComponents = () => new Set() }) {
   const exists = new Set(existingSpecs)
   const fast = parseTestingMode(rawMode) === 'fast'
   /** @type {string[]} changed `.vue` files whose judgement failed */
@@ -334,6 +343,17 @@ export function selectE2e({ files, body = '', config, existingSpecs, env = {}, m
     return verdict.styleOnly
   }
   const isStyleFile = file => STYLE_ONLY.test(file) || (file.endsWith('.vue') && isStyleVue(file))
+  // Sprint tier (#955): a PR into the integration branch runs the sprint smoke, its touched specs and the E2E-specs line.
+  if (base === INTEGRATION_BRANCH && config.sprint) {
+    const named = bodySpecNames(body)
+    const unknown = [...new Set(named.filter(name => !exists.has(name)))]
+    const styleOnly = rest.every(file => isDocsOnly(file) || isStyleFile(file))
+    // a changed baseline still selects the spec that records it, as in every tier (#684)
+    const touched = [...files.map(specName), ...files.map(snapshotSpec)].filter(Boolean)
+    const picked = [...new Set([...(styleOnly ? [] : config.sprint.specs), ...touched, ...named])].filter(name => exists.has(name)).sort()
+    if (picked.length === 0) return result('style', 'sprint, style-only: css, <style> blocks, comments, docs, snapshots', [], [], unknown)
+    return result('sprint', `sprint (base ${INTEGRATION_BRANCH}): ${styleOnly ? 'style-only, touched specs + E2E-specs line' : 'sprint smoke + touched specs + E2E-specs line'}`, picked, [], unknown)
+  }
   if (rest.some(file => !isDocsOnly(file)) && rest.every(file => isDocsOnly(file) || isStyleFile(file))) {
     const changedSpecs = [...new Set(files.map(specName).filter(name => name && exists.has(name)))]
     // A style change is exactly what the rendered design scan judges, so it runs even when nothing else does.
@@ -641,7 +661,7 @@ async function main() {
   const changedStrings = changedTextStrings(parsed.baseRefName, parsed.headRefOid)
   const findByText = strings => specsMentioning(strings, sources)
   const mode = readTestingMode(ROOT, process.env)
-  const decision = selectE2e({ ...parsed, config, existingSpecs, env: process.env, mode, isStyleOnlyVueFile, specsImportingHelper, changedStrings, specsMentioning: findByText, cataloguedComponents: () => listCataloguedComponents() })
+  const decision = selectE2e({ ...parsed, base: parsed.baseRefName, config, existingSpecs, env: process.env, mode, isStyleOnlyVueFile, specsImportingHelper, changedStrings, specsMentioning: findByText, cataloguedComponents: () => listCataloguedComponents() })
   const files = decision.tier === 'full' ? [] : decision.specs.map(name => `tests/e2e/${name}${SPEC_SUFFIX}`)
   const args = decision.tier === 'skip' || decision.tier === 'style' ? [] : e2eArgs({ files, load: loadavg()[0], cpus: cpus().length })
   console.log(JSON.stringify({ ...decision, mode, args }))

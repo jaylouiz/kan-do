@@ -3,6 +3,8 @@
 # at the checkout's testing mode (#693, .claude/testing-mode; anything but `fast` is quality):
 #   quality: `npm run verify` (lint:ci, typecheck, design:detect, vitest run)
 #   fast:    the same, but only the unit tests of code changed against origin/main (as the Stop hook)
+#   sprint:  a branch that targets the sprint integration branch `next` (#955, scripts/sprint-base.mjs) runs the fast
+#            set against origin/next in either mode; every other branch as above
 # GitHub CI then runs everything in full on the PR and on main. Bypass once with `git push --no-verify`.
 # Skips branch deletions, proto/* (throwaway prototypes) and checkouts without node_modules.
 
@@ -19,16 +21,21 @@ case "$(git branch --show-current)" in proto/*) exit 0 ;; esac
 [ -d node_modules ] || exit 0
 [ -d .nuxt ] || npx nuxt prepare >/dev/null 2>&1
 
-if [ "$(node scripts/testing-mode.mjs "$PWD" 2>/dev/null)" != fast ]; then
+base=$(node scripts/sprint-base.mjs "$PWD" 2>/dev/null)
+[ "$base" = next ] || base=main
+if [ "$base" = next ]; then
+  echo "pre-push: sprint branch (base next), unit tests of changed code only" >&2
+elif [ "$(node scripts/testing-mode.mjs "$PWD" 2>/dev/null)" != fast ]; then
   echo "pre-push: testing mode quality, running npm run verify" >&2
   exec npm run verify
+else
+  echo "pre-push: testing mode fast, unit tests of changed code only" >&2
 fi
-echo "pre-push: testing mode fast, unit tests of changed code only" >&2
 set -e
 npm run lint:ci
 npm run typecheck
 npm run design:detect
-if git rev-parse --verify --quiet origin/main >/dev/null; then
-  exec npx vitest run --changed origin/main --passWithNoTests
+if git rev-parse --verify --quiet "origin/$base" >/dev/null; then
+  exec npx vitest run --changed "origin/$base" --passWithNoTests
 fi
 exec npx vitest run
