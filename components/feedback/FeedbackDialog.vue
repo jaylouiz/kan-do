@@ -17,6 +17,10 @@ optional element, optional screenshot, automatic context line), the annotate ste
 - The relay route says the report goes to the Kan-do developers and is not published; its review step adds the
   retention notice above the send button (#744): exactly what is shown is sent, to a private GitHub repository, deleted
   `FEEDBACK_RETENTION_DAYS` after the issue is closed, deletion on request by e-mail (Impressum link), privacy notice link (`lib/legalLinks.ts`)
+- Consent (#943, Art. 6(1)(a) and 7 GDPR): below the notice, an unticked checkbox whose label is the user's legal wording
+  (`feedback.consent.label`, word for word, with Impressum and privacy links). "Feedback senden" stays disabled until it
+  is ticked and names the label through `aria-describedby`. The tick is never remembered: a new dialog, a new review step and
+  a new report start unticked (`useFeedback` `consentGiven`, `setConsent`). Owner and browser routes show no checkbox
 - The lines about a public issue
   and a GitHub account below belong to the other two routes
 - The repository is public: the form says the report becomes a public GitHub issue, and on the browser path (no
@@ -249,6 +253,24 @@ v-if="logTail" v-model="draft.include.log" :label="t('feedback.review.itemLog')"
           </i18n-t>
         </p>
 
+        <!-- #943: active, informed consent before the relay sends; the label is legal wording, never rewritten -->
+        <UCheckbox
+          v-if="routeKnown && sendRoute === 'relay'"
+          :model-value="consentGiven"
+          :disabled="sending"
+          data-testid="feedback-consent"
+          @update:model-value="setConsent($event === true)"
+        >
+          <template #label>
+            <span :id="consentTextId" class="font-normal" data-testid="feedback-consent-text">
+              <i18n-t keypath="feedback.consent.label" tag="span" scope="global">
+                <template #impressum><ExternalLink :href="legalUrl('impressum', locale)" data-testid="feedback-consent-impressum-link">{{ t('feedback.retention.impressum') }}</ExternalLink></template>
+                <template #privacy><ExternalLink :href="legalUrl('privacy', locale)" data-testid="feedback-consent-privacy-link">{{ t('feedback.retention.privacy') }}</ExternalLink></template>
+              </i18n-t>
+            </span>
+          </template>
+        </UCheckbox>
+
         <UAlert
           v-if="problem"
           color="error"
@@ -294,7 +316,8 @@ v-if="logTail" v-model="draft.include.log" :label="t('feedback.review.itemLog')"
         <UButton v-if="canSend" color="primary" :loading="sending" data-testid="feedback-send" @click="send">
           {{ sendLabel }}
         </UButton>
-        <UButton v-else-if="routeKnown && sendRoute === 'relay'" color="primary" :loading="sending"
+        <UButton v-else-if="routeKnown && sendRoute === 'relay'" color="primary" :loading="sending" :disabled="!consentGiven"
+          :aria-describedby="consentGiven ? undefined : consentTextId"
           data-testid="feedback-send-relay" @click="sendViaRelay">
           {{ problem ? t('feedback.review.retry') : t('feedback.review.sendRelay') }}
         </UButton>
@@ -326,11 +349,13 @@ defineOptions({ name: 'FeedbackDialog' })
 
 const { t, locale } = useI18n()
 const {
-  isOpen, step, draft, sending, problem, tokenState, tokenSource, titleValid, hasDraft, canUndoDiscard, preview, prefilled, canSend, sendRoute, contextSummary, limits, logTail,
+  isOpen, step, draft, sending, problem, tokenState, tokenSource, titleValid, hasDraft, canUndoDiscard, preview, prefilled, canSend, sendRoute, contextSummary, limits, logTail, consentGiven, setConsent,
   close, discard, undoDiscard, startPick, onDialogLeft, toReview, toForm, send, sendViaRelay, openInBrowser,
   rawShot, flat, annotations, capturePending, captureFailure, captureAvailable, sendPhase, sendsWithoutImage, screenshotDelivery, clipboardFailed,
   startCapture, toAnnotate, removeScreenshot, finishAnnotate,
 } = useFeedback()
+
+const consentTextId = useId()
 
 const stepTitle = computed(() => {
   if (step.value === 'annotate') return t('feedback.annotate.title')

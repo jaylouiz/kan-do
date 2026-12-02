@@ -1895,6 +1895,9 @@
       "period": "{n} day | {n} days",
       "impressum": "legal notice",
       "privacy": "Privacy"
+    },
+    "consent": {
+      "label": "I consent to the details shown above being sent to Julius Wüstefeld and stored in a private GitHub repository so he can handle my feedback. I can withdraw my consent at any time by e-mail (see {impressum}); the feedback is then deleted. More: {privacy}."
     }
   },
   "trash": {

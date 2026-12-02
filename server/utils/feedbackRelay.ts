@@ -21,11 +21,20 @@ export const SCREENSHOT_MAX_BYTES = 3 * 1024 * 1024
 const SCREENSHOT_PATH = /^feedback\/\d{4}\/\d{2}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 const PNG_MAGIC = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const CONSENT_VERSION = /^\d{4}-\d{2}$/
+/** An ISO 8601 UTC instant as `Date#toISOString` writes it; strict, so the proof line in the issue cannot carry markup. */
+const CONSENT_GIVEN_AT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/
 const REPO = /^[\w.-]+\/[\w.-]+$/
+
+export interface FeedbackConsent {
+  version: string
+  givenAt: string
+}
 
 export interface FeedbackReport {
   title: string
   body: string
+  consent: FeedbackConsent
   screenshot?: { path: string, content: string }
 }
 
@@ -42,13 +51,23 @@ export function relayError(statusCode: number, error: string): never {
   throw createError({ statusCode, statusMessage: error, data: { error } })
 }
 
+/** Consent proof (#943, Art. 7 GDPR): a strict shape, or `400 CONSENT_REQUIRED`. Nothing of a bad input is echoed. */
+function parseConsent(input: unknown): FeedbackConsent {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) relayError(400, 'CONSENT_REQUIRED')
+  const { version, givenAt } = input as Record<string, unknown>
+  if (typeof version !== 'string' || !CONSENT_VERSION.test(version)) relayError(400, 'CONSENT_REQUIRED')
+  if (typeof givenAt !== 'string' || !CONSENT_GIVEN_AT.test(givenAt) || Number.isNaN(Date.parse(givenAt))) relayError(400, 'CONSENT_REQUIRED')
+  return { version, givenAt }
+}
+
 /** The report, or a 400/413. Nothing of the input is echoed back. */
 export function parseReport(input: unknown): FeedbackReport {
   if (!input || typeof input !== 'object' || Array.isArray(input)) relayError(400, 'INVALID_REPORT')
-  const { title, body, screenshot } = input as Record<string, unknown>
+  const { title, body, screenshot, consent } = input as Record<string, unknown>
   if (typeof title !== 'string' || !title.trim() || title.length > TITLE_MAX) relayError(400, 'INVALID_TITLE')
   if (typeof body !== 'string' || !body.trim() || body.length > BODY_MAX) relayError(400, 'INVALID_BODY')
-  const report: FeedbackReport = { title: title.trim(), body }
+  // After title and body: the empty probe of `scripts/feedback-relay-check.mjs` must keep answering `INVALID_*` (#943).
+  const report: FeedbackReport = { title: title.trim(), body, consent: parseConsent(consent) }
   if (screenshot === undefined || screenshot === null) return report
 
   if (typeof screenshot !== 'object') relayError(400, 'INVALID_SCREENSHOT')
@@ -159,6 +178,8 @@ export async function fileReport(report: FeedbackReport, target: { token: string
     await storeScreenshot(token, repo, report.screenshot)
     body = bodyNamingBranch(body, report.screenshot.path, relayScreenshotBranch(report.screenshot.path))
   }
+
+  body = `${body.replace(/\s+$/, '')}\n\nConsent: privacy notice ${report.consent.version}, given ${report.consent.givenAt}\n`
 
   const issue = await github(token, 'POST', `/repos/${repo}/issues`, { title: report.title, body, labels: ['inbox'] })
   if (issue.status !== 201) upstreamFailed('issue create', issue.status)

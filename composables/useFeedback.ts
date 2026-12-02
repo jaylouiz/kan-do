@@ -41,6 +41,7 @@ import {
 } from '~/lib/feedback/types'
 import { classifyUploadStatus } from '~/lib/feedback/uploadAccess'
 import { flattenToPng, isMark, readAnnotationColors, type Annotation } from '~/lib/feedback/flattenCanvas'
+import { FEEDBACK_CONSENT_VERSION } from '~/lib/feedback/retention'
 import { RELAY_IMAGE_MAX_BYTES, sendToRelay } from '~/lib/feedbackRelay'
 import { isTauri } from '~/utils/isTauri'
 import { toSecretError, useSecrets, type EntrySource } from '~/composables/useSecrets'
@@ -81,6 +82,12 @@ const sending = ref(false)
 /** The draft as it was before "Entwurf verwerfen"; offered back until the dialog closes. */
 const discarded = ref<{ title: string, description: string, element: ElementInfo | null, include: typeof draft.include } | null>(null)
 const problem = ref<SendProblem | null>(null)
+/**
+ * Consent to the relay send (#943, Art. 7 GDPR): the instant the box was ticked, null while it is not. Never persisted,
+ * never remembered: a new dialog, a new review step or a new report starts without it. It is kept across a failed
+ * send so the retry carries the same proof.
+ */
+const consentGivenAt = ref<string | null>(null)
 /** Set while the dialog is hidden for the element picker. */
 const picking = ref(false)
 /** The raw native capture, only while it is being annotated. */
@@ -268,6 +275,7 @@ function resetDraft(): void {
   dropScreenshot()
   step.value = 'form'
   problem.value = null
+  consentGivenAt.value = null
 }
 
 /** Repo path of a new image, fixed when it is flattened so the review shows the exact body. */
@@ -310,6 +318,7 @@ export function useFeedback() {
     void refreshTokenState()
     step.value = 'form'
     problem.value = null
+    consentGivenAt.value = null
     isOpen.value = true
   }
 
@@ -520,12 +529,14 @@ export function useFeedback() {
     if (rawShot.value && !(await flatten())) return
     snapshotContext()
     problem.value = null
+    consentGivenAt.value = null
     step.value = 'review'
     await refreshTokenState()
   }
 
   function toForm(): void {
     problem.value = null
+    consentGivenAt.value = null
     step.value = 'form'
   }
 
@@ -717,6 +728,9 @@ export function useFeedback() {
    */
   async function sendViaRelay(): Promise<void> {
     if (sending.value || !titleValid.value || sendRoute.value !== 'relay') return
+    // No consent, no request (#943): the button is disabled too, this holds for any other caller.
+    const givenAt = consentGivenAt.value
+    if (!givenAt) return
     // The relay refuses a larger image: say so before anything is sent; unticking the screenshot sends the rest.
     if (wantsImage.value && (flat.value?.blob.size ?? 0) > RELAY_IMAGE_MAX_BYTES) {
       problem.value = 'relayImageTooLarge'
@@ -731,6 +745,7 @@ export function useFeedback() {
       const result = await sendToRelay(relayUrl.value, {
         title: trimmedTitle.value,
         body: body.value,
+        consent: { version: FEEDBACK_CONSENT_VERSION, givenAt },
         ...(image ? { screenshot: { path: image.path, content: await toBase64(image.blob) } } : {}),
       })
       if (result === 'sent') {
@@ -759,6 +774,12 @@ export function useFeedback() {
       sending.value = false
       sendPhase.value = 'idle'
     }
+  }
+
+  /** The consent checkbox: ticking records the instant, unticking clears it. Ticking again while ticked keeps the first instant. */
+  function setConsent(given: boolean): void {
+    if (!given) consentGivenAt.value = null
+    else if (!consentGivenAt.value) consentGivenAt.value = new Date().toISOString()
   }
 
   /** No-token path: opens the prefilled issue form in the browser; the image is on the clipboard for pasting. */
@@ -810,6 +831,7 @@ export function useFeedback() {
     sendsWithoutImage,
     contextSummary,
     limits: { title: TITLE_MAX, description: DESCRIPTION_MAX },
+    consentGiven: computed(() => consentGivenAt.value !== null), setConsent,
     open, close, discard, undoDiscard, startPick, onDialogLeft, toReview, toForm, send, sendViaRelay, openInBrowser,
     startCapture, setMaskPrivate, toAnnotate, addAnnotation, undoAnnotation, clearAnnotations, removeScreenshot, finishAnnotate,
     // computed, not readonly(): a deep readonly proxy around an ImageBitmap cannot be passed to drawImage

@@ -69,3 +69,7 @@ it needs `git filter-repo --path feedback/ --invert-paths` on a mirror clone and
 ## Reports from older apps
 
 Desktop apps up to v0.21 write `blob/main/<path>` and "on `main`" into the issue body. The relay rewrites those references to the image's `screenshot/<uuid>` branch before it files the issue (`bodyNamingBranch` in `server/utils/feedbackRelay.ts`), and adds a line naming the branch when the body has none. The cleanup finds an image through that branch name in the issue body, so an open issue keeps its image.
+
+## Consent proof (#943)
+
+The relay route processes a report on **consent** (Art. 6(1)(a), Art. 7 GDPR). The review step shows an unticked checkbox with the legal wording (`feedback.consent.label`); "Feedback senden" stays disabled until it is ticked. The request carries `consent: { version, givenAt }` (`FEEDBACK_CONSENT_VERSION` in `lib/feedback/retention.ts`, the instant of the tick); the relay refuses a report without it (`400 CONSENT_REQUIRED`) and ends the issue body with `Consent: privacy notice <version>, given <givenAt>`. Withdrawal is by e-mail; the issue is then deleted like any early deletion above. Bump `FEEDBACK_CONSENT_VERSION` together with the notice on the homepage. The owner route and the browser route need no consent (the browser route publishes a public issue the user files themselves).

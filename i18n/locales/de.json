@@ -1895,6 +1895,9 @@
       "period": "{n} Tag | {n} Tage",
       "impressum": "Impressum",
       "privacy": "Datenschutz"
+    },
+    "consent": {
+      "label": "Ich willige ein, dass die oben gezeigten Angaben an Julius Wüstefeld gesendet und in einem privaten GitHub-Repository gespeichert werden, damit er mein Feedback bearbeiten kann. Ich kann die Einwilligung jederzeit per E-Mail (siehe {impressum}) widerrufen; das Feedback wird dann gelöscht. Mehr dazu: {privacy}."
     }
   },
   "trash": {

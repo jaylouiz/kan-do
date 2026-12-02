@@ -8,7 +8,9 @@ import { FEEDBACK_HOURLY_CAP } from '~/server/utils/feedbackRelay'
 
 const PATH = 'feedback/2026/11/0b6f3c1e-8a55-4d0a-9c1b-2f6f0a4d9e11.png'
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]).toString('base64')
-const REPORT = { title: 'Karte abgeschnitten', body: '## Description\n\nDer Titel ist zu lang.\n' }
+const CONSENT = { version: '2026-12', givenAt: '2026-12-03T10:15:00.000Z' }
+const CONSENT_LINE = 'Consent: privacy notice 2026-12, given 2026-12-03T10:15:00.000Z'
+const REPORT = { title: 'Karte abgeschnitten', body: '## Description\n\nDer Titel ist zu lang.\n', consent: CONSENT }
 
 type GithubCall = { method: string, url: string, body: Record<string, unknown> | null, auth: string | null }
 let calls: GithubCall[]
@@ -68,10 +70,50 @@ describe('server/api/feedback.post.ts', () => {
     expect(writes()).toEqual([{
       method: 'POST',
       url: '/repos/jaylouiz/kan-do-feedback/issues',
-      body: { title: REPORT.title, body: REPORT.body, labels: ['inbox'] },
+      body: { title: REPORT.title, body: `${REPORT.body}\n${CONSENT_LINE}\n`, labels: ['inbox'] },
       auth: 'Bearer github_pat_relay',
     }])
     expect(JSON.stringify(res.body) + JSON.stringify(res.headers)).not.toContain('github_pat_relay')
+  })
+
+  it('writes the consent proof as the last line of the issue body, after a screenshot branch note too (#943)', async () => {
+    await (await request()).post('/api/feedback').send({ ...REPORT, screenshot: { path: PATH, content: PNG } })
+    const body = (writes().at(-1)!.body as { body: string }).body
+    expect(body.endsWith(`\n\n${CONSENT_LINE}\n`)).toBe(true)
+    expect(body.match(/Consent:/g)).toHaveLength(1)
+  })
+
+  it.each([
+    ['no consent', undefined],
+    ['null', null],
+    ['a string', 'yes'],
+    ['an array', []],
+    ['an empty object', {}],
+    ['no timestamp', { version: '2026-12' }],
+    ['no version', { givenAt: CONSENT.givenAt }],
+    ['a version with markup', { ...CONSENT, version: '2026-12\n[x](http://evil)' }],
+    ['a timestamp with markup', { ...CONSENT, givenAt: '2026-12-03T10:15:00Z\n![x](http://evil)' }],
+    ['a non-date timestamp', { ...CONSENT, givenAt: '2026-13-45T99:99:99Z' }],
+    ['a non-string version', { ...CONSENT, version: 202612 }],
+  ])('refuses a report with %s as 400 CONSENT_REQUIRED and files nothing (#943)', async (_label, consent) => {
+    const res = await (await request()).post('/api/feedback').send({ ...REPORT, consent, screenshot: { path: PATH, content: PNG } })
+    expect(res.status).toBe(400)
+    expect(res.body.data).toEqual({ error: 'CONSENT_REQUIRED' })
+    expect(calls).toEqual([])
+  })
+
+  it('the empty probe still answers INVALID_TITLE, not CONSENT_REQUIRED, so the daily relay check keeps working (#943)', async () => {
+    const res = await (await request()).post('/api/feedback').send({})
+    expect(res.status).toBe(400)
+    expect(res.body.data).toEqual({ error: 'INVALID_TITLE' })
+  })
+
+  it('a dry-run preview validates consent too, and the honeypot answer needs none (#943)', async () => {
+    vi.stubEnv('FEEDBACK_RELAY', 'dry-run')
+    expect((await (await request()).post('/api/feedback').send({ ...REPORT, consent: undefined })).status).toBe(400)
+    const trap = await (await request()).post('/api/feedback').send({ title: 'x', website: 'bot' })
+    expect(trap.status).toBe(201)
+    expect(trap.body).toEqual({ ok: true })
   })
 
   it('stores the screenshot as the only file of its own parentless branch, then creates the issue (#744)', async () => {
@@ -97,7 +139,7 @@ describe('server/api/feedback.post.ts', () => {
 
   it('rewrites the screenshot link of an older client (blob/main) to the branch the image is on, so the cleanup finds it', async () => {
     const oldBody = `## Description\n\nx\n\n![Screenshot](https://github.com/jaylouiz/kan-do-feedback/blob/main/${PATH}?raw=true)\n\nPath: \`${PATH}\` on \`main\`\nAgents: \`gh api repos/jaylouiz/kan-do-feedback/contents/${PATH}?ref=main\`\n`
-    const res = await (await request()).post('/api/feedback').send({ title: 'T', body: oldBody, screenshot: { path: PATH, content: PNG } })
+    const res = await (await request()).post('/api/feedback').send({ title: 'T', body: oldBody, consent: CONSENT, screenshot: { path: PATH, content: PNG } })
     expect(res.status).toBe(201)
     const body = (writes().at(-1)!.body as { body: string }).body
     const branch = 'screenshot/0b6f3c1e-8a55-4d0a-9c1b-2f6f0a4d9e11'
