@@ -5,6 +5,8 @@ export default {
   component: 'BoardColumnHeader',
   source: 'app',
   alternatives: [],
+  // A column-wide frame (#976): the header is a container query container (#968), so its width never comes from its content and a bare, shrink-wrapped sample collapsed to 0 px
+  host: 'board',
   variants: [
     { id: 's0', props: { title: 'Offen', status: 0, taskCount: 4 } },
     { id: 's0-add', label: 'Offen with the add button', props: { title: 'Offen', status: 0, taskCount: 4, showAdd: true } },

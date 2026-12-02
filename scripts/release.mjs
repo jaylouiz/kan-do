@@ -19,11 +19,9 @@
  * uploaded. `--skip-verify` skips only verify, `--skip-e2e` only the E2E step; `--ci` never runs it (the tag was
  * gated by `--bump-only`, which runs verify and E2E).
  *
- * Stage and testing mode (#693): `--stage alpha|beta|stable` (default `alpha`) is recorded as a `Stage: <stage>` line in
- * the release notes, which the preflight checks against the flag; the version stays plain `X.Y.Z` on the one update
- * channel (ADR 009). In `fast` testing mode (`.claude/testing-mode`) an alpha or beta release runs neither
- * `npm run verify` nor E2E (its PRs were gated by CI); a `stable` release always runs the full suite and is refused
- * in `fast` mode. `quality` mode behaves as before.
+ * Stage (#693): `--stage alpha|beta|stable` (default `alpha`) is recorded as a `Stage: <stage>` line in the release
+ * notes, which the preflight checks against the flag; the version stays plain `X.Y.Z` on the one update channel
+ * (ADR 009). Every stage runs `npm run verify` and the full E2E suite (the `fast` testing mode is gone, #962).
  *
  * `--ci` is the GitHub Actions path (`.github/workflows/release.yml`): the tag was pushed first, so the
  * script builds, checks and uploads to a draft for that tag and stops there; publishing the draft stays
@@ -38,7 +36,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { KEYCHAIN_KEY_SERVICE, KEYCHAIN_PASSWORD_SERVICE } from './release/config.mjs'
-import { dirtyOutside, e2eArgs, e2eRefusal, findFreePort, FULL_KEY, parseSummary, stampKey, stampPath } from './release/e2e.mjs'
+import { dirtyOutside, e2eArgs, e2eRefusal, findFreePort, FULL_KEY, parseSummary, stampPath } from './release/e2e.mjs'
 import { assetNames, buildManifest, renderManifest, REPO, signedVersion } from './release/manifest.mjs'
 import { loadReleaseNotes, notesPath, STAGES } from './release/notes.mjs'
 import { formatChecks, refusals, runChecks, BUMP_FILES, TAURI_CLI_INSTALL } from './release/preflight.mjs'
@@ -49,8 +47,6 @@ import {
   APPLE_KEYCHAIN_SERVICES, APPLE_VARIABLES, buildSigningEnv, githubEnv, installedIdentityName, isDeveloperIdIdentity, neutralEnv,
   containerVerification, signingPlan, signingState, verificationSteps,
 } from './release/signing.mjs'
-import { fastReleaseSpecs, listSpecs } from './e2e-gate.mjs'
-import { readTestingMode } from './testing-mode.mjs'
 import { VERSION_FILES, bumpAll, isBumped, latestTagVersion } from './release/version.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -229,7 +225,6 @@ function gatherFacts(options, signing, apple) {
       ghAuthenticated: capture('gh', ['auth', 'status']).ok,
       notes,
       stage,
-      mode: readTestingMode(ROOT),
       signing: { key: Boolean(signing?.key), password: Boolean(signing?.password) },
       pubkey: JSON.parse(files.tauriConf).plugins?.updater?.pubkey ?? '',
       tauriCli: (() => { const cli = capture('cargo', ['tauri', '--version']); return cli.ok ? cli.stdout : null })(),
@@ -367,19 +362,15 @@ function listAssets(releaseId) {
  * `HEAD` already carries a `<sha>.full` stamp (the pre-merge hook writes the same one). A dry run only prints.
  * The child gets a neutral environment plus `PORT`, so no credential reaches Playwright.
  */
-async function runE2e({ dryRun, ci, skipE2e, stage, mode }) {
+async function runE2e({ dryRun, ci, skipE2e }) {
   if (ci) return console.log('E2E: not run in --ci; the tagged commit was gated by --bump-only')
   if (skipE2e) return console.log('E2E: skipped (--skip-e2e)')
   const sha = capture('git', ['rev-parse', 'HEAD']).stdout
   const commonDir = capture('git', ['rev-parse', '--path-format=absolute', '--git-common-dir']).stdout
-  // An alpha or beta release in fast testing mode (#693) runs the fast tier: smoke + the risk-area specs. Everything else the full suite.
-  const fast = mode === 'fast' && stage !== 'stable'
-  const specs = fast ? fastReleaseSpecs(JSON.parse(readFileSync(join(ROOT, '.claude/hooks/e2e-gate.json'), 'utf8')), listSpecs(ROOT)) : []
-  const label = fast ? `fast tier (${specs.length} specs)` : 'full suite'
-  const stamp = stampPath(commonDir, sha, fast ? stampKey(specs) : FULL_KEY)
-  if (existsSync(stamp) || (fast && existsSync(stampPath(commonDir, sha, FULL_KEY)))) return console.log(`E2E: ${label} already passed for ${sha.slice(0, 7)} (stamp)`)
-  const args = ['run', 'test:e2e', '--', ...e2eArgs({ files: specs.map(name => `tests/e2e/${name}.spec.ts`) })]
-  if (dryRun) return console.log(`$ PORT=<free port> npm ${args.join(' ')}   # would run the ${label} (${fast ? 'testing mode fast, stage ' + stage : 'about 6 min on a quiet machine, builds first'}) before the build`)
+  const stamp = stampPath(commonDir, sha, FULL_KEY)
+  if (existsSync(stamp)) return console.log(`E2E: full suite already passed for ${sha.slice(0, 7)} (stamp)`)
+  const args = ['run', 'test:e2e', '--', ...e2eArgs({ files: [] })]
+  if (dryRun) return console.log(`$ PORT=<free port> npm ${args.join(' ')}   # would run the full suite (about 6 min on a quiet machine, builds first) before the build`)
 
   const port = await findFreePort()
   console.log(`$ PORT=${port} npm ${args.join(' ')}`)
@@ -413,7 +404,7 @@ async function runE2e({ dryRun, ci, skipE2e, stage, mode }) {
   if (status.trim()) return console.log('E2E: passed; no stamp written (the version files are already modified)')
   mkdirSync(dirname(stamp), { recursive: true })
   writeFileSync(stamp, '')
-  console.log(`E2E: ${label} passed for ${sha.slice(0, 7)}`)
+  console.log(`E2E: full suite passed for ${sha.slice(0, 7)}`)
 }
 
 function publish(options, context) {
@@ -458,6 +449,11 @@ function publish(options, context) {
     return
   }
   for (const step of publishSteps({ version })) execute(step, dryRun)
+  // The web instance follows the release (#946): scripts/web-deploy.mjs moves `production` when the rule says so. The
+  // release is already published, so a failure here only warns: `npm run web:deploy -- <version>` repeats it.
+  if (dryRun) return console.log(`$ node scripts/web-deploy.mjs ${version}   # move production to v${version} if the web deploy rule says so`)
+  const web = spawnSync('node', [join(ROOT, 'scripts/web-deploy.mjs'), version], { cwd: ROOT, stdio: 'inherit' })
+  if (web.status !== 0) console.warn(`Web deploy did not run through; repeat it with: npm run web:deploy -- ${version}`)
 }
 
 async function main() {
@@ -467,7 +463,7 @@ async function main() {
     process.exit(2)
   }
   const { version, dryRun, ci, bumpOnly } = options
-  console.log(`${dryRun ? '[dry run] ' : ''}${bumpOnly ? 'Prepare' : 'Release'} v${version}${ci ? ' (CI)' : ''}, stage ${options.stage}${ci && !options.stageGiven ? ' (default; CI takes the notes stage)' : ''}, testing mode ${readTestingMode(ROOT)}`)
+  console.log(`${dryRun ? '[dry run] ' : ''}${bumpOnly ? 'Prepare' : 'Release'} v${version}${ci ? ' (CI)' : ''}, stage ${options.stage}${ci && !options.stageGiven ? ' (default; CI takes the notes stage)' : ''}`)
 
   // CI has no Keychain: the updater key and the Apple credentials come from the environment only.
   // `--bump-only` builds nothing, so it reads no key and no credential at all.
@@ -475,7 +471,7 @@ async function main() {
   const apple = resolveApple(process.env, { dryRun, ci, lookup: !bumpOnly })
   const appleState = signingState({ identity: apple.identity, present: apple.present, ci })
   const { facts, release, dirtyFiles, files } = gatherFacts(options, signing, apple)
-  Object.assign(options, { stage: facts.stage, mode: facts.mode }) // the effective stage (CI: from the notes) and mode, for the E2E step
+  Object.assign(options, { stage: facts.stage }) // the effective stage (CI: from the notes)
   const checks = runChecks(facts, { dryRun, bumpOnly })
   console.log(formatChecks(checks))
   if (ci && !bumpOnly && appleState.mode === 'ad-hoc') {
@@ -488,15 +484,10 @@ async function main() {
     process.exit(1)
   }
 
-  // An alpha or beta release in fast testing mode runs no tests of its own: its PRs were tested and gated by CI (the owner's call)
-  if (!ci && options.mode === 'fast' && options.stage !== 'stable') {
-    console.log(`npm run verify and E2E: skipped (testing mode fast, stage ${options.stage}); the merged PRs were gated by CI`)
-  } else {
-    if (options.skipVerify) console.log('npm run verify: skipped (--skip-verify)')
-    else if (dryRun) console.log('$ npm run verify   # would run before the build')
-    else run('npm', ['run', 'verify'])
-    await runE2e(options)
-  }
+  if (options.skipVerify) console.log('npm run verify: skipped (--skip-verify)')
+  else if (dryRun) console.log('$ npm run verify   # would run before the build')
+  else run('npm', ['run', 'verify'])
+  await runE2e(options)
 
   const tempDir = mkdtempSync(join(tmpdir(), 'kan-do-release-'))
   const stageDir = join(tempDir, 'stage')

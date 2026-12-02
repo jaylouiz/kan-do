@@ -10,7 +10,7 @@ gap is compact (`--task-note-height`, the collapsed Yesterday note's height: 48p
 SortableTaskWrapper (a gap is no dnd-kit sortable: not draggable, not droppable, no sheet).
 @avoid Only the slot of a just-deleted card with undo; never inside a drag list.
 @responsibility
-- Holds a compact slot (`--task-note-height`: 48px, 56px at 390px) for the undo window, for a card and a stack alike; the box glides from the card's measured height (`--gap-from`) to it in `--duration-base` (200 ms); the card itself is already out of `tasks`
+- Holds a compact slot (`--task-note-height`: 48px, 56px at 390px; icon, label and button stay on one line in the 245px desktop card of #939 through a 0.5rem line gap and 0.5rem button padding, #970; the line wraps only for large text) for the undo window, for a card and a stack alike; the box glides from the card's measured height (`--gap-from`) to it in `--duration-base` (200 ms); the card itself is already out of `tasks`
 - D6 transition: a non-interactive picture of the card (TaskCard `readonly`, `inert`) shrinks to 0.92 and fades out towards its
   own centre in `--duration-base` (`--ease-emphasized`) while the answer layer fades in over the same time; transform and opacity only
 - Red theme (#581, outline dropped #57): the box carries a muted shape (BoardColumnNotice's `::before`: card radius, 12% `error` wash over the page, no border) that fades in with the answer layer (`--duration-base`, opacity only; it clips away with the closing glide). Label and trash icon are
@@ -133,14 +133,14 @@ watch(() => props.gap.state, (state) => {
   overflow: hidden;
 }
 
-/* The box is a BoardColumnNotice (#293): surface, minimum height (compact, #57: the collapsed Yesterday note's height), radius and
-   the undo button come from it. It glides there from the card's measured height while the picture fades, so the column
-   closes up with the picture instead of jumping. min-height, not height: when the label and the button wrap (large text, zoom)
-   the box grows instead of clipping the button. */
+/* The box is a BoardColumnNotice (#293): surface, compact minimum height (#57), radius and undo button come from it. It glides there
+   from the card's measured height while the picture fades. min-height, not height: when the label and the button wrap (large text,
+   zoom) the box grows instead of clipping the button. */
 .task-gap__box {
   --notice-line-justify: center;
   --notice-line-wrap: wrap;
-  --notice-line-gap: 0.75rem;
+  --notice-line-gap: 0.5rem; /* with the tighter padding: one line in the 245px card (#939, #970) */
+  padding-inline: 0.5rem;
   overflow: hidden;
   animation: task-gap-shrink var(--duration-base) var(--ease-emphasized) backwards;
 }
@@ -149,8 +149,7 @@ watch(() => props.gap.state, (state) => {
   to { height: var(--task-note-height); }
 }
 
-/* Red theme (#581): the muted raspberry shape is the notice's wash (`::before`, no z-index, no stacking context: an `isolation`
-   there let the Jetzt column's drop zone cover the undo pill); it fades in with the answer layer, opacity only */
+/* Red theme (#581): the raspberry wash is the notice's `::before` (no z-index: an `isolation` let the Jetzt drop zone cover the undo pill); it fades in, opacity only */
 .task-gap__box::before {
   animation: task-gap-answer-in var(--duration-base) var(--ease-emphasized) both;
 }
@@ -184,10 +183,11 @@ watch(() => props.gap.state, (state) => {
   transition: opacity var(--duration-fast) var(--ease-standard);
 }
 
+.task-gap__box :deep(.notice__action) { padding-inline: 0.5rem; }
 .task-gap__label {
   display: flex;
   align-items: center;
-  gap: 0.375rem;
+  gap: 0.25rem;
   margin: 0;
   font-weight: 500;
   color: var(--ui-color-error-700);

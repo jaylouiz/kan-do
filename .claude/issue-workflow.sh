@@ -22,6 +22,7 @@ WF_IGNORE_GLOBS=(package-lock.json 'tests/e2e/snapshots/**' '*.md' 'docs/**')
 WF_REVIEW_LINES=400
 WF_HOLD_LABELS="on-hold-after-spec do-not-merge"
 WF_NO_WAIT_CI=1   # owner decision 2026-11-12: never wait for PR CI
+WF_SPRINT=on      # user decision 2026-12-02: hand-offs sprint by default ("ohne Sprint" opts out per run)
 WF_CHECKS_TSV="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agent-ledgers/checks.tsv"
 
 # cwd: the PR worktree (base merged in).
@@ -43,13 +44,14 @@ wf_after_merge() {
   .claude/hooks/cleanup-merged.sh
 }
 
-# Cloudflare Workers Builds deploy of main (ADR 021; the Vercel deployment is gone, #747), read from its GitHub check run
-# "Workers Builds: kando" on origin/main (cwd: main checkout, after the fast-forward); not green -> file an inbox issue.
+# Cloudflare Workers Builds deploy of main to the dev instance (ADR 021 "Dev instance", #946; production follows releases),
+# read from its GitHub check run "Workers Builds: kando-dev" on origin/main (cwd: main checkout, after the fast-forward;
+# the `kando` run on main is a no-op build); not green -> file an inbox issue.
 # Then the feedback relay's state (wf_relay_check below).
 wf_deploy_check() {
   local sha run
   sha=$(git rev-parse origin/main)
-  run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name | startswith("Workers Builds"))][0] | "\(.status) \(.conclusion)"') || { echo "deploy: lookup failed"; return 0; }
+  run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "Workers Builds: kando-dev")][0] | "\(.status) \(.conclusion)"') || { echo "deploy: lookup failed"; return 0; }
   case "$run" in
     "null null"|"") echo "deploy: Workers Builds not started yet for main (${sha:0:7}); check again later" ;;
     "completed success") echo "deploy: Workers Builds success" ;;
@@ -82,7 +84,7 @@ wf_proto_preview_url() {
   sha=$(git ls-remote origin "refs/heads/$1" | cut -f1)
   [ -n "$sha" ] || { echo "preview: $1 is not pushed" >&2; return 1; }
   while :; do
-    run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name | startswith("Workers Builds"))][0] | "\(.status) \(.conclusion)"' 2>/dev/null) || run=""
+    run=$(gh api "repos/{owner}/{repo}/commits/$sha/check-runs" --jq '[.check_runs[] | select(.name == "Workers Builds: kando")][0] | "\(.status) \(.conclusion)"' 2>/dev/null) || run=""
     case "$run" in
       "completed success") node "$root/scripts/workers-preview.mjs" url "$1"; return 0 ;;
       completed*) echo "preview: Workers Builds ${run#completed } for $1 (${sha:0:7})" >&2; return 1 ;;
@@ -100,15 +102,16 @@ wf_proto_preview_delete() { node "$(git rev-parse --show-toplevel)/scripts/worke
 # The 'E2E-specs:' line must name every spec the gate selects for the PR head (#699: ui-catalog was missed twice, a rule
 # in the profile was not enough). The gate runs on the diff with the PR's own E2E-specs lines removed, so the line cannot
 # satisfy itself; tier full / skip / style and anything the gate cannot answer pass (the merge hook decides those).
+# $3 = the PR's base (default main; next for a sprint PR, #955), so the gate picks the tier the merge will run.
 wf_e2e_selection_check() {
   local root; root=$(git rev-parse --show-toplevel 2>/dev/null)
   [ -n "$root" ] && [ -f "$root/scripts/e2e-gate.mjs" ] && command -v node >/dev/null && command -v jq >/dev/null || return 0
   local files decision named missing spec
   files=$(printf '%s\n' "$2" | jq -R 'select(length > 0) | {path: .}' | jq -s .) || return 0
-  decision=$(jq -n --argjson files "$files" --arg head "$(git rev-parse HEAD 2>/dev/null)" '{files: $files, body: "", baseRefName: "main", headRefOid: $head}' \
+  decision=$(jq -n --argjson files "$files" --arg head "$(git rev-parse HEAD 2>/dev/null)" --arg base "${3:-main}" '{files: $files, body: "", baseRefName: $base, headRefOid: $head}' \
     | (cd "$root" && node --disable-warning=ExperimentalWarning scripts/e2e-gate.mjs 2>/dev/null)) || return 0
   [ "$(printf '%s' "$decision" | jq -r '.tier // empty')" ] || return 0
-  case "$(printf '%s' "$decision" | jq -r .tier)" in targeted|fast) ;; *) return 0 ;; esac
+  case "$(printf '%s' "$decision" | jq -r .tier)" in targeted|sprint) ;; *) return 0 ;; esac
   named=" $(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://' | tr '\n\r,' '   ' | tr -s ' ') "
   missing=""
   for spec in $(printf '%s' "$decision" | jq -r '.specs[]'); do
@@ -120,10 +123,14 @@ wf_e2e_selection_check() {
 # The pre-merge gate adds the specs on this line to its tier. A diff that touches UI source files also needs the
 # Pattern-check record (#586; rule: .claude/rules/ui-patterns.md): valid `Pattern:` lines, and for a `diverged from`
 # line a `Rule candidate:` line (#587). Skipped, never failed, when git cannot say what the diff touches.
+# A sprint PR (#955, agent-workflow sprint mode) carries a line-leading `Sprint: next`: its diff and the gate's selection
+# are read against origin/next; the Pattern lines and the design review stay required (#973).
 wf_pr_body_check() {
   grep -q '^E2E-specs:' "$1" || { echo "missing the 'E2E-specs: a b c' line (basenames of the E2E specs you ran; spelled with the hyphen). A diff the gate skips (docs, unit tests) writes 'E2E-specs: none' (a leading none names no spec, as in the gate; #915); any other diff names the specs the gate selects, which a later refusal lists"; return 1; }
   [ "$(grep -c '^E2E-specs:' "$1")" -eq 1 ] || { echo "more than one line starts with 'E2E-specs:': keep one and edit it in place (the merge gate reads every such line as spec names)"; return 1; }
-  local base lines bad specs
+  local base lines bad specs into=main
+  # `next` = INTEGRATION_BRANCH of scripts/sprint-base.mjs (tests/config/sprint-profile.test.ts keeps them equal)
+  grep -Eq '^Sprint:[[:space:]]*next[[:space:]]*$' "$1" && into=next
   specs=$(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://' | tr -d '\r')
   # same rule as bodySpecNames in scripts/e2e-gate.mjs: a line whose first word is `none` names no spec, the rest is a comment (#915)
   case "$(printf '%s' "$specs" | tr -s ' \t,' '\n\n\n' | grep -m1 . | tr '[:upper:]' '[:lower:]')" in none) specs="" ;; esac
@@ -139,13 +146,14 @@ wf_pr_body_check() {
   local changed
   if [ -n "${WF_CHANGED_FILES+x}" ]; then changed=$WF_CHANGED_FILES
   else
-    base=$(git merge-base HEAD origin/main 2>/dev/null) || return 0
+    base=$(git merge-base HEAD "origin/$into" 2>/dev/null) || return 0
     changed=$(git diff --name-only "$base" HEAD 2>/dev/null)
   fi
-  wf_e2e_selection_check "$1" "$changed" || return 1
+  wf_e2e_selection_check "$1" "$changed" "$into" || return 1
   # Theme and CSS changes (app.config.ts, assets/) are UI too: the design review is a hard gate for them (#342 skipped it).
   printf '%s\n' "$changed" | grep -Eq '^(components/.*\.vue|pages/.*\.vue|layouts/|app\.vue$|app\.config\.ts$|assets/)' || return 0
   local grammar="Pattern grammar (.claude/rules/ui-patterns.md): 'Pattern: <user job> → reused <Element>' | '→ aligned with <Element>' | '→ diverged from <Element>: <reason>' | '→ new (no existing pattern; searched: <terms>)' | 'Pattern: none (<why>)'"
+  # a sprint PR too: the design gate runs in the sprint build since #973
   grep -Eqi '^#+ *Design review' "$1" || { echo "this PR touches UI source files but the body has no '## Design review' section with the review's findings or the concrete error (hard gate, profile 'Design quality')"; return 1; }
   printf '%s\n' "$changed" | grep -Eq '^(components/.*\.vue|pages/.*\.vue|layouts/|app\.vue$)' || return 0
   lines=$(grep -E '^[-* ]*Pattern:' "$1")

@@ -394,8 +394,8 @@ test.describe('The place "Alle" (#354), desktop', () => {
     await gotoAll(page)
     const titles = () => notPlanned(page).locator('[data-not-planned-id] .task-title-text').allTextContents()
 
-    // #380: the add button is in the header of "Alle Aufgaben", where the task lands; Offen's header has none here
-    await expect(page.locator('#column-open [data-testid="add-task-header-button"]')).toHaveCount(0)
+    // #380: the add button is in the header of "Alle Aufgaben", where the task lands; #941: "Für heute" has its own, for a planned task
+    await expect(page.locator('#column-open [data-testid="add-task-header-button"]')).toHaveCount(1)
     const add = page.getByTestId('not-planned-add')
     await add.click()
     await expect(page).toHaveURL(/\/all$/)
@@ -418,6 +418,58 @@ test.describe('The place "Alle" (#354), desktop', () => {
       const found = tasks.find(t => t.title === 'Aus der Karte')
       return found ? [found.status, found.notPlanned] : null
     })).toEqual([0, true])
+  })
+
+  test('#941: "Für heute" on "Alle" has an add button that makes a planned task in its own column; the buttons sit right beside the headlines', async ({ context, page }) => {
+    await seedLocalBoard(context, BOARD, {}, undefined, { once: true })
+    await gotoAll(page)
+    const add = page.locator('#column-open').getByTestId('add-task-header-button')
+    await expect(add).toBeVisible()
+
+    // Beside the headline: 12 px right of its last letter, centred on its line; the headline stays centred in the column
+    for (const [column, button] of [['#column-not-planned', 'not-planned-add'], ['#column-open', 'add-task-header-button']] as const) {
+      const header = page.locator(`${column} .column-header`)
+      const range = await header.locator('h2 > span').first().evaluate((el) => {
+        const r = document.createRange(); r.selectNodeContents(el.firstChild!)
+        const b = r.getBoundingClientRect(); return { left: b.left, right: b.right, mid: b.top + b.height / 2 }
+      })
+      const box = (await header.getByTestId(button).boundingBox())!
+      expect(box.x - range.right).toBeGreaterThan(8)
+      expect(box.x - range.right).toBeLessThan(24)
+      expect(Math.abs(box.y + box.height / 2 - range.mid)).toBeLessThan(8)
+      const hb = (await header.boundingBox())!
+      expect(Math.abs((range.left + range.right) / 2 - (hb.x + hb.width / 2))).toBeLessThan(3)
+    }
+
+    await add.click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.locator('#column-open').getByTestId('new-card-flow')).toBeVisible()
+    await saveInCard(page, 'Für heute gemacht')
+    const found = await page.evaluate(() => {
+      const tasks = JSON.parse(localStorage.getItem('tasks-store') ?? '{}').tasks as { title: string, status: number, notPlanned?: boolean }[]
+      const t = tasks.find(t => t.title === 'Für heute gemacht')
+      return t ? [t.status, t.notPlanned ?? false] : null
+    })
+    expect(found).toEqual([0, false])
+    await expect(page.locator('#column-open').getByText('Für heute gemacht')).toBeVisible()
+    await expect(notPlanned(page).getByText('Für heute gemacht')).toHaveCount(0)
+  })
+
+  test('#968: at the 800 px window minimum the add buttons keep a 16 px gutter to the window edge and never touch their headline', async ({ context, page }) => {
+    await page.setViewportSize({ width: 800, height: 800 })
+    await seedLocalBoard(context, BOARD, {}, undefined, { once: true })
+    await gotoAll(page)
+    for (const [column, button] of [['#column-not-planned', 'not-planned-add'], ['#column-open', 'add-task-header-button']] as const) {
+      const header = page.locator(`${column} .column-header`)
+      const letters = await header.locator('h2 > span').first().evaluate((el) => {
+        const r = document.createRange(); r.selectNodeContents(el.firstChild!)
+        return r.getBoundingClientRect().right
+      })
+      const box = (await header.getByTestId(button).boundingBox())!
+      expect(box.x + box.width).toBeLessThanOrEqual(800 - 16)
+      expect(box.x - letters).toBeGreaterThanOrEqual(4)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(800)
   })
 
   test('#758: a task confirmed in the card on "Alle" is stored at once, shows once while the card asks, and is under "Alle Aufgaben" after a reload', async ({ context, page }) => {
@@ -563,7 +615,7 @@ test.describe('The place "Alle" (#354), desktop', () => {
     await expect(planned).toHaveCount(0)
   })
 
-  test('#567: Offen\'s card opened on Heute gives way on the move to "Alle"; its typed title comes back, one card at a time', async ({ context, page }) => {
+  test('#567: Offen\'s card opened on Heute stays on the move to "Alle" (#941: it makes a planned task); "Alle Aufgaben" opens its own', async ({ context, page }) => {
     await seedLocalBoard(context, BOARD)
     await page.goto('/tasks')
     await expect(page.locator('#column-open')).toBeVisible()
@@ -572,17 +624,35 @@ test.describe('The place "Alle" (#354), desktop', () => {
     await placeLink(page, 'all').click()
     await expect(board(page)).toHaveAttribute('data-place', 'all')
     await atRest(page)
-    await expect(page.getByTestId('new-card-flow')).toHaveCount(0)
-    const add = page.getByTestId('not-planned-add')
-    await expect(add).toBeEnabled()
-    await add.click()
-    await expect(page.getByTestId('new-card-flow')).toHaveCount(1)
-    await expect(notPlanned(page).getByTestId('new-card-flow')).toBeVisible()
-    await expect(add).toBeDisabled()
+    // #941: "Für heute" makes a planned task too, so its card stays where it is on the move to "Alle"
+    await expect(page.locator('#column-open').getByTestId('new-card-flow')).toHaveCount(1)
+    await expect(page.getByTestId('new-card-title')).toHaveValue('Von Heute')
+    // one card at a time: the other side's button waits until this one ends
+    await expect(page.getByTestId('not-planned-add')).toBeDisabled()
+  })
+
+  test('#941: one card at a time on "Alle": "Für heute"\'s button waits while "Alle Aufgaben" holds a card or the add sheet its draft, and the other way round', async ({ context, page }) => {
+    await seedLocalBoard(context, BOARD)
+    await gotoAll(page)
+    const forToday = page.locator('#column-open').getByTestId('add-task-header-button')
+    await expect(forToday).toBeEnabled()
+    await page.getByTestId('not-planned-add').click()
+    await expect(page.getByTestId('new-card-title')).toBeFocused()
+    await expect(forToday).toBeDisabled()
     await page.keyboard.press('Escape')
-    // "Rückgängig" of the card that gave way reopens it with its title (one card only)
-    await page.getByRole('button', { name: 'Rückgängig' }).first().click()
-    await expect(page.getByTestId('new-card-flow')).toHaveCount(1)
+    await expect(page.getByTestId('new-card-flow')).toHaveCount(0)
+    await expect(forToday).toBeEnabled()
+    await forToday.click()
+    await expect(page.locator('#column-open').getByTestId('new-card-flow')).toHaveCount(1)
+    await expect(page.getByTestId('not-planned-add')).toBeDisabled()
+    await expect(forToday).toBeDisabled()
+  })
+
+  test('#941: "Für heute"\'s button is disabled while the add sheet\'s draft is up on "Alle"', async ({ context, page }) => {
+    await seedLocalBoard(context, BOARD)
+    await page.goto('/all/add')
+    await expect(board(page)).toHaveAttribute('data-place', 'all')
+    await expect(page.locator('#column-open').getByTestId('add-task-header-button')).toBeDisabled()
   })
 
   test('a board without any task: both columns blank, the add button works', async ({ context, page }) => {
@@ -1259,7 +1329,7 @@ test.describe('"Alle Aufgaben" layout and the marker (#469)', () => {
 
     for (const width of [390, 360]) {
       for (const lang of ['de', 'en']) {
-        test(`the round add button and the headline keep air between them at ${width} px (${lang}) (#816)`, async ({ context, page }) => {
+        test(`the round add button and the headline stand side by side and fit at ${width} px (${lang}) (#816, #941)`, async ({ context, page }) => {
           await page.setViewportSize({ width, height: 844 })
           await seedLocalBoard(context, MANY)
           await page.goto(`/all?lang=${lang}`)
@@ -1272,19 +1342,20 @@ test.describe('"Alle Aufgaben" layout and the marker (#469)', () => {
             range.selectNodeContents(head.firstElementChild!)
             const text = range.getBoundingClientRect()
             const add = document.querySelector('[data-testid="not-planned-add"]')!.getBoundingClientRect()
-            return { air: text.left - add.right, left: add.left, width: add.width, height: add.height }
+            return { air: add.left - text.right, right: add.right, width: add.width, height: add.height }
           })
-          // 16 px and more at both widths: at 360 px the German headline (~226 px wide) moves right as far as it must (#836)
-          expect(box.air, 'air between the button and the headline').toBeGreaterThanOrEqual(16)
-          // the 44 px phone floor stays, and the button stands at the page gutter
+          // #941: the button stands right of the headline, 12 px from it, and fits the page at both widths
+          expect(box.air, 'air between the headline and the button').toBeGreaterThanOrEqual(8)
+          expect(box.air).toBeLessThanOrEqual(24)
+          // the 44 px phone floor stays
           expect(box.width).toBeGreaterThanOrEqual(44)
           expect(box.height).toBeGreaterThanOrEqual(44)
-          expect(box.left).toBeLessThanOrEqual(20)
+          expect(box.right).toBeLessThanOrEqual(width)
         })
       }
     }
 
-    test('a wider headline font still keeps 16 px of air to the add button at 360 px, and a short headline stays centred (#836)', async ({ context, page }) => {
+    test('a wider headline font keeps the add button on the page at 360 px, and a short headline stays centred (#836, #941)', async ({ context, page }) => {
       await page.setViewportSize({ width: 360, height: 844 })
       await seedLocalBoard(context, MANY)
       await page.goto('/all?lang=de')
@@ -1292,13 +1363,9 @@ test.describe('"Alle Aufgaben" layout and the marker (#469)', () => {
       await atRest(page)
       // CI's Linux fonts render the headline wider than the Mac's: widen it on purpose, the layout must not depend on the font
       await page.addStyleTag({ content: '#column-not-planned h2 { letter-spacing: 0.02em !important }' })
-      const air = await page.evaluate(() => {
-        const range = document.createRange()
-        range.selectNodeContents(document.querySelector('#column-not-planned h2')!.firstElementChild!)
-        return range.getBoundingClientRect().left - document.querySelector('[data-testid="not-planned-add"]')!.getBoundingClientRect().right
-      })
-      expect(air, 'air between the button and the widened headline').toBeGreaterThanOrEqual(16)
-      // Offen's headline has no button to clear: it stays centred on the page
+      const right = await page.evaluate(() => document.querySelector('[data-testid="not-planned-add"]')!.getBoundingClientRect().right)
+      expect(right, 'the button stays on the page beside the widened headline').toBeLessThanOrEqual(360)
+      // Offen's headline stays centred on the page
       await toHeute(page).click()
       await atRest(page)
       const centre = await page.evaluate(() => {

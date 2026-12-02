@@ -19,6 +19,8 @@ test.describe('Native menu (desktop)', () => {
     await expect.poll(() => installs(page).then(l => l.length)).toBe(1)
     const [de] = await installs(page)
     expect(de).toMatchObject({ file: 'Ablage', edit: 'Bearbeiten', view: 'Darstellung', window: 'Fenster', help: 'Hilfe', settings: 'Einstellungen…' })
+    // Kan-do Next's "Testdaten neu laden" (#953) is never sent outside a `KANDO_NEXT=1` build, so Rust builds no item
+    expect(de).not.toHaveProperty('reloadTestData')
 
     await page.goto('/tasks?lang=en')
     await expect.poll(async () => (await installs(page)).at(-1)?.settings).toBe('Settings…')
@@ -72,6 +74,11 @@ test.describe('Native menu (desktop)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0) // the stage is a region: nothing opened on top of it
     await expect(dayClose).toBeVisible()
     await expect(page).toHaveURL(/\/tasks$/)
+
+    // Kan-do Next's item (#953) does nothing in any other build: the data file is never replaced
+    await emitTauriEvent(page, MENU_EVENT, 'app.reload-test-data')
+    await expect(dayClose).toBeVisible()
+    expect((await stubState(page)).calls.some(c => c.cmd === 'data_import_apply')).toBe(false)
   })
 })
 

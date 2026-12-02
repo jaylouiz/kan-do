@@ -21,6 +21,7 @@ export const MENU_ACTION_IDS = [
   'app.go-trash',
   'app.feedback',
   'app.whats-new',
+  'app.reload-test-data',
 ] as const
 
 export type MenuActionId = (typeof MENU_ACTION_IDS)[number]
@@ -35,10 +36,17 @@ export const MENU_LABEL_KEYS = [
   'help', 'feedback', 'whatsNew',
 ] as const
 
-export type MenuLabels = Record<(typeof MENU_LABEL_KEYS)[number], string>
+/** Titles Rust takes as optional (`Option<String>`): the item is built only when its label is sent. */
+export const MENU_OPTIONAL_LABEL_KEYS = ['reloadTestData'] as const
 
-export function buildMenuLabels(t: (key: string) => string): MenuLabels {
-  return Object.fromEntries(MENU_LABEL_KEYS.map(key => [key, t(`menu.${key}`)])) as MenuLabels
+export type MenuLabels = Record<(typeof MENU_LABEL_KEYS)[number], string>
+  & Partial<Record<(typeof MENU_OPTIONAL_LABEL_KEYS)[number], string>>
+
+/** The titles to send; `kandoNext` adds "Testdaten neu laden" (#953), which only Kan-do Next shows. */
+export function buildMenuLabels(t: (key: string) => string, options: { kandoNext?: boolean } = {}): MenuLabels {
+  const labels = Object.fromEntries(MENU_LABEL_KEYS.map(key => [key, t(`menu.${key}`)])) as MenuLabels
+  if (options.kandoNext) labels.reloadTestData = t('menu.reloadTestData')
+  return labels
 }
 
 export function isMenuActionId(value: unknown): value is MenuActionId {
@@ -58,6 +66,8 @@ export interface MenuDeps {
   openDayClose: () => void
   openFeedback: () => void
   openWhatsNew: () => Promise<void> | void
+  /** Kan-do Next only (#953): puts the seed board back. Absent elsewhere, and Rust never builds that item there. */
+  reloadTestData?: () => Promise<void> | void
   /** True while a modal dialog is open (the palette's rule: never a dialog on a dialog). */
   dialogOpen: () => boolean
 }
@@ -94,5 +104,6 @@ export function menuActionHandlers(deps: MenuDeps): Record<MenuActionId, () => P
     'app.whats-new': dialog(() => deps.openWhatsNew()),
     'app.day-close': onBoard(deps.openDayClose),
     'app.feedback': onBoard(deps.openFeedback),
+    'app.reload-test-data': async () => { await deps.reloadTestData?.() },
   }
 }

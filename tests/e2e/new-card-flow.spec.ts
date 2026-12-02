@@ -280,7 +280,7 @@ for (const { name, viewport, touch } of [
     })
 
     test('#665: a long title grows the field to read it, clear of the check; the longest stays inside the card', async ({ page }) => {
-      const long = 'Quartalsabschluss vorbereiten, Belege sortieren und Rückfragen der Steuerberatung klären'
+      const long = 'Quartalsabschluss vorbereiten und Belege sortieren' // three lines in the 245 px card (#939); a longer title scrolls in the field
       await openCard(page)
       const field = title(page)
       await field.fill(long)
@@ -299,7 +299,7 @@ for (const { name, viewport, touch } of [
       await expect(card(page).locator('.ncf__face .task-title-text')).toHaveCSS('visibility', 'hidden')
 
       // the 140-character maximum is more than the card has room for: it scrolls inside, never out of the card
-      await field.fill(`${long} ${long}`.slice(0, 140))
+      await field.fill(`${long} ${long} ${long}`.slice(0, 140))
       await settleAnimations(page)
       const grown = await box(field)
       const flowNow = await box(card(page))

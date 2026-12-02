@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { hookRepo, LIGHT_CHECKS } from '../helpers/hookRepo'
 
 const root = resolve(__dirname, '../..')
 const hook = join(root, '.githooks/pre-push')
@@ -17,9 +18,28 @@ describe('.githooks/pre-push', () => {
     expect(unset).toBeLessThan(text.indexOf('npm run lint:ci'))
   })
 
-  it('runs full verify unless the testing mode is fast, and only changed unit tests in fast', () => {
-    expect(text).toContain('exec npm run verify')
-    expect(text).toContain('npx vitest run --changed origin/main --passWithNoTests')
+  // #955: a branch that targets the sprint integration branch `next` runs the light set against origin/next plus the
+  // config and ratchet tests (#973); every other branch runs `npm run verify`, whatever a retired `.claude/testing-mode`
+  // says (#962). The real hook runs in a throwaway repo with stubbed npm/npx (tests/helpers/hookRepo.ts).
+  describe('checks per base', () => {
+    const push = (options: Parameters<typeof hookRepo>[0]) => {
+      const repo = hookRepo(options)
+      try {
+        const head = repo.git('rev-parse', 'HEAD')
+        execFileSync('bash', [hook], { cwd: repo.repo, env: repo.env, input: `refs/heads/feat/1-x ${head} refs/heads/feat/1-x ${'0'.repeat(40)}\n`, stdio: 'pipe' })
+        return repo.calls()
+      } finally {
+        repo.cleanup()
+      }
+    }
+
+    it.each([undefined, 'fast', 'quality'])('main-based branch (mode file %s): full verify', (modeFile) => {
+      expect(push({ sprint: false, modeFile })).toEqual(['npm run verify'])
+    })
+
+    it.each([undefined, 'fast'])('next-based branch (mode file %s): the light set against origin/next and tests/config', (modeFile) => {
+      expect(push({ sprint: true, modeFile })).toEqual([...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests', 'npx vitest run tests/config'])
+    })
   })
 
   it('checks nothing when the push only deletes branches', () => {

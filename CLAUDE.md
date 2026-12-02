@@ -7,6 +7,7 @@
 npm run dev           # Nuxt dev server on port 3000
 npm run dev:e2e       # Dev server with Notion stub enabled (E2E_NOTION_STUB=1)
 npm run tauri:dev     # Tauri desktop app with hot reload (the user only; agents: skill desktop-verify)
+npm run next:install  # build + install Kan-do Next from origin/next (#954, detached; `-- --dry-run`); docs/release.md "Kan-do Next"
 npx npm@11.19.0 install <pkg>  # dependency installs (local npm 11.6 drops `@emnapi` lockfile entries CI needs)
 
 # Test
@@ -107,8 +108,6 @@ Rules live in `DESIGN.md` (direction, tokens, named rules, recurring patterns; p
 
 ## Hooks
 
-**Testing mode** (#693): `.claude/testing-mode` (untracked; a worktree without its own file reads the main checkout's, kd#222) = `fast` or `quality` (default; missing or unknown reads as `quality`), honoured by the Stop hook, the pre-merge gate, `npm run release --stage` and the workflow skills; switching it is the user's one-way decision. Rules: profile "Verification".
-
 The `Stop` hook (`.claude/hooks/verify.sh`) runs `lint:ci`, `typecheck`, `design:detect`, `vitest run` and, after a design-path change, the rendered Impeccable scan before Claude may finish; a `PostToolUse` hook lints every changed file. Both skip `proto/*` branches. Detail and limits: `.claude/rules/hooks.md`.
 
 A `PreToolUse` Bash hook (`.claude/hooks/guard-commands.sh`) blocks a few commands (list: `.claude/rules/hooks.md`) and names the allowed one in its message. Do not work around it. A worktree-isolated session (background job, isolated subagent) also refuses any Bash call that mixes a VCS command with a `cd`, a `-C`, a `$(…)`, a loop or a heredoc, or that only names the VCS in a text argument: run each VCS command as its own plain call, pass SHAs literally, write scripts with Write.
@@ -123,7 +122,7 @@ The issue body is the single current spec; comments hold the history. `inbox` is
 
 ## CI
 
-`.github/workflows/ci.yml`: a PR runs `quality` only (lint, typecheck, Vitest); a push to `main` and a manual run (`gh workflow run ci.yml`) also run every E2E spec. No merge waits for remote CI (owner decision 2026-11-12, alpha phase); a red `main` run means a merge broke something: fix forward. The local gate stays: `npm run verify` before opening a PR, `npm run build` when the PR touches `nuxt.config.ts`, `package.json`, `app.config.ts` or `server/`, the `E2E-specs: a b c` line in the PR body, and the pre-merge hook's tiered E2E run on `gh pr merge` (`.claude/rules/e2e-gate.md`). `main` deploys to Cloudflare (ADR 021); there is no Vercel deployment and no branch preview (#747). Workflow detail: `.claude/rules/ci.md`.
+`.github/workflows/ci.yml`: a PR runs `quality` only (lint, typecheck, Vitest); a push to `main` and a manual run (`gh workflow run ci.yml`) also run every E2E spec. No merge waits for remote CI (owner decision 2026-11-12, alpha phase); a red `main` run means a merge broke something: fix forward. The local gate stays: `npm run verify` before opening a PR, `npm run build` when the PR touches `nuxt.config.ts`, `package.json`, `app.config.ts` or `server/`, the `E2E-specs: a b c` line in the PR body, and the pre-merge hook's tiered E2E run on `gh pr merge` (`.claude/rules/e2e-gate.md`). `main` deploys to the Access-guarded dev instance `kan-do-dev.julius-wuestefeld.de`, a published release to production (`scripts/web-deploy.mjs`, run by `npm run release`) (ADR 021, #946); no Vercel (#747). Workflow detail: `.claude/rules/ci.md`.
 
 ## Cloud sessions
 

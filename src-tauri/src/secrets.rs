@@ -608,6 +608,11 @@ mod tests {
         assert_ne!(service_for(true, sandbox, config.path()), LEGACY_IDENTIFIER);
         assert_ne!(service_for(true, sandbox, config.path()), SERVICE);
         assert_eq!(service_for(false, "io.github.jaylouiz.kan-do.other", config.path()), "io.github.jaylouiz.kan-do.other");
+        // Kan-do Next (#953) has its own service in both build types, whatever the production marker says.
+        use crate::identifier_migration::NEXT_IDENTIFIER;
+        for debug_build in [true, false] {
+            assert_eq!(service_for(debug_build, NEXT_IDENTIFIER, config.path()), NEXT_IDENTIFIER);
+        }
     }
 
     #[test]

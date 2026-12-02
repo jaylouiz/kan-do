@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Opt-in: git config core.hooksPath .githooks (worktrees share it). Checks a push before it reaches GitHub,
-# at the checkout's testing mode (#693, .claude/testing-mode; anything but `fast` is quality):
-#   quality: `npm run verify` (lint:ci, typecheck, design:detect, vitest run)
-#   fast:    the same, but only the unit tests of code changed against origin/main (as the Stop hook)
+# Opt-in: git config core.hooksPath .githooks (worktrees share it). Checks a push before it reaches GitHub:
+#   `npm run verify` (lint:ci, typecheck, design:detect, vitest run)
+#   sprint: a branch that targets the sprint integration branch `next` (#955, scripts/sprint-base.mjs) runs lint:ci,
+#           typecheck, design:detect, the unit tests of code changed against origin/next and the config and ratchet
+#           tests (`tests/config`, #973); every other branch the full verify (the `fast` testing mode is gone, #962)
 # GitHub CI then runs everything in full on the PR and on main. Bypass once with `git push --no-verify`.
 # Skips branch deletions, proto/* (throwaway prototypes) and checkouts without node_modules.
 
@@ -19,16 +20,16 @@ case "$(git branch --show-current)" in proto/*) exit 0 ;; esac
 [ -d node_modules ] || exit 0
 [ -d .nuxt ] || npx nuxt prepare >/dev/null 2>&1
 
-if [ "$(node scripts/testing-mode.mjs "$PWD" 2>/dev/null)" != fast ]; then
-  echo "pre-push: testing mode quality, running npm run verify" >&2
+base=$(node scripts/sprint-base.mjs "$PWD" 2>/dev/null)
+if [ "$base" != next ]; then
+  echo "pre-push: running npm run verify" >&2
   exec npm run verify
 fi
-echo "pre-push: testing mode fast, unit tests of changed code only" >&2
+echo "pre-push: sprint branch (base next), unit tests of changed code and tests/config" >&2
 set -e
 npm run lint:ci
 npm run typecheck
 npm run design:detect
-if git rev-parse --verify --quiet origin/main >/dev/null; then
-  exec npx vitest run --changed origin/main --passWithNoTests
-fi
-exec npx vitest run
+# base `next` implies origin/next exists (scripts/sprint-base.mjs)
+npx vitest run --changed origin/next --passWithNoTests
+exec npx vitest run tests/config

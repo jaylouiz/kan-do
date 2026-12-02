@@ -14,7 +14,7 @@
  * CLI (the `plan` job of `.github/workflows/ci.yml`): reads `GITHUB_EVENT_NAME`, and for a pull request `PR_BODY`,
  * `PR_BASE_REF`, `PR_HEAD_SHA` (event data, only ever read from the environment, never interpolated into a shell line);
  * writes `run`, `tier`, `specs` (space separated basenames, empty for the full suite), `total` and `shards` (a JSON
- * array) to `GITHUB_OUTPUT`. CI has no `.claude/testing-mode`, so the gate runs in `quality`.
+ * array) to `GITHUB_OUTPUT`.
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -29,7 +29,7 @@ export const FORCE_FULL_PATHS = [
   '.github/workflows/**',
   'scripts/ci-e2e-plan.mjs',
   'scripts/e2e-gate.mjs',
-  'scripts/testing-mode.mjs',
+  'scripts/sprint-base.mjs',
   'scripts/release/e2e.mjs',
   'scripts/e2e-server.mjs',
   'tests/e2e/playwright.config.ts',
@@ -62,10 +62,12 @@ export function planE2e({ event, decision }) {
   const specs = decision?.specs
   const named = Array.isArray(specs) && specs.every(spec => typeof spec === 'string') ? specs : null
   if (tier === 'full') return fullPlan(`gate: ${decision?.reason ?? 'full'}`)
-  if (tier === 'skip' || ((tier === 'style' || tier === 'targeted') && named?.length === 0)) {
+  // `sprint` (#955, a PR into `next`) is a targeted list like `targeted`
+  const listed = tier === 'style' || tier === 'targeted' || tier === 'sprint'
+  if (tier === 'skip' || (listed && named?.length === 0)) {
     return { run: false, tier, reason: `gate: ${decision?.reason ?? tier}`, specs: [], total: 0, shards: [] }
   }
-  if ((tier === 'targeted' || tier === 'style') && named) {
+  if (listed && named) {
     const total = shardCount(named.length)
     return { run: true, tier, reason: `gate: ${decision?.reason ?? tier}`, specs: named, total, shards: range(total) }
   }
@@ -82,7 +84,6 @@ function gateDecision(env) {
   const files = git('diff', '--name-only', mergeBase, head).split('\n').filter(Boolean)
   const stdin = JSON.stringify({ files, body: env.PR_BODY ?? '', baseRefName: base, headRefOid: head })
   const gateEnv = { ...env, ...(forcesFull(files) ? { E2E_GATE: 'full' } : {}) }
-  delete gateEnv.KANDO_TESTING_MODE
   const out = execFileSync('node', [join(ROOT, 'scripts/e2e-gate.mjs')], { input: stdin, encoding: 'utf8', env: gateEnv, maxBuffer: 64 * 1024 * 1024 })
   return JSON.parse(out)
 }

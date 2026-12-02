@@ -20,8 +20,7 @@ import { isDeveloperIdCertificateName, signingState } from './signing.mjs'
  * @property {{ exists: boolean, draft: boolean }} release the GitHub release for the tag
  * @property {boolean} ghAuthenticated
  * @property {{ ok: boolean, body?: string, reason?: string, summary?: string, stage?: string | null }} notes result of `loadReleaseNotes`
- * @property {string} [stage] release stage (`alpha` | `beta` | `stable`, #693); with `mode` it adds the stage checks
- * @property {string} [mode] testing mode of the checkout (`fast` | `quality`, `.claude/testing-mode`)
+ * @property {string} [stage] release stage (`alpha` | `beta` | `stable`, #693); adds the stage check
  * @property {{ key: boolean, password: boolean }} signing signing key and password available
  * @property {string} pubkey `plugins.updater.pubkey` from tauri.conf.json
  * @property {string | null} tauriCli installed `cargo tauri --version` output, null if the command failed
@@ -113,10 +112,6 @@ export function runChecks(facts, { dryRun = false, bumpOnly = false } = {}) {
     add('stage', `stage ${facts.stage} recorded in the notes`, facts.notes.stage === facts.stage,
       `${notesPath(facts.version)} must record the stage of this release: add the line "Stage: ${facts.stage}" (under "## Fixes") `
       + `or release with --stage ${facts.notes.stage ?? '<alpha|beta|stable>'}. See release-notes/README.md.`)
-    add('stageMode', `stage ${facts.stage} allowed in ${facts.mode ?? 'quality'} mode`, !(facts.stage === 'stable' && facts.mode === 'fast'),
-      'A stable release always runs the full verification and refuses to start in fast testing mode. '
-      + 'Switch to quality first: write "quality" into .claude/testing-mode (a per-checkout file, not committed), then re-run. '
-      + 'An alpha or beta release (--stage alpha|beta) may run in fast mode.')
   }
 
   if (!bumpOnly) {

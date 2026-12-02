@@ -136,8 +136,8 @@ async function selectSpecs(ctx: FollowUpContext): Promise<GateDecision> {
   const result = await ctx.run('node', ['--disable-warning=ExperimentalWarning', 'scripts/e2e-gate.mjs'], {
     cwd: ctx.worktree,
     input: JSON.stringify({ files, baseRefName: 'main', headRefOid: head }),
-    // Quality mode on purpose: the label match (`byText`) is what finds the specs that quote the old copy.
-    env: { KANDO_TESTING_MODE: 'quality', E2E_GATE: undefined },
+    // The label match (`byText`) is what finds the specs that quote the old copy; a forced full run would hide nothing but costs minutes.
+    env: { E2E_GATE: undefined },
     timeoutMs: SELECT_TIMEOUT_MS,
   })
   const decision = parseGateDecision(result.stdout)

@@ -16,6 +16,9 @@
 #   and no open issue names the branch in its body any more (a prototype shared by a design batch);
 #   those of open issues stay as the Design record. Never merged, so instead of a merge check a
 #   local tip missing from origin (unpushed commits) is skipped and reported.
+# - PRs merged into the sprint integration branch `next` (#955) are cleaned like those merged into `main` (the merge
+#   check above does not depend on the base); `next` itself is kept while it exists on origin (a running sprint and
+#   its hardening work there); the hardening merge deletes it on origin, then the local copy goes like any merged head
 # - the main checkout and `main` itself are never touched, nor a worktree somebody works in (kd#203): the
 #   caller's own working directory (taken before the cd to the project root) or that of a running `claude` process
 # - every failure is non-fatal; the hook never blocks a session
@@ -103,8 +106,12 @@ free_worktree() {
     run git worktree remove "$wt" || { skipped+=("$branch (worktree removal failed)"); return 1; }
   fi
 }
+# `next` stays while origin has it (after the fetch --prune above): a sprint's integration branch is shared work (#955)
+next_on_origin=0
+git show-ref --verify --quiet refs/remotes/origin/next && next_on_origin=1
 while read -r branch oid; do
   [ -n "$branch" ] && [ "$branch" != "main" ] || continue
+  [ "$branch" = next ] && [ "$next_on_origin" = 1 ] && continue
   local_sha="$(git rev-parse --verify --quiet "refs/heads/$branch")"
   [ -n "$local_sha" ] || continue
   git cat-file -e "$oid^{commit}" 2>/dev/null || continue

@@ -19,6 +19,13 @@ declare const __PUBLIC_CLOUD__: boolean;
 declare const __COPY_EDITOR__: boolean;
 
 /**
+ * true in a Kan-do Next build (`KANDO_NEXT=1 npm run generate`, the internal sprint test app, #953): it starts on the
+ * Local seed board and has the menu item "Testdaten neu laden". False in every other build, which drops both. Code reads
+ * it directly (a literal, so the dead branch is dropped); Vitest defines it `false` (`vitest.config.ts`).
+ */
+declare const __KANDO_NEXT__: boolean;
+
+/**
  * The /ui manifest rows (`buildManifest()`, scripts/ui-manifest.mjs), computed by nuxt.config.ts when the dev-only pages
  * ship (#65, lib/devPages.ts) and `[]` otherwise (#117: the manifest is derived, never committed).
  */

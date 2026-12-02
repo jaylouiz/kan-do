@@ -16,15 +16,16 @@
  * and a PR that changes them merges with `E2E_GATE=full`. A changed file that no rule maps, and a changed helper
  * that no spec imports, is reported as `unmapped` (unit-test files and their helpers and fixtures are exempt).
  *
- * Testing mode (#693, `.claude/testing-mode`, `scripts/testing-mode.mjs`): in `fast` the non-skip, non-full result is
- * tier `fast` = the smoke set + the `map` rules flagged `risk: true` + the changed specs and the specs importing a
- * changed helper + the `E2E-specs:` line; the `design` specs and the label/testid text matches are dropped (also from a
- * style-only PR, which then runs no E2E) except the style fingerprint (kd#230): a change that can move the computed style of a `/ui`
- * sample (`catalog` in the rules: stylesheets, `app.config.ts`, a component with a catalog entry) adds
- * `catalog.specs`, style-only PRs included. Screenshots (#684): a map rule's `fast` list keeps those specs (`visual-regression`) in `fast`;
- * a style-only PR that changes a stylesheet or `<style>` block on a `visual.paths` path runs `visual.specs` in both modes, a changed baseline
- * (`tests/e2e/snapshots/<name>.spec.ts/*`) selects `<name>` in every tier, and the style tier honours the `E2E-specs:` line. `KANDO_TESTING_MODE` in the environment overrides the file (the gate's CLI tests). `quality` (the default, also for a missing or unknown value) is the
- * behaviour above, unchanged. `E2E_GATE=full` and an unresolved list still run everything in both modes.
+ * Style-only PRs: a stylesheet or `<style>` change on a `visual.paths` path runs `visual.specs` (screenshots, #684); a
+ * changed baseline (`tests/e2e/snapshots/<name>.spec.ts/*`) selects `<name>` in every tier; a style file that matches a
+ * `map` rule flagged `style: true` adds that rule's specs (#971: card geometry, a CSS-only card-width change moves what
+ * those specs measure); the style tier honours the `E2E-specs:` line. (The `fast` testing mode and its tier are gone, #962.)
+ *
+ * Sprint tier (#955, the user's decision of 2026-12-01, limited to `next`): a PR whose base is the sprint integration
+ * branch (`INTEGRATION_BRANCH` of `scripts/sprint-base.mjs`) gets tier `sprint` = `sprint.specs` of the rules (`smoke`) +
+ * its touched specs + the `E2E-specs:` line; a style-only one runs only its touched and named specs
+ * (else tier `style`). Docs-only `skip`, `E2E_GATE=full` and an unresolved list come first as for any PR. The hardening
+ * PR `next` -> `main` has base `main` and gets the tiers above. Every other base: unchanged.
  *
  * CLI (the hook calls it from the worktree that has the PR head, so the PR's own config is used):
  *   `gh pr view --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`  -> decision as JSON
@@ -39,7 +40,7 @@ import { dirname, join, matchesGlob, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { e2eArgs, FULL_KEY, parseSummary, stampKey } from './release/e2e.mjs'
-import { parseTestingMode, readTestingMode } from './testing-mode.mjs'
+import { INTEGRATION_BRANCH } from './sprint-base.mjs'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SPEC_SUFFIX = '.spec.ts'
@@ -265,11 +266,10 @@ export function isStyleOnlyVue(before, after) {
  * @param {{
  *   files: string[] | null | undefined,
  *   body?: string,
- *   config: { smoke: string[], map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] } },
+ *   config: { smoke: string[], map: { paths: string[], specs: string[], risk?: boolean, style?: boolean }[], design?: { paths: string[], specs: string[] }, visual?: { paths: string[], specs: string[] }, sprint?: { specs: string[] } },
  *   existingSpecs: string[],
- *   cataloguedComponents?: () => Set<string>,
  *   env?: Record<string, string | undefined>,
- *   mode?: string,
+ *   base?: string,
  *   specsImportingHelper?: (helpers: string[]) => string[],
  *   changedStrings?: (files: string[]) => { strings: string[], failed: string[] },
  *   specsMentioning?: (strings: string[]) => string[],
@@ -278,11 +278,11 @@ export function isStyleOnlyVue(before, after) {
  *   file from the diff against the merge base (default: never style-only); a file whose judgement `failed`
  *   (git could not read a side, #380) is named in the `reason` of a non-style decision; `changedStrings` reads the
  *   labels and test ids the diff changed (#525, default none) and `specsMentioning` finds the specs that name one
- * @returns {{ tier: 'skip' | 'style' | 'full' | 'targeted' | 'fast', reason: string, specs: string[], unmapped: string[], unknown: string[], byText: string[], key: string }}
+ *   `base` is the PR's base branch (`baseRefName`, default `main`); the integration branch selects the sprint tier (#955)
+ * @returns {{ tier: 'skip' | 'style' | 'full' | 'targeted' | 'sprint', reason: string, specs: string[], unmapped: string[], unknown: string[], byText: string[], key: string }}
  */
-export function selectE2e({ files, body = '', config, existingSpecs, env = {}, mode: rawMode = 'quality', isStyleOnlyVueFile = () => ({ styleOnly: false, failed: false }), specsImportingHelper = () => [], changedStrings = () => ({ strings: [], failed: [] }), specsMentioning: findByText = () => [], cataloguedComponents = () => new Set() }) {
+export function selectE2e({ files, body = '', config, existingSpecs, env = {}, base = 'main', isStyleOnlyVueFile = () => ({ styleOnly: false, failed: false }), specsImportingHelper = () => [], changedStrings = () => ({ strings: [], failed: [] }), specsMentioning: findByText = () => [] }) {
   const exists = new Set(existingSpecs)
-  const fast = parseTestingMode(rawMode) === 'fast'
   /** @type {string[]} changed `.vue` files whose judgement failed */
   const failed = []
   const result = (tier, reason, specs = [], unmapped = [], unknown = [], byText = [], textFailed = []) => {
@@ -298,23 +298,10 @@ export function selectE2e({ files, body = '', config, existingSpecs, env = {}, m
   }
 
   /** The rendered design scan (`config.design`) for a PR that touches a UI path. */
-  const designSpecs = (list) => !fast && config.design && list.some(file => matchesAny(file, config.design.paths)) ? config.design.specs : []
-  /**
-   * The style fingerprint (`config.catalog`, kd#230) in fast mode, which drops the other design specs: a change that can move the
-   * computed style of a `/ui` sample selects it. That is a stylesheet or `app.config.ts` (`paths`) and a `.vue` file of a component
-   * with a catalog entry (`components` glob, the entry's file name `catalog/<category>/<Name>.catalog.ts` names the component).
-   * Quality mode has it through `design`.
-   */
-  let names = null // read from catalog/ once per selection, and only when a component file asks
-  const catalogued = () => (names ??= cataloguedComponents())
-  const catalogSpecs = (list) => {
-    const rule = config.catalog
-    if (!fast || !rule) return []
-    const isCatalogued = file => catalogued().has(posix.basename(file, '.vue'))
-    const moves = file => matchesAny(file, rule.paths) || (file.endsWith('.vue') && matchesGlob(file, rule.components) && isCatalogued(file))
-    return list.some(moves) ? rule.specs : []
-  }
-  /** The screenshot specs (`config.visual`, #684) for style files on a UI path; both testing modes. */
+  const designSpecs = (list) => config.design && list.some(file => matchesAny(file, config.design.paths)) ? config.design.specs : []
+  /** The specs of the `map` rules flagged `style: true` (#971: card geometry) that a style file matches. */
+  const styleRuleSpecs = list => config.map.filter(rule => rule.style && list.some(file => matchesAny(file, rule.paths))).flatMap(rule => rule.specs)
+  /** The screenshot specs (`config.visual`, #684) for style files on a UI path. */
   const visualSpecs = (list) => config.visual && list.some(file => matchesAny(file, config.visual.paths)) ? config.visual.specs : []
   const resolved = Array.isArray(files) && files.length > 0
   const full = (reason) => result('full', reason, [...exists].sort())
@@ -334,27 +321,41 @@ export function selectE2e({ files, body = '', config, existingSpecs, env = {}, m
     return verdict.styleOnly
   }
   const isStyleFile = file => STYLE_ONLY.test(file) || (file.endsWith('.vue') && isStyleVue(file))
+  // Sprint tier (#955): a PR into the integration branch runs the sprint smoke, its touched specs and the E2E-specs line.
+  if (base === INTEGRATION_BRANCH && config.sprint) {
+    const named = bodySpecNames(body)
+    const unknown = [...new Set(named.filter(name => !exists.has(name)))]
+    const styleOnly = rest.every(file => isDocsOnly(file) || isStyleFile(file))
+    // a changed baseline still selects the spec that records it, as in every tier (#684)
+    const touched = [...files.map(specName), ...files.map(snapshotSpec)].filter(Boolean)
+    const picked = [...new Set([...(styleOnly ? [] : config.sprint.specs), ...touched, ...named])].filter(name => exists.has(name)).sort()
+    if (picked.length === 0) return result('style', 'sprint, style-only: css, <style> blocks, comments, docs, snapshots', [], [], unknown)
+    return result('sprint', `sprint (base ${INTEGRATION_BRANCH}): ${styleOnly ? 'style-only, touched specs + E2E-specs line' : 'sprint smoke + touched specs + E2E-specs line'}`, picked, [], unknown)
+  }
   if (rest.some(file => !isDocsOnly(file)) && rest.every(file => isDocsOnly(file) || isStyleFile(file))) {
     const changedSpecs = [...new Set(files.map(specName).filter(name => name && exists.has(name)))]
     // A style change is exactly what the rendered design scan judges, so it runs even when nothing else does.
-    const design = designSpecs(files) // none in fast mode
-    const fingerprint = catalogSpecs(files) // fast mode only
+    const design = designSpecs(files)
+    const styleFiles = files.filter(file => isStyleFile(file) && !SNAPSHOT_SPEC.test(file))
     // A style change on a UI path moves pixels, and a changed baseline must still match its spec (#684: #676 merged with stale baselines).
-    const visual = visualSpecs(files.filter(file => isStyleFile(file) && !SNAPSHOT_SPEC.test(file)))
+    const visual = visualSpecs(styleFiles)
+    // A style change that moves what a `style: true` rule's specs measure (#971: the card width moved the gap and chip geometry).
+    const geometry = styleRuleSpecs(styleFiles)
     const baselines = files.map(snapshotSpec).filter(Boolean)
     const named = bodySpecNames(body)
     const unknown = [...new Set(named.filter(name => !exists.has(name)))]
-    const picked = [...new Set([...changedSpecs, ...design, ...fingerprint, ...visual, ...baselines, ...named])].filter(name => exists.has(name)).sort()
+    const picked = [...new Set([...changedSpecs, ...design, ...visual, ...geometry, ...baselines, ...named])].filter(name => exists.has(name)).sort()
     if (picked.length === 0) return result('style', 'style-only: css, <style> blocks, comments, docs, snapshots', [], [], unknown)
     const parts = [
-      design.length > 0 ? 'design scan' : fingerprint.length > 0 ? 'style fingerprint' : '',
+      design.length > 0 ? 'design scan' : '',
       visual.length > 0 ? 'visual baselines' : '',
+      geometry.length > 0 ? 'style rules' : '',
       baselines.length > 0 ? 'baseline specs' : '',
       named.length > 0 ? 'E2E-specs line' : '',
     ].filter(Boolean)
     return result('targeted', `style-only + ${parts.length > 0 ? parts.join(' + ') : 'touched specs'}`, picked, [], unknown)
   }
-  const specs = new Set([...config.smoke, ...designSpecs(files), ...catalogSpecs(files)])
+  const specs = new Set([...config.smoke, ...designSpecs(files)])
   const unmapped = []
   for (const file of files) {
     if (isDocsOnly(file)) continue
@@ -374,13 +375,12 @@ export function selectE2e({ files, body = '', config, existingSpecs, env = {}, m
     const owner = snapshotSpec(file)
     if (owner) specs.add(owner)
     const mapped = config.map.filter(rule => matchesAny(file, rule.paths))
-    // fast mode runs only the risk-area rules, plus the specs a rule keeps in `fast` (#684: visual-regression); `unmapped` still reads the whole map
-    for (const rule of mapped) for (const name of !fast || rule.risk ? rule.specs : rule.fast ?? []) specs.add(name)
+    for (const rule of mapped) for (const name of rule.specs) specs.add(name)
     // unit tests, their helpers and fixtures have no E2E spec to pick
     if (mapped.length === 0 && !UNIT_ONLY.test(file)) unmapped.push(file)
   }
   // A spec that asserts a changed label or test id is affected whatever file the change sits in (#525).
-  const text = fast ? { strings: [], failed: [] } : changedStrings(files)
+  const text = changedStrings(files)
   const byText = [...new Set(findByText(text.strings))].filter(name => exists.has(name)).sort()
   for (const name of byText) specs.add(name)
   const named = bodySpecNames(body)
@@ -389,38 +389,8 @@ export function selectE2e({ files, body = '', config, existingSpecs, env = {}, m
 
   // A deleted spec (touched but gone) or a stale map entry is dropped, never run.
   const selected = [...specs].filter(name => exists.has(name)).sort()
-  if (fast) return result('fast', 'fast mode: smoke + risk-area mapped + touched specs', selected, unmapped, unknown, [], [])
   const reason = byText.length > 0 ? 'smoke + mapped + touched specs + label/testid match' : 'smoke + mapped + touched specs'
   return result('targeted', reason, selected, unmapped, unknown, byText, text.failed)
-}
-
-/**
- * The E2E set of an `alpha` or `beta` release in `fast` mode (#693): the smoke set plus every spec of a risk-area
- * rule. A `stable` release (and `quality` mode) runs the full suite instead.
- * @param {{ smoke: string[], map: { specs: string[], risk?: boolean }[] }} config
- * @param {string[]} existingSpecs
- */
-export function fastReleaseSpecs(config, existingSpecs) {
-  const exists = new Set(existingSpecs)
-  const names = [...config.smoke, ...config.map.filter(rule => rule.risk).flatMap(rule => rule.specs)]
-  return [...new Set(names)].filter(name => exists.has(name)).sort()
-}
-
-/** Component names with a `/ui` catalog entry: the `<Name>` of every `catalog/<category>/<Name>.catalog.ts` in a checkout (kd#230). */
-export function listCataloguedComponents(root = ROOT) {
-  const names = new Set()
-  const suffix = '.catalog.ts'
-  try {
-    for (const category of readdirSync(join(root, 'catalog'), { withFileTypes: true })) {
-      if (!category.isDirectory()) continue
-      for (const file of readdirSync(join(root, 'catalog', category.name))) {
-        if (file.endsWith(suffix)) names.add(file.slice(0, -suffix.length))
-      }
-    }
-  } catch {
-    // no catalog folder in this checkout: nothing is catalogued
-  }
-  return names
 }
 
 /** Basenames of `tests/e2e/*.spec.ts` in a checkout. */
@@ -640,11 +610,10 @@ async function main() {
   const specsImportingHelper = helpers => specsImportingHelpers(helpers, sources)
   const changedStrings = changedTextStrings(parsed.baseRefName, parsed.headRefOid)
   const findByText = strings => specsMentioning(strings, sources)
-  const mode = readTestingMode(ROOT, process.env)
-  const decision = selectE2e({ ...parsed, config, existingSpecs, env: process.env, mode, isStyleOnlyVueFile, specsImportingHelper, changedStrings, specsMentioning: findByText, cataloguedComponents: () => listCataloguedComponents() })
+  const decision = selectE2e({ ...parsed, base: parsed.baseRefName, config, existingSpecs, env: process.env, isStyleOnlyVueFile, specsImportingHelper, changedStrings, specsMentioning: findByText })
   const files = decision.tier === 'full' ? [] : decision.specs.map(name => `tests/e2e/${name}${SPEC_SUFFIX}`)
   const args = decision.tier === 'skip' || decision.tier === 'style' ? [] : e2eArgs({ files, load: loadavg()[0], cpus: cpus().length })
-  console.log(JSON.stringify({ ...decision, mode, args }))
+  console.log(JSON.stringify({ ...decision, args }))
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main()

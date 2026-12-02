@@ -899,5 +899,15 @@
     "avoidEn": [],
     "status": "proposed",
     "note": "#940: the tab \"Teilaufgaben\" of the task sheet and the next step on the card. Design's draft and code comments write \"sub task\"; the UI form is one word in both languages."
+  },
+  {
+    "id": "test-data",
+    "concept": "The seeded board of Kan-do Next, the internal sprint test app, that its menu puts back (#953)",
+    "de": "Testdaten",
+    "en": "test data",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#953: only in Kan-do Next (menu \"Testdaten neu laden\"). Not the welcome page's sample board, which is \"Beispiel\" / \"sample\"."
   }
 ]

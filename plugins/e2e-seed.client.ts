@@ -61,7 +61,6 @@
  */
 
 import { LOCALE_STORAGE_KEY } from '~/utils/localeResolution'
-import { localDateKey } from '~/utils/carryOver'
 import { dayKey } from '~/utils/recapDay'
 import { buildDemoBoard } from '~/lib/demo-board'
 import { buildDemoDayEndHistory, buildDemoStatisticsHistory, buildDemoWorkSessions } from '~/lib/demo-statistics-history'
@@ -70,7 +69,7 @@ import { useSourceConnections } from '~/composables/useSourceConnections'
 import type { IntegrationSourceId } from '~/types/taskSource'
 import { isOverlayWindow } from '~/lib/overlayWindow'
 import { freshIntroHints } from '~/lib/introHints'
-import { MARKER_MODEL } from '~/lib/taskPlanning'
+import { carriedFor, localSeedTasks, seedBoardStore, seedTasksStore } from '~/lib/seedBoard'
 
 export default defineNuxtPlugin(async (nuxtApp) => {
   if (!__NOTION_STUB_ALLOWED__) return
@@ -86,21 +85,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
   if (!seed) return
 
-  // Shared task data covering all 4 columns (Offen / Jetzt / Wartet / Erledigt)
+  // Dates shared by the seeds below; the Local board itself lives in lib/seedBoard.ts (also Kan-do Next, #953)
   const now = new Date().toISOString()
   const yesterday = new Date(Date.now() - 86_400_000).toISOString()
 
-  const seedTasks = [
-    // Rich task: activity + topic set, no timebox
-    { id: 'seed-open-1', title: 'Konzept ausarbeiten', status: 0, priority: 2, activity: 'Planung', topic: 'Design', topicColorCode: '#6366f1', notes: 'Entwurf bis Ende der Woche fertigstellen.', timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: now, updatedAt: now },
-    // Timebox set, no time used yet
-    { id: 'seed-open-2', title: 'Dokumentation lesen', status: 0, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: 2700, custom: {}, createdAt: now, updatedAt: now },
-    // In progress: timebox with partial time already used (only 1 task in status 1)
-    { id: 'seed-progress-1', title: 'Review schreiben', status: 1, priority: 1, activity: 'Entwicklung', topic: 'Backend', topicColorCode: '#10b981', timeSpentSeconds: 1800, timeBoxSeconds: 3600, custom: {}, createdAt: now, updatedAt: now },
-    { id: 'seed-waiting-1', title: 'Blocker klären', status: 2, priority: 2, activity: null, topic: null, topicColorCode: null, notes: 'Warte auf Rückmeldung vom Team.', timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: now, updatedAt: now },
-    { id: 'seed-done-1', title: 'Retrospektive nachbereiten', status: 3, priority: 3, activity: 'Planung', topic: null, topicColorCode: null, timeSpentSeconds: 3600, timeBoxSeconds: 3600, completedAt: now, custom: {}, createdAt: yesterday, updatedAt: now },
-    { id: 'seed-done-2', title: 'CI Pipeline optimieren', status: 3, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 1800, timeBoxSeconds: 1800, completedAt: yesterday, custom: {}, createdAt: yesterday, updatedAt: yesterday },
-  ]
+  const seedTasks = localSeedTasks()
 
   // Day-close review board (#98). "Fertig" moves the Jetzt card back to Offen (and stops its timer if you started one).
   // "Done today" at h hours ago, but never before this local midnight: shortly after 00:00 `now - 4 h` is yesterday and the
@@ -122,7 +111,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     { id: 'dc-open-fresh', title: 'Neue Idee notieren', status: 0, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: now, updatedAt: now },
     { id: 'dc-waiting-stale', title: 'Rückmeldung vom Vermieter', status: 2, priority: 2, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: yesterday, updatedAt: yesterday },
   ]
-  const carriedFor = (days: number) => ({ firstOn: localDateKey(new Date(Date.now() - days * 86_400_000)), days, lastOn: localDateKey(), keptAtDays: null })
   const dayCloseCarryOver = {
     'dc-open-stale': carriedFor(5), // past threshold: triage block
     'dc-open-oldest': carriedFor(9), // dots at cap + triage block
@@ -153,50 +141,11 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     newDayTask({ id: 'nd-held-1', title: 'Regal für den Keller aussuchen', status: 0, notPlanned: true }),
   ]
 
-  const byStatus = (s: number, list: { id: string, status: number }[] = seedTasks) => list.filter((t) => t.status === s).map((t) => t.id)
-
-  // Tasks carry the source they live in (#326): Local tasks have no externalId, Notion tasks use their id
-  const stamp = <T extends { id: string }>(list: T[], source: 'local' | 'notion') =>
-    list.map((t) => ({ ...t, source, externalId: source === 'local' ? null : t.id }))
-
-  const tasksStoreFor = (source: 'local' | 'notion', list: { id: string, status: number }[] = seedTasks, overrides: Record<string, unknown> = {}) => ({
-    ...tasksStoreBase,
-    tasks: stamp(list, source),
-    ...overrides,
-  })
-
-  const tasksStoreBase = {
-    tasks: seedTasks,
-    isLoading: false,
-    lastSyncTimestamp: null,
-    archivedTaskIds: [],
-    deletedTaskIds: [],
-    pendingTimeUpdates: {},
-    customPropertyIndexes: {},
-    taskOperationVersions: {},
-    batchOperationInProgress: false,
-    // The stamp of the marker model (#793): without it the first load reads the seed as data from before and drops
-    // `notPlanned` from a seeded waiting task
-    markerModel: MARKER_MODEL,
-    // Carried-over cue (#99): counted through today, so reloading the same day keeps these numbers
-    carryOverByTaskId: {
-      'seed-open-1': { firstOn: localDateKey(new Date(Date.now() - 5 * 86_400_000)), days: 5, lastOn: localDateKey(), keptAtDays: null },
-      'seed-open-2': { firstOn: localDateKey(new Date(Date.now() - 2 * 86_400_000)), days: 2, lastOn: localDateKey(), keptAtDays: null },
-      'seed-waiting-1': { firstOn: localDateKey(new Date(Date.now() - 3 * 86_400_000)), days: 3, lastOn: localDateKey(), keptAtDays: null },
-    },
-    pendingDeletes: {},
-  }
-
-  const buildBoardStore = (source: 'local' | 'notion', list: { id: string, status: number }[] = seedTasks) => ({
-    boardConfig: { sources: source === 'local' ? { connected: [], default: 'local' } : { connected: ['notion'], default: 'notion' } },
-    columns: [
-      { idClassSuffix: 'open', taskStatus: 0, taskOrder: byStatus(0, list), taskPositions: {} },
-      { idClassSuffix: 'progress', taskStatus: 1, taskOrder: byStatus(1, list), taskPositions: {} },
-      { idClassSuffix: 'waiting', taskStatus: 2, taskOrder: byStatus(2, list), taskPositions: {} },
-      { idClassSuffix: 'done', taskStatus: 3, taskOrder: byStatus(3, list), taskPositions: {} },
-    ],
-    grouping: { enabled: false, key: null },
-  })
+  const tasksStoreFor = (source: 'local' | 'notion', list: { id: string, status: number }[] = seedTasks, overrides: Record<string, unknown> = {}) =>
+    seedTasksStore(source, list, overrides)
+  // The store fields without tasks; the mixed seed brings its own, already stamped
+  const tasksStoreBase = seedTasksStore('local', [])
+  const buildBoardStore = (source: 'local' | 'notion', list: { id: string, status: number }[] = seedTasks) => seedBoardStore(source, list)
 
   const stubNotionConfig = {
     config: {

@@ -91,14 +91,16 @@ Shortcut: `/prepare-release [version or scope]` in Claude Code picks the version
    ```
    After `npm run verify` the script runs the **full E2E suite** (`PORT=<free port> npm run test:e2e -- --reporter=line --retries=1`: it builds the app first and runs the specs against that production build, 5 to 6 minutes on a quiet machine (10 under heavy load), a neutral environment plus `PORT`) before it bumps or builds anything. PRs are gated by `ci.yml` (lint, typecheck, unit tests) and the tiered pre-merge hook, so this is where the whole suite is mandatory. A failure prints `Release refused: the full E2E suite failed (<n> failing)` and exits 1 with nothing committed, pushed or uploaded. A pass leaves a `<sha>.full` stamp for `HEAD` (the pre-merge hook writes the same one, so a head that already passed the full suite prints `E2E: full suite already passed for <short sha> (stamp)` and does not rerun; a merge commit is a new SHA, so a normal release after merges runs it). `--skip-verify` skips only `npm run verify` (use it only when you just ran it), `--skip-e2e` skips only the E2E step (prints `E2E: skipped (--skip-e2e)`); neither implies the other. `--dry-run` prints the E2E command (or the stamp line) right after the verify line and never runs it.
 
-**Stage and testing mode (#693).** `npm run release 0.2.0 -- --stage alpha|beta|stable` (default `alpha`) chooses the stage per release. The project's testing mode (`.claude/testing-mode`, `fast` or `quality`) decides how much runs: in `quality` every stage runs `npm run verify` and the full E2E suite as above. In `fast` an `alpha` or `beta` release runs **no tests of its own** (neither `npm run verify` nor E2E): its PRs were tested and gated by CI, and the remaining bug risk is accepted for speed. A `stable` release always runs the full suite and is refused in `fast` mode with a message naming the switch to `quality`.
+**Stage (#693).** `npm run release 0.2.0 -- --stage alpha|beta|stable` (default `alpha`) chooses the stage per release. Every stage runs `npm run verify` and the full E2E suite as above (the `fast` testing mode, which let an alpha or beta release skip them, is gone since #962).
 
 ### What the script does
 
-1. **Preflight**, one clear message per refusal: not on `main`, dirty tree, behind `origin/main`, version not plain `X.Y.Z` or not greater than the latest tag, tag already published, `gh` not authenticated, release notes missing or empty or without the matching `Stage:` line, a `stable` release in fast testing mode, signing key or password unavailable, Developer ID configured without notarization credentials or without its certificate (see [above](#developer-id-signing-and-notarization-optional)), Tauri CLI older than 2.11.5, public key still the placeholder, `npm run verify` red, the full E2E suite red or a tree left dirty by it (version files excepted).
+1. **Preflight**, one clear message per refusal: not on `main`, dirty tree, behind `origin/main`, version not plain `X.Y.Z` or not greater than the latest tag, tag already published, `gh` not authenticated, release notes missing or empty or without the matching `Stage:` line, signing key or password unavailable, Developer ID configured without notarization credentials or without its certificate (see [above](#developer-id-signing-and-notarization-optional)), Tauri CLI older than 2.11.5, public key still the placeholder, `npm run verify` red, the full E2E suite red or a tree left dirty by it (version files excepted).
 2. Bumps the version in `package.json`, `package-lock.json` (its two root `version` fields only), `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` (targeted text edits, npm never runs; `Cargo.lock` follows from the build and is committed). A unit test fails when the lock's root version differs from `package.json`: a lock left behind makes every later `npm install` rewrite it.
 3. `tauri build --no-bundle` (frontend and compile, **no credential in its environment**), then `tauri bundle` (package, sign, notarize) for Apple silicon with the key from the environment/Keychain, the only child that sees the updater key and the Apple credentials; `gh` alone gets the GitHub token, every other child (npm, git, `cargo`, `build.rs` of every crate, the post-build checks) a neutral environment ([ADR 013](adr/013-signing-notarization-and-ci-release.md)); checks that the `.app.tar.gz`, its `.sig` and the `.dmg` exist and are non-empty, and that the signature records the release version (the app runs with `requireSignedVersion`, so a bundle signed without it could never be installed; if the check fails, the preflight already refuses a Tauri CLI older than 2.11.5), **before anything is pushed**. A failing build or check lands in the same handler as the publish steps and prints how to recover.
 4. **Publishes in an atomic order:** commit `chore(release): v<version>` and push `main` → create a **draft** release on that commit → upload bundle, signature and dmg → read the asset ids back → write and upload `latest.json` (bundle URLs are API asset URLs) → verify that all four assets are `uploaded` and non-empty → only then publish the draft (`--latest`), which creates the tag. `releases/latest` ignores drafts, so installed apps never see a half-published release.
+
+**The web instance follows the release (#946).** After publishing, the script runs `scripts/web-deploy.mjs`: it reads the `Stage:` line of the notes at the tag and moves the branch `production` to the release's commit, which Workers Builds deploys to `kan-do.julius-wuestefeld.de`. Below 1.0 every `beta` and `stable` release goes live, an `alpha` does not; from 1.0 only `stable`. Any other version goes live (or back, a rollback) only by hand: `npm run web:deploy -- <X.Y.Z> --manual`; a CI release (draft published on the Releases page) needs `npm run web:deploy -- <X.Y.Z>` once after publishing. Without `--manual` it never moves production backwards; versions before 0.25 (before #946) cannot go live this way. `main` itself goes to the dev instance (`kan-do-dev.julius-wuestefeld.de`, Cloudflare Access).
 
 The bundle is ad-hoc signed unless `APPLE_SIGNING_IDENTITY` names a Developer ID certificate, in which case it is also notarized and stapled ([above](#developer-id-signing-and-notarization-optional)).
 
@@ -184,6 +186,29 @@ A repository secret is readable by any workflow a repository writer can run (a w
 - **403 with "rate limited".** GitHub's request limit; try again later.
 - **If the real update cannot parse `latest.json`** from the signed-storage redirect, stop and hand issue #225 back. The documented fallback is a manifest on a dedicated branch (ADR 009, direction B); it is a decision, not a silent switch.
 
+## Kan-do Next (internal test app)
+
+Kan-do Next (#953, epic #957) is not a release: an internal build of the `next` branch for testing sprint results, installed
+beside the real app as `~/Applications/Kan-do Next.app`. After a merge into `next` an agent runs:
+
+```bash
+npm run next:install            # detached; a macOS notification says "Next build N ready" (or the first error line)
+npm run next:install -- --dry-run [--ref <ref>]   # the plan only: fetches, builds, quits and writes nothing
+```
+
+`scripts/next-install.mjs` builds `origin/next` in its own cached worktree (`~/Library/Caches/kan-do-next`, also the Cargo
+target, the build reports `builds/<N>.md` and the logs) with `KANDO_NEXT=1` and the overlay `src-tauri/tauri.next.conf.json`.
+It stays inside the one rule above: the build child gets the release script's neutral environment (no updater key, no
+Apple credential, no token), the bundle is signed ad hoc, there are no updater artifacts, no DMG, no tag, no push and no
+GitHub release. It quits only the app with the bundle id `io.github.jaylouiz.kan-do.next` and replaces only
+`~/Applications/Kan-do Next.app`; the production app is never quit, read or replaced.
+
+The app has its own identifier, so its own data folder and Keychain service; the identifier migration never runs for it
+(`NEXT_IDENTIFIER`, `src-tauri/src/identifier_migration.rs`), and its updater is off (empty `pubkey`). It starts on the
+Local seed board; *Testdaten neu laden* in the app menu puts that board back (the previous state goes to `backups/`). Its
+data is disposable: no migration. Integrations in Next only against the Notion sandbox (`docs/testing/notion-sandbox.md`):
+it starts without any token, so connect the sandbox integration, never the real workspace.
+
 ## Where things live
 
 | What | Where |
@@ -195,3 +220,4 @@ A repository secret is readable by any workflow a repository writer can run (a w
 | Updater UI | `pages/settings/updates.vue`, `components/updates/UpdateDialog.vue`, `composables/useAppUpdater.ts` |
 | Release notes (#226) | `release-notes/`, parser `lib/releaseNotesFormat.mjs`, gate `scripts/release/notes.mjs`, app `lib/releaseNotes.ts`, `composables/useWhatsNew.ts`, `components/updates/WhatsNewDialog.vue`, `lib/updateNotes.ts` |
 | Log file | `~/Library/Logs/io.github.jaylouiz.kan-do/kan-do.log` (5 files, about 1 MB each) |
+| Kan-do Next (#953, #954) | overlay `src-tauri/tauri.next.conf.json`, icons `src-tauri/icons/next/`, web side `lib/kandoNext.ts`, `plugins/01.kando-next.client.ts`, command `scripts/next-install.mjs` + `scripts/next-install/core.mjs` |
