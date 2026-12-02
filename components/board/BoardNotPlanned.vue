@@ -382,13 +382,7 @@ async function planPanel(ids: string[], event: MouseEvent) {
 
 @media (--desktop) {
   /* Two card columns one gap apart and centred in the side (#469): the gap is the one cards have below them
-     (--task-list-gap), BoardNotPlannedGroup sets the width of the pair, the pick arrow sits in each card's corner.
-     The header's add button (#380) sits on the left edge of the two card columns, as Offen's does on its cards' */
-  .not-planned {
-    --add-row-width: calc(2 * var(--task-card-width) + var(--task-list-gap));
-    --add-row-max: none;
-  }
-
+     (--task-list-gap), BoardNotPlannedGroup sets the width of the pair, the pick arrow sits in each card's corner. */
   .not-planned__grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     column-gap: var(--task-list-gap);

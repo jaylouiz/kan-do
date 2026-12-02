@@ -280,7 +280,7 @@ for (const { name, viewport, touch } of [
     })
 
     test('#665: a long title grows the field to read it, clear of the check; the longest stays inside the card', async ({ page }) => {
-      const long = 'Quartalsabschluss vorbereiten, Belege sortieren und Rückfragen der Steuerberatung klären'
+      const long = 'Quartalsabschluss vorbereiten und Belege sortieren' // three lines in the 245 px card (#939); a longer title scrolls in the field
       await openCard(page)
       const field = title(page)
       await field.fill(long)

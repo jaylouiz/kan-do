@@ -5,7 +5,7 @@ import { pickUp } from './helpers/dnd'
 
 /**
  * Stack width (#641): a collapsed stack and an expanded stack's header follow their column down like a
- * card does (`min(var(--task-stack-width), 100%)`), instead of keeping the 18rem of a wide window. At the
+ * card does (`min(var(--task-stack-width), 100%)`), instead of keeping the full width of a wide window. At the
  * desktop app's 800px window the column is 267px and the card 187px.
  */
 

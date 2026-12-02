@@ -129,6 +129,12 @@ test.describe('the place "Alle" (#354)', () => {
     await settleAnimations(page)
   }
 
+  test('"Für heute" has its own add button beside the headline (#941, 1280)', async ({ context, page }) => {
+    await seedLocalBoard(context)
+    await gotoAll(page)
+    await expect(page.locator('#column-open .column-header')).toMatchAriaSnapshot({ name: 'for-today-add-button-1280.aria.yml' })
+  })
+
   test('empty "Alle Aufgaben": everything is planned, and how a task gets here (1280)', async ({ context, page }) => {
     await seedLocalBoard(context)
     await gotoAll(page)

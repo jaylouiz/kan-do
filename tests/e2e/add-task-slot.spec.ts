@@ -82,7 +82,7 @@ test.describe('Add slot, desktop', () => {
       await expect(placeholder).toHaveCSS('opacity', '0');
     });
 
-    test('Offen has one round soft add button in its header, aligned with the cards and centred on the title; no other column has one (#248)', async ({ page }) => {
+    test('Offen has one round soft add button in its header, beside the title and centred on its line; no other column has one (#248, #941)', async ({ page }) => {
       const add = headerAdd(page);
       await expect(add).toHaveCount(1);
       await expect(page.getByRole('button', { name: 'Aufgabe hinzufügen' })).toHaveCount(1);
@@ -94,11 +94,10 @@ test.describe('Add slot, desktop', () => {
       // Round: the theme's `rounded-full` computes to a huge radius (calc(infinity * 1px)), not a literal 9999px
       expect(await add.evaluate((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius))).toBeGreaterThanOrEqual(9999);
       await expect(add).not.toHaveCSS('background-color', TRANSPARENT);
-      // The cards' left edge (#264), and the centre of the title line
-      expect(Math.abs(button.x - card.x)).toBeLessThanOrEqual(1);
+      // Right beside the headline, 12 px from its last letter (#941), on the centre of the title line
+      expect(Math.abs(button.x - (title.x + title.width) - 12)).toBeLessThanOrEqual(1);
       expect(Math.abs(button.y + button.height / 2 - (title.y + title.height / 2))).toBeLessThanOrEqual(1);
-      // Never over the title, which stays centred on the cards like the other columns' titles
-      expect(button.x + button.width).toBeLessThanOrEqual(title.x);
+      // The title stays centred on the cards like the other columns' titles
       expect(Math.abs(title.x + title.width / 2 - (card.x + card.width / 2))).toBeLessThanOrEqual(1);
       await expect(page.locator('#column-progress, #column-waiting, #column-done').getByRole('button', { name: 'Aufgabe hinzufügen' })).toHaveCount(0);
     });
@@ -450,7 +449,7 @@ test.describe('Add slot, desktop', () => {
 test.describe('Add slot, 390px', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('Offen: no sticky bar; the round header button (44px, cards\' left edge) shows the draft at the top (#248)', async ({ context, page }) => {
+  test('Offen: no sticky bar; the round header button (44px, beside the title) shows the draft at the top (#248)', async ({ context, page }) => {
     await seedLocalBoard(context, EMPTY_JETZT);
     await page.goto('/tasks');
     await showColumnPage(page, 0);
@@ -466,9 +465,8 @@ test.describe('Add slot, 390px', () => {
     const cardBefore = await box(firstCard);
     expect(Math.round(button.width)).toBe(44);
     expect(Math.round(button.height)).toBe(44);
-    expect(Math.abs(button.x - cardBefore.x)).toBeLessThanOrEqual(1);
     const title = await box(offen(page).locator('h2'));
-    expect(button.x + button.width).toBeLessThanOrEqual(title.x);
+    expect(Math.abs(button.x - (title.x + title.width) - 12)).toBeLessThanOrEqual(1); // right beside the headline (#941)
     expect(Math.abs(title.x + title.width / 2 - (cardBefore.x + cardBefore.width / 2))).toBeLessThanOrEqual(1);
     // No hover on the phone layout: no tooltip even on focus (#264)
     await add.focus();
