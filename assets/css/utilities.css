@@ -44,10 +44,10 @@
     padding-right: 0 !important;
   }
   /* A full-window stage (day recap, day close; #965): its fixed photo ends at the gutter's left edge and left a page-coloured
-     strip. Nothing scrolls under it (the board is inert), so the gutter goes while it is mounted. Desktop layouts only: the phone
+     strip. Nothing scrolls under it (the board is inert), so the gutter goes while it is shown (`useStageMarker` sets `data-stage` on <html>). Desktop layouts only: the phone
      board is sized from the layout width, so dropping the gutter there would move it when the stage leaves (and phones have overlay bars). */
   @media (--desktop) {
-    html.kando-classic-scrollbar:has(.recap-stage) {
+    html.kando-classic-scrollbar[data-stage] {
       scrollbar-gutter: auto;
     }
   }
