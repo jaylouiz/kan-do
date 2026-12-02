@@ -104,7 +104,6 @@ import DayCloseTopics from '~/components/board/DayCloseTopics.vue'
 import { useDayClose, useDayCloseData } from '~/composables/useDayClose'
 import { dayCloseBlocked, useDayCloseAction } from '~/composables/useDayCloseAction'
 import { useLocaleFormat } from '~/composables/useLocaleFormat'
-import { useStageMarker } from '~/composables/useStageMarker'
 import { cssTimeMs } from '~/lib/cssTime'
 import { timeBoxGroups, topicRows } from '~/utils/dayClose'
 
@@ -122,7 +121,6 @@ const photoLoaded = ref(false)
 /** The curtain is running: the stage was left (dismissed or closed) and stays until the photo is off. */
 const closing = ref(false)
 const shown = computed(() => isOpen.value || closing.value)
-useStageMarker(shown)
 /** The photo has come down (#580): set two frames after the stage mounted, so the first frame is the covered one and the entry is a transition (a leave mid-drop retargets from where the photo is). */
 const entered = ref(false)
 /** The halo of the focused button waits for the first key or press (#612, recap-stage.css). */

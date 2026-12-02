@@ -129,7 +129,6 @@ import { armLift, boardPlaceLocation } from '~/lib/boardPlace'
 import { cssTimeMs } from '~/lib/cssTime'
 import { useLocaleFormat } from '~/composables/useLocaleFormat'
 import { useIsDesktop } from '~/composables/useIsDesktop'
-import { useStageMarker } from '~/composables/useStageMarker'
 import { dayMonthName } from '~/utils/recapDay'
 import { weekdayName } from '~/utils/doneDayLabel'
 
@@ -199,7 +198,6 @@ const closing = ref(false)
 /** "Neuen Tag planen" waits for the board to stand on "Alle" before the curtain starts (#490) */
 const planning = ref(false)
 const shown = computed(() => (isOpen.value || closing.value) && !!snapshot.value)
-useStageMarker(shown)
 // The app bar's veil steps back while the stage exists, the curtain included (recap-stage.css). An attribute on <html>
 // instead of `html:has(.recap-stage)`, which restyles the whole page on every change below it (#275).
 const markStage = (on: boolean) => {
