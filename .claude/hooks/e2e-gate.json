@@ -356,7 +356,8 @@
         "components/nav/AppNav.vue",
         "components/board/Board.vue",
         "composables/useBoardFocus.ts",
-        "composables/useDayClose*"
+        "composables/useDayClose*",
+        "composables/useStageMarker.ts"
       ],
       "specs": [
         "scrollbar-gutter",
