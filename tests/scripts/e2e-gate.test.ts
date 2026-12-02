@@ -378,6 +378,13 @@ describe('selectE2e', () => {
     }
   })
 
+  // #399: PR 397 added the navigation wait bar to app.vue; its gate missed scrollbar-shift, which reads the bar as a moved element
+  it('runs the layout-shift spec for the navigation wait bar files', () => {
+    for (const file of ['app.vue', 'plugins/route-preload.client.ts']) {
+      expect(select({ files: [file] }).specs, file).toEqual(expect.arrayContaining(['scrollbar-shift', 'route-preload', 'statistics-page']))
+    }
+  })
+
   // #962: the fast testing mode is gone; the old environment override changes nothing
   it('ignores a leftover KANDO_TESTING_MODE=fast', () => {
     const file = 'utils/middleEllipsis.ts'

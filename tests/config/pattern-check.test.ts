@@ -156,6 +156,9 @@ describe('wf_pr_body_check Pattern gate (#586)', () => {
     expect(check(ui, 'Sprint: next\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toContain('Design review')
     expect(check(ui, 'Sprint: next\nE2E-specs: smoke\n## Design review\nok\n')).toContain("no 'Pattern:' line")
     expect(check(ui, 'Sprint: next\nPattern: none (copy fix)\n')).toContain('E2E-specs')
+    // only a line-leading `Sprint: next` reads the diff against origin/next; anything else against origin/main
+    expect(check(ui, 'Sprint: next week\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toContain('Design review')
+    expect(check(ui, 'See Sprint: next\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toContain('Design review')
   })
 
   it('skips the extra checks when git cannot say what the diff touches', () => {
