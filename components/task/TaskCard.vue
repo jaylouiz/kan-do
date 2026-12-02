@@ -39,7 +39,7 @@
 - Provides drag-and-drop styling; the running Jetzt card takes the swap state (`task--swap-target`, dnd.css) while a card hovers it (#162)
 - `readonly` (#422): the card of a trash entry. Same face, but no task id on the DOM (board selectors never match it), no
   open gesture and no pointer cursor; a card that came back from an undo plays its grow-back (`task--returning`)
-- Phone size (#274): 308 x 140 px at 390px (desktop 230 x 132, #939), the desktop ratio scaled about 10 %; set by the phone block of `--task-card-max-width` / `--task-card-height` in board.css, type unchanged (already the larger phone step, #220)
+- Phone size (#274): 308 x 140 px at 390px (desktop 245 x 132, #939), the desktop ratio scaled about 10 %; set by the phone block of `--task-card-max-width` / `--task-card-height` in board.css, type unchanged (already the larger phone step, #220)
 - Status badge (#797, `statusBadge`): a card shown outside the column of its status says which status it keeps, as a neutral
   badge at the end of the footer ("Jetzt", "Wartet", the column names): the Jetzt and Wartet cards in "Für heute" on the place
   "Alle", and a waiting task off today under "Alle Aufgaben". Such a Jetzt card is the standard card (no Jetzt bar, no
