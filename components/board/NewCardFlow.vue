@@ -2,7 +2,7 @@
 @component NewCardFlow
 @kind block
 @category input
-@description Guided in-card adding of a task in Offen (#649) and, on the place "Alle", under "Alle Aufgaben" (#567, the task is made not planned, #367): the add slot's box becomes a card that takes the title, stores the task when the title is confirmed (#758), then asks Thema and Aktivität (a combobox each), Timebox (pills) and Notiz one after another, each answer an edit of the stored task. No sheet, no route change.
+@description Guided in-card adding of a task in Offen (#649) and, on the place "Alle", under "Alle Aufgaben" (#567, the task is made not planned, #367) and in "Für heute" (#941, `planned`: the task is planned): the add slot's box becomes a card that takes the title, stores the task when the title is confirmed (#758), then asks Thema and Aktivität (a combobox each), Timebox (pills) and Notiz one after another, each answer an edit of the stored task. No sheet, no route change.
 @usage Mounted by AddTaskSlot (Offen; on "Alle" the slot at the top of BoardNotPlanned) in place of the sheet; emits `saved` with the new task's id, or `cancel`
 @avoid Only in-card adding to Offen or "Alle Aufgaben"; add-and-start in Jetzt, editing and source fields use the sheet's TaskForm.
 @responsibility
@@ -298,6 +298,8 @@ const props = defineProps<{
   initialTitle?: string;
   /** A drag is running: the card keeps its box (hidden by the slot), nothing is cancelled, and it takes the focus back after */
   suspended?: boolean;
+  /** Planned even on the place "Alle" (#941: the "Für heute" column's card) */
+  planned?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -763,8 +765,8 @@ function draftFields(): Partial<Task> {
     notes: notes.value.trim() || null,
     timeBoxSeconds: fields.value.timebox && minutes.value ? minutes.value * 60 : null,
     isUnplanned: false,
-    // On the place "Alle" the saved card goes to "Alle Aufgaben" (#367)
-    ...(newTaskStartsNotPlanned() ? { notPlanned: true as const } : {}),
+    // On the place "Alle" the saved card goes to "Alle Aufgaben" (#367), except the planned "Für heute" card (#941)
+    ...(!props.planned && newTaskStartsNotPlanned() ? { notPlanned: true as const } : {}),
   };
 }
 

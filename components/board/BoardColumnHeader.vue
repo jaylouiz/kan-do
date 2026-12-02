@@ -13,32 +13,29 @@
 - Offen's title fade (#375, `titleFadeKey`): the column is headed "Für heute" on the place "Alle" and "Offen" on "Heute". When the place changes, the old title fades out over the new
   one, which fades in, for the length and on the curve of the board's sideways move (`--place-move` 400 ms, `--place-ease`, board.css): one clock for strip, app-bar chip and title. A second
   change mid-fade continues from the opacity the titles stand at. The outgoing title is `aria-hidden` and in the DOM only meanwhile. Reduced motion (`--place-move: 0ms`): no fade, the title just changes
-- Offen (`showAdd`, #248, moved left #264; on the place "Alle" "Alle Aufgaben" has it instead, #380: the task it makes lands there): a round soft icon-only add button at the start of the card-width track (the
-  cards' left edge), vertically centred on the title line; the title stays centred exactly like the other columns' (the
-  button is out of the flow, so it never moves the title). A tooltip names it on hover and focus (UTooltip, off on the
+- `showAdd` (#248, beside the title #941): a round soft icon-only add button hanging right of the headline, 0.75 rem from its last letter, vertically centred on the title line. It is out of the flow, so the title stays centred exactly like the other columns'. Offen has it on "Heute" and on "Alle" ("Für heute", the task lands planned); "Alle Aufgaben" has its own (a not-planned task, #380). A tooltip names it on hover and focus (UTooltip, off on the
   phone layout like AppNav's: no hover there, and a tap focuses the button). Click, Enter or Space emits `add`; while a draft is open (`addDisabled`) the button stays in place but is
   disabled, so the header never shifts. `addButtonEl()` lets the column return focus after a cancel. Same look as the
   stack header's close button (ghost UButton, `--fill-on-canvas` fill by CSS, 32px, 44px on touch)
 - `addAway` (#609): the button fades out for `--duration-base` (200 ms) and (`opacity-0`, the transition is the button's own) and is `inert` (out of the tab order, the pointer and the reader's tree), keeping its box, so the title never shifts and the fade back in is the same. "Alle Aufgaben" sets it while its empty note offers "Aufgabe erstellen"; none under reduced motion
-- `--title-clear` (#836, #816): a host sets it to the add button's right edge plus 16 px of air. Two empty flex items stand beside the title, equal while it is unset (the title stays centred), and the left one never gets narrower than it, so on a narrow phone the title moves right by the missing amount only, whatever font renders
 - `titleSuffix` (#660): Wartet's "?" while the column is empty. A zero-width inline-block after the word, so the title box and its centring never change when it comes or goes; the heading's `aria-label` keeps the name "Wartet?"
 -->
 <template>
   <div
     :class="['column-header', { 'waiting-header': isWaiting, empty: isEmpty }]"
-    class="relative flex items-center justify-center before:min-w-(--title-clear) before:flex-1 before:basis-0 before:content-[''] after:flex-1 after:basis-0 after:content-['']"
+    class="relative flex items-center justify-center"
   >
-    <h2
-      class="font-display"
-      :aria-label="titleSuffix ? title + titleSuffix : undefined"
-      :class="{ 'column-header__marked': marker !== undefined, 'column-header__marked--hidden': marker === 'hidden', 'column-header__fading': outgoingTitle !== null }"
-    >
-      <span ref="titleEl">{{ title }}<span v-if="titleSuffix" class="inline-block w-0" aria-hidden="true">{{ titleSuffix }}</span></span>
-      <!-- The title of the place just left, fading out over the new one (#375); never read: the heading has one name -->
-      <span v-if="outgoingTitle !== null" ref="outgoingEl" class="column-header__outgoing" aria-hidden="true">{{ outgoingTitle }}</span>
-    </h2>
-    <div v-if="showAdd" class="column-header__track">
-      <div class="column-header__add-row">
+    <div class="column-header__title">
+      <h2
+        class="font-display"
+        :aria-label="titleSuffix ? title + titleSuffix : undefined"
+        :class="{ 'column-header__marked': marker !== undefined, 'column-header__marked--hidden': marker === 'hidden', 'column-header__fading': outgoingTitle !== null }"
+      >
+        <span ref="titleEl">{{ title }}<span v-if="titleSuffix" class="inline-block w-0" aria-hidden="true">{{ titleSuffix }}</span></span>
+        <!-- The title of the place just left, fading out over the new one (#375); never read: the heading has one name -->
+        <span v-if="outgoingTitle !== null" ref="outgoingEl" class="column-header__outgoing" aria-hidden="true">{{ outgoingTitle }}</span>
+      </h2>
+      <div v-if="showAdd" class="column-header__add-row">
         <UTooltip :open="tipOpen" :text="t('board.addTask')" :disabled="isPhone" @update:open="onTipOpen">
           <UButton
             ref="addButton"
@@ -265,24 +262,18 @@ const isWaiting = computed(() => props.status === TaskStatus.Waiting);
     margin-top: 2.5rem;
   }
 
-  /* Add button (Offen, #248). The track mirrors the task list's side padding (board.css, BoardColumn: px-3, md:px-10) and
-     the card box inside it, so the button's left edge is the cards' left edge. Out of the flow: the title stays centred
-     in the header whatever the button does. Pointer events pass through everything but the button. */
-  .column-header__track {
-    position: absolute;
-    inset: 0 0.75rem;
-    pointer-events: none;
+  /* Add button (#248, beside the title #941). The title box is the positioning parent: the row hangs 0.75rem right of its
+     last letter, out of the flow, so the title stays centred in the header whatever the button does. */
+  .column-header__title {
+    position: relative;
   }
 
   .column-header__add-row {
+    position: absolute;
+    left: calc(100% + 0.75rem);
+    top: 1.75rem; /* the h2's margin-top */
     display: flex;
     align-items: center;
-    justify-content: flex-start;
-    /* A host with a wider card area ("Alle Aufgaben": two card columns, #380; on a phone the whole header, so the button clears the centred headline, #816) sets --add-row-width and --add-row-max */
-    width: min(var(--add-row-width, var(--task-card-width)), 100%);
-    max-width: var(--add-row-max, var(--task-card-max-width));
-    margin-inline: auto;
-    margin-top: 1.75rem; /* the h2's margin-top */
     height: calc(var(--text-display) * var(--lh-tight)); /* the h2's line box: the button centres on the title line */
   }
 
@@ -295,12 +286,6 @@ const isWaiting = computed(() => props.status === TaskStatus.Waiting);
   /* Disabled while a draft is open (DESIGN.md "Disabled"): the dimmed look, no hover answer, and the cursor says so */
   .column-header__add:disabled {
     cursor: not-allowed;
-  }
-
-  @media (--desktop) {
-    .column-header__track {
-      inset-inline: 2.5rem;
-    }
   }
 
   @media (--phone) {
