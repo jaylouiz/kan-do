@@ -42,6 +42,17 @@ const fillShare = async (target: Locator) =>
     return fill.width / el.getBoundingClientRect().width
   })
 
+/**
+ * The share a Jetzt bar's fill may not undercut: the fill keeps a floor of 2.5rem (plus the source hint's width, none on a
+ * Local board) so the clock always sits on it (#450), so on the 245 px card of #939 (a bar of about 221 px) the last 15 % is
+ * the floor, not 15 %. The computed `min-width` is a `min()` expression, so the floor is derived from the rem here.
+ */
+const fillFloorShare = async (target: Locator) =>
+  target.evaluate((el) => {
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize)
+    return (2.5 * rem) / el.getBoundingClientRect().width
+  })
+
 async function drag(page: Page, id: string, to: 'open' | 'progress' | 'waiting' | 'done') {
   await pickUp(page, page.locator(`.task-wrapper[data-task-id="${id}"]`).first())
   await hover(page, column(page, to))
@@ -172,7 +183,8 @@ test.describe('timebox progress chip (#388)', () => {
       const jetzt = chip(page, JETZT_ID)
       await expect(jetzt).toHaveClass(new RegExp(`chip--${tone}`))
       await expect(jetzt).toHaveAttribute('aria-valuenow', value)
-      await expect.poll(async () => Math.abs((await fillShare(jetzt)) - left), { timeout: 5000 }).toBeLessThan(0.02)
+      // the share that is left, but never under the fill's floor (#939: 15 % of the narrower bar is below it)
+      await expect.poll(async () => Math.abs((await fillShare(jetzt)) - Math.max(left, await fillFloorShare(jetzt))), { timeout: 5000 }).toBeLessThan(0.02)
       // Everything else is grey: only the Jetzt card is coloured
       await expect(page.locator(`${CHIP}.chip--primary, ${CHIP}.chip--warning`)).toHaveCount(1)
     })
