@@ -13,7 +13,7 @@ const root = join(__dirname, '../..')
 const unionPaths = readFileSync(join(root, '.gitattributes'), 'utf8')
   .split('\n')
   .filter((l) => l.trim() && !l.startsWith('#') && /\bmerge=union\b/.test(l))
-  .map((l) => l.split(/\s+/)[0])
+  .map((l) => l.split(/\s+/)[0] as string)
 
 const dirs: string[] = []
 afterEach(() => {
