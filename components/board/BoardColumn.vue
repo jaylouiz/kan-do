@@ -153,6 +153,7 @@
         :show-button="false"
         :hidden="props.isDragging"
         :in-card="true"
+        :planned="true"
         :focus-fallback="addFocusFallback"
       />
       <!-- One flat list of items: ungrouped cards, then (grouped) a collapsed stack or the cards of an
@@ -580,10 +581,6 @@ const featureFlags = useFeatureFlags();
  */
 const showAddSlot = computed(() => isOpenColumn.value && !props.staticMode);
 
-/**
- * The header's round add button: the flag gates it, not a draft opened another way. Not on the place "Alle" (#380):
- * a task made there is not planned and lands under "Alle Aufgaben", so that side's header has the button.
- */
 /** The marker stroke (#469, one per view): Jetzt on "Heute", and Offen, headed "Für heute", on "Alle" (hidden on "Heute", where it fades with the move) */
 const headerMarker = computed<'shown' | 'hidden' | undefined>(() => {
   if (props.taskStatus === TaskStatus.Progress) return 'shown'
@@ -591,7 +588,11 @@ const headerMarker = computed<'shown' | 'hidden' | undefined>(() => {
   return undefined
 })
 
-const showAddButton = computed(() => showAddSlot.value && featureFlags.openColumnAddButton && place.value !== 'all' && !showEmptyHint.value);
+/**
+ * The header's round add button: the flag gates it, not a draft opened another way. On "Alle" too (#941): the card
+ * it opens makes a planned task for this column, while "Alle Aufgaben" has its own button for a not-planned one (#380).
+ */
+const showAddButton = computed(() => showAddSlot.value && featureFlags.openColumnAddButton && !showEmptyHint.value);
 
 /** The connected app's name for the empty state's line (#853); null on a board without a connection. */
 const emptySource = computed(() => {
