@@ -4,8 +4,9 @@
  * page. The confirmation is asked in place (`DataResetSection` on Einstellungen -> Daten & Speicher, like the trash's
  * "Papierkorb leeren"); the command palette goes there with the question open. This holds the state and does the work.
  * @responsibility
- * - Desktop: flush pending edits, then `importApply` of an empty envelope (Rust keeps the mandatory `pre-restore`
- *   backup first and aborts without erasing when it fails), freeze writes, then delete every Keychain entry
+ * - Desktop: flush pending edits, freeze writes, then `importApply` of an empty envelope (Rust keeps the mandatory
+ *   `pre-restore` backup first and aborts without erasing when it fails; a failed replace unfreezes again), then
+ *   delete every Keychain entry
  * - Web: freeze writes, remove every persisted key (tokens included) with the rollback of `commitReplace`
  * - Reload onto `/welcome`, only when nothing is left behind; a failed Keychain deletion keeps the question open
  *   (the secrets bootstrap would put a lingering token back into the stores and skip the welcome flow). Closing it
@@ -67,13 +68,16 @@ async function resetDesktop(): Promise<void> {
     const backend = getDataBackend()
     if (!backend) throw new DataError('unavailable')
     await backend.flush().catch(() => undefined)
+    // Frozen before the replace: a store write landing while Rust backs up and swaps the file (a running Jetzt timer, a
+    // debounced save) would otherwise put old state back into the empty file. A failed replace lifts it again.
+    freezeWrites()
     try {
       applyDataStatus(await backend.importApply(emptyEnvelopeText(dataState.deviceId, appVersion())))
     } catch (error) {
+      unfreezeWrites()
       throw new ResetError({ kind: toDataError(error).kind === 'backup_failed' ? 'backup' : 'write' })
     }
     // Replaced: from here on nothing of the old state may be written or pushed again
-    freezeWrites()
     dataReplaced = true
     if (typeof localStorage !== 'undefined') clearWebviewCopy(localStorage)
   }
