@@ -44,7 +44,7 @@ async function openBoard(page: Page, context: Parameters<typeof seedLocalBoard>[
 
 for (const [label, viewportWidth, cardWidth] of [
   ['800px desktop app window', 800, 187],
-  ['1280px desktop', 1280, 288],
+  ["1280px desktop", 1280, 230],
   ['390px mobile', 390, 308],
 ] as const) {
   test(`a collapsed stack is as wide as a plain card in its column, ${label} (#641)`, async ({ page, context }) => {

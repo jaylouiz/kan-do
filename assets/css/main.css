@@ -204,9 +204,9 @@
 
     /* --- Task Card: Dimensions & Layout --- */
     --task-card-height: 8.25rem; /* Fixed height for consistent card sizing (matches TaskCard min/max) */
-    --task-card-max-width: 20rem; /* 320px - prevents cards from becoming too wide */
+    --task-card-max-width: 16rem; /* 256px - prevents cards from becoming too wide (#939: 20 % narrower than 20rem) */
     --board-column-max: 27rem; /* widest desktop column track (#122); 3 × 27rem = 1296px, so a 1280px viewport stays fluid and unchanged */
-    --task-card-width: 18rem; /* Absolute width ensures consistency across flex, grid, and overlay contexts */
+    --task-card-width: 14.4rem; /* 230px, 20 % narrower than 18rem (#939); absolute width ensures consistency across flex, grid, and overlay contexts */
     --task-stack-max-width: var(--task-card-max-width);
     --task-stack-width: var(--task-card-width);
     --task-note-height: 3rem; /* collapsed Yesterday note and the deleted-card gap (#57, #293): 48px, a 36px button with 6px around it; 56px under 768px (the 44px button keeps 6px) */
