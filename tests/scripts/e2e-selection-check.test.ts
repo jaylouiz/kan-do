@@ -10,11 +10,11 @@ const tmp = mkdtempSync(join(tmpdir(), 'e2e-selection-'))
 afterAll(() => rmSync(tmp, { recursive: true, force: true }))
 
 /** Runs the check in the real checkout with a given list of changed files; `null` = passed. */
-function check(files: string[], body: string): string | null {
+function check(files: string[], body: string, base?: string): string | null {
   const bodyFile = join(tmp, 'body.md')
   writeFileSync(bodyFile, body)
   try {
-    execFileSync('bash', ['-c', `source .claude/issue-workflow.sh; wf_e2e_selection_check "${bodyFile}" "$FILES"`], { cwd: root, stdio: 'pipe', env: { ...process.env, FILES: files.join('\n') } })
+    execFileSync('bash', ['-c', `source .claude/issue-workflow.sh; wf_e2e_selection_check "${bodyFile}" "$FILES" ${base ?? ''}`], { cwd: root, stdio: 'pipe', env: { ...process.env, FILES: files.join('\n') } })
     return null
   } catch (err) {
     return String((err as { stdout: Buffer }).stdout)
@@ -41,6 +41,13 @@ describe('wf_e2e_selection_check (#699)', () => {
 
   it('passes a docs-only diff, which selects nothing', () => {
     expect(check(['docs/a.md'], 'E2E-specs: smoke\n')).toBeNull()
+  })
+
+  // #955: a sprint PR into next needs the sprint tier's specs only; the same diff into main still needs its whole list
+  it('asks a PR into next for the sprint tier, and the same diff into main for the targeted list', () => {
+    expect(check(files, 'E2E-specs: smoke\n', 'next')).toBeNull()
+    expect(check(files, 'E2E-specs: none\n', 'next')).toContain('smoke')
+    expect(check(files, 'E2E-specs: smoke\n', 'main')).toContain('scrollbar-shift')
   })
 })
 
