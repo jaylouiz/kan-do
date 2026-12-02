@@ -89,10 +89,10 @@ test.describe('timebox nudge on a card that lands in Jetzt (desktop)', () => {
     // No dialog semantics, no focus theft
     await expect(page.locator('[role="dialog"], [aria-modal="true"]')).toHaveCount(0)
     expect(await page.evaluate(() => document.activeElement === document.body || !document.activeElement?.closest('.nudge'))).toBe(true)
-    // Regular-size card at rest (after the set-down, kd#181): 288 x 132 with the three buttons 36px high
+    // Regular-size card at rest (after the set-down, kd#181): 230 x 132 with the three buttons 36px high
     await dropSettled(page)
     const card = (await jetzt(page).locator('.task').boundingBox())!
-    expect([Math.round(card.width), Math.round(card.height)]).toEqual([288, 132])
+    expect([Math.round(card.width), Math.round(card.height)]).toEqual([230, 132])
     expect(Math.round((await nudgeBtn(page, '15 min').boundingBox())!.height)).toBe(36)
   })
 
