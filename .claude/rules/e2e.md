@@ -35,7 +35,7 @@ Prefer extending a mapped spec over a new file (a new file needs its `map` entry
 
 ## Seed modes
 
-`?seed=<mode>` (`npm run dev`, `/tasks?seed=local`; `notion` and `mixed` need `npm run dev:e2e`): every mode and option is listed in the header of `plugins/e2e-seed.client.ts`. E2E helpers: `seedLocalBoard`, `seedNotionBoard`, `seedMixedBoard`, `seedNewDayBoard` (with `newDayBackTasks()`). `demo` is for trying the app, never an E2E fixture. After a Playwright upgrade: `npx playwright install chromium`.
+`?seed=<mode>` (`npm run dev`, `/tasks?seed=local`; `notion` and `mixed` need `npm run dev:e2e`): every mode and option is listed in the header of `plugins/e2e-seed.client.ts`. E2E helpers: `seedLocalBoard`, `seedNotionBoard`, `seedMixedBoard`, `seedNewDayBoard` (with `newDayBackTasks()`). The Local seed has no not-planned tasks: `seedNewDayBoard` has (`nd-held-1`). `demo` is for trying the app, never an E2E fixture. After a Playwright upgrade: `npx playwright install chromium`.
 
 ## E2E server
 
