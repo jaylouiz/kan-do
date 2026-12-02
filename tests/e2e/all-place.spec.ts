@@ -455,6 +455,23 @@ test.describe('The place "Alle" (#354), desktop', () => {
     await expect(notPlanned(page).getByText('Für heute gemacht')).toHaveCount(0)
   })
 
+  test('#968: at the 800 px window minimum the add buttons keep a 16 px gutter to the window edge and never touch their headline', async ({ context, page }) => {
+    await page.setViewportSize({ width: 800, height: 800 })
+    await seedLocalBoard(context, BOARD, {}, undefined, { once: true })
+    await gotoAll(page)
+    for (const [column, button] of [['#column-not-planned', 'not-planned-add'], ['#column-open', 'add-task-header-button']] as const) {
+      const header = page.locator(`${column} .column-header`)
+      const letters = await header.locator('h2 > span').first().evaluate((el) => {
+        const r = document.createRange(); r.selectNodeContents(el.firstChild!)
+        return r.getBoundingClientRect().right
+      })
+      const box = (await header.getByTestId(button).boundingBox())!
+      expect(box.x + box.width).toBeLessThanOrEqual(800 - 16)
+      expect(box.x - letters).toBeGreaterThanOrEqual(4)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(800)
+  })
+
   test('#758: a task confirmed in the card on "Alle" is stored at once, shows once while the card asks, and is under "Alle Aufgaben" after a reload', async ({ context, page }) => {
     await seedLocalBoard(context, BOARD, {}, undefined, { once: true })
     await gotoAll(page)

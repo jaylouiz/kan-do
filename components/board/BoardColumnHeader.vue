@@ -13,7 +13,7 @@
 - Offen's title fade (#375, `titleFadeKey`): the column is headed "Für heute" on the place "Alle" and "Offen" on "Heute". When the place changes, the old title fades out over the new
   one, which fades in, for the length and on the curve of the board's sideways move (`--place-move` 400 ms, `--place-ease`, board.css): one clock for strip, app-bar chip and title. A second
   change mid-fade continues from the opacity the titles stand at. The outgoing title is `aria-hidden` and in the DOM only meanwhile. Reduced motion (`--place-move: 0ms`): no fade, the title just changes
-- `showAdd` (#248, beside the title #941): a round soft icon-only add button hanging right of the headline, 0.75 rem from its last letter, vertically centred on the title line. It is out of the flow, so the title stays centred exactly like the other columns'. Offen has it on "Heute" and on "Alle" ("Für heute", the task lands planned); "Alle Aufgaben" has its own (a not-planned task, #380). A tooltip names it on hover and focus (UTooltip, off on the
+- `showAdd` (#248, beside the title #941): a round soft icon-only add button hanging right of the headline, 0.75 rem from its last letter, vertically centred on the title line. At narrow windows the gap gives way (#968, container query on the header: down to 0.25 rem, a marked headline -0.25 rem as its stroke padding is air) so the button keeps a 16 px gutter to the window edge at 800 px. It is out of the flow, so the title stays centred exactly like the other columns'. Offen has it on "Heute" and on "Alle" ("Für heute", the task lands planned); "Alle Aufgaben" has its own (a not-planned task, #380). A tooltip names it on hover and focus (UTooltip, off on the
   phone layout like AppNav's: no hover there, and a tap focuses the button). Click, Enter or Space emits `add`; while a draft is open (`addDisabled`) the button stays in place but is
   disabled, so the header never shifts. `addButtonEl()` lets the column return focus after a cancel. Same look as the
   stack header's close button (ghost UButton, `--fill-on-canvas` fill by CSS, 32px, 44px on touch)
@@ -22,8 +22,8 @@
 -->
 <template>
   <div
-    :class="['column-header', { 'waiting-header': isWaiting, empty: isEmpty }]"
-    class="relative flex items-center justify-center"
+    :class="['column-header', { 'waiting-header': isWaiting, empty: isEmpty, '[--add-gap-floor:-0.25rem]': marker !== undefined }]"
+    class="relative flex items-center justify-center [container-type:inline-size]"
   >
     <div class="column-header__title">
       <h2
@@ -35,7 +35,7 @@
         <!-- The title of the place just left, fading out over the new one (#375); never read: the heading has one name -->
         <span v-if="outgoingTitle !== null" ref="outgoingEl" class="column-header__outgoing" aria-hidden="true">{{ outgoingTitle }}</span>
       </h2>
-      <div v-if="showAdd" class="column-header__add-row">
+      <div v-if="showAdd" class="column-header__add-row ml-[clamp(var(--add-gap-floor,0.25rem),calc((100cqw_-_100%)/2_-_3rem),0.75rem)]">
         <UTooltip :open="tipOpen" :text="t('board.addTask')" :disabled="isPhone" @update:open="onTipOpen">
           <UButton
             ref="addButton"
@@ -270,7 +270,7 @@ const isWaiting = computed(() => props.status === TaskStatus.Waiting);
 
   .column-header__add-row {
     position: absolute;
-    left: calc(100% + 0.75rem);
+    left: 100%;
     top: 1.75rem; /* the h2's margin-top */
     display: flex;
     align-items: center;
