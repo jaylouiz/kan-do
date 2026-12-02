@@ -114,6 +114,32 @@ describe('useFeedback: relay route', () => {
       }
     })
 
+    it('changing what is sent after the tick voids it: nothing is sent until it is ticked again, with a new instant', async () => {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date('2026-12-03T10:00:00Z'))
+        const feedback = useFeedback()
+        await fill(feedback)
+        expect(feedback.consentGiven.value).toBe(true)
+        // a toggle of the review step, or a log tail that loads late, changes the body after the tick
+        feedback.draft.include.version = false
+        expect(feedback.consentGiven.value).toBe(false)
+        await feedback.sendViaRelay()
+        expect(sendToRelayMock).not.toHaveBeenCalled()
+        // toggling back restores exactly the ticked content
+        feedback.draft.include.version = true
+        expect(feedback.consentGiven.value).toBe(true)
+        feedback.draft.include.environment = false
+        vi.setSystemTime(new Date('2026-12-03T10:05:00Z'))
+        feedback.setConsent(true)
+        await feedback.sendViaRelay()
+        expect(sendToRelayMock.mock.calls[0]![1].consent.givenAt).toBe('2026-12-03T10:05:00.000Z')
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
     it('a failed send keeps the tick and the retry carries the same proof', async () => {
       sendToRelayMock.mockResolvedValueOnce('offline')
       const feedback = useFeedback()

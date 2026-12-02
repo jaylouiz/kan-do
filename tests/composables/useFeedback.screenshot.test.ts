@@ -225,6 +225,7 @@ describe('useFeedback screenshot', () => {
       expect(fetchMock).not.toHaveBeenCalled()
 
       big.draft.include.screenshot = false
+      big.setConsent(true) // the content changed: the tick has to be given again (#943)
       await big.sendViaRelay()
       expect(fetchMock).toHaveBeenCalledOnce()
       expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).not.toHaveProperty('screenshot')

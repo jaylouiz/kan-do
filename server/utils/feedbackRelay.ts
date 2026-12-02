@@ -179,7 +179,7 @@ export async function fileReport(report: FeedbackReport, target: { token: string
     body = bodyNamingBranch(body, report.screenshot.path, relayScreenshotBranch(report.screenshot.path))
   }
 
-  body = `${body.replace(/\s+$/, '')}\n\nConsent: privacy notice ${report.consent.version}, given ${report.consent.givenAt}\n`
+  body = `${body.trimEnd()}\n\nConsent: privacy notice ${report.consent.version}, given ${report.consent.givenAt}\n`
 
   const issue = await github(token, 'POST', `/repos/${repo}/issues`, { title: report.title, body, labels: ['inbox'] })
   if (issue.status !== 201) upstreamFailed('issue create', issue.status)
