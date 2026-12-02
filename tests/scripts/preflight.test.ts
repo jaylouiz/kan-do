@@ -28,30 +28,25 @@ const refusedIds = (facts: Facts, options?: { dryRun?: boolean, bumpOnly?: boole
   refusals(runChecks(facts, options)).map(check => check.id)
 
 describe('release preflight', () => {
-  describe('stage and testing mode (#693)', () => {
-    const staged = (stage: string, mode: string, notesStage: string | null | undefined = stage): Facts =>
-      ({ ...good(), stage, mode, notes: { ok: true, body: 'Notes', stage: notesStage } })
+  describe('stage (#693)', () => {
+    const staged = (stage: string, notesStage: string | null | undefined = stage): Facts =>
+      ({ ...good(), stage, notes: { ok: true, body: 'Notes', stage: notesStage } })
 
     it('adds no stage check when the facts carry no stage', () => {
       expect(runChecks(good()).map(check => check.id)).not.toContain('stage')
     })
 
-    it('accepts alpha and beta in either mode and stable in quality', () => {
-      for (const [stage, mode] of [['alpha', 'fast'], ['beta', 'fast'], ['alpha', 'quality'], ['stable', 'quality']]) {
-        expect(refusedIds(staged(stage!, mode!)), `${stage}/${mode}`).toEqual([])
+    // #962: no testing mode any more, so no stage is refused for one
+    it('accepts every stage whose notes record it, with no mode check', () => {
+      for (const stage of ['alpha', 'beta', 'stable']) {
+        expect(refusedIds(staged(stage)), stage).toEqual([])
+        expect(runChecks(staged(stage)).map(check => check.id), stage).not.toContain('stageMode')
       }
     })
 
-    it('refuses stable in fast mode and names the switch to quality', () => {
-      const found = refusals(runChecks(staged('stable', 'fast')))
-      expect(found.map(check => check.id)).toEqual(['stageMode'])
-      expect(found[0]?.message).toMatch(/quality/)
-      expect(found[0]?.message).toMatch(/\.claude\/testing-mode/)
-    })
-
     it('refuses notes whose Stage line is missing or differs from the flag', () => {
-      expect(refusedIds(staged('alpha', 'quality', null))).toEqual(['stage'])
-      const found = refusals(runChecks(staged('beta', 'quality', 'alpha')))
+      expect(refusedIds(staged('alpha', null))).toEqual(['stage'])
+      const found = refusals(runChecks(staged('beta', 'alpha')))
       expect(found.map(check => check.id)).toEqual(['stage'])
       expect(found[0]?.message).toContain('Stage: beta')
     })

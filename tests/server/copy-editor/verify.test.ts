@@ -119,7 +119,8 @@ describe('copy publish: follow-up loop', () => {
     expect(first!.env!.PORT).not.toBe('3000')
     expect(first!.env).toHaveProperty('BASE_URL', undefined)
     const gate = calls.find(call => call.cmd === 'node')!
-    expect(gate.env).toMatchObject({ KANDO_TESTING_MODE: 'quality' })
+    expect(gate.env).toHaveProperty('E2E_GATE', undefined)
+    expect(gate.env).not.toHaveProperty('KANDO_TESTING_MODE') // #962: no testing mode any more
   })
 
   it('does not run any spec when verify fails, and repairs once', async () => {

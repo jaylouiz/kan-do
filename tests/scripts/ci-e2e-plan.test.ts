@@ -79,7 +79,7 @@ describe('forcesFull', () => {
     '.github/workflows/release.yml',
     'scripts/ci-e2e-plan.mjs',
     'scripts/e2e-gate.mjs',
-    'scripts/testing-mode.mjs',
+    'scripts/sprint-base.mjs',
     'scripts/release/e2e.mjs',
     'scripts/e2e-server.mjs',
     'tests/e2e/playwright.config.ts',

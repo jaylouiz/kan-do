@@ -18,9 +18,10 @@ describe('.githooks/pre-push', () => {
     expect(unset).toBeLessThan(text.indexOf('npm run lint:ci'))
   })
 
-  // #955: a branch that targets the sprint integration branch `next` runs the light set against origin/next; every
-  // other branch exactly as before. The real hook runs in a throwaway repo with stubbed npm/npx (tests/helpers/hookRepo.ts).
-  describe('checks per base and testing mode', () => {
+  // #955: a branch that targets the sprint integration branch `next` runs the light set against origin/next plus the
+  // config and ratchet tests (#973); every other branch runs `npm run verify`, whatever a retired `.claude/testing-mode`
+  // says (#962). The real hook runs in a throwaway repo with stubbed npm/npx (tests/helpers/hookRepo.ts).
+  describe('checks per base', () => {
     const push = (options: Parameters<typeof hookRepo>[0]) => {
       const repo = hookRepo(options)
       try {
@@ -32,13 +33,12 @@ describe('.githooks/pre-push', () => {
       }
     }
 
-    it('main-based branch: full verify in quality, the changed unit tests against origin/main in fast', () => {
-      expect(push({ mode: 'quality', sprint: false })).toEqual(['npm run verify'])
-      expect(push({ mode: 'fast', sprint: false })).toEqual([...LIGHT_CHECKS, 'npx vitest run --changed origin/main --passWithNoTests'])
+    it.each([undefined, 'fast', 'quality'])('main-based branch (mode file %s): full verify', (modeFile) => {
+      expect(push({ sprint: false, modeFile })).toEqual(['npm run verify'])
     })
 
-    it.each(['quality', 'fast'] as const)('next-based branch, %s: the light set against origin/next', (mode) => {
-      expect(push({ mode, sprint: true })).toEqual([...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests'])
+    it.each([undefined, 'fast'])('next-based branch (mode file %s): the light set against origin/next and tests/config', (modeFile) => {
+      expect(push({ sprint: true, modeFile })).toEqual([...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests', 'npx vitest run tests/config'])
     })
   })
 

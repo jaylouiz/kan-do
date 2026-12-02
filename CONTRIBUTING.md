@@ -132,7 +132,7 @@ PORT=3101 npm run test:e2e -- tests/e2e/task-detail.spec.ts --reporter=list
 - Visual baselines (`tests/e2e/snapshots/`, macOS-rendered, so the spec skips itself when `CI` is set): after an intentional UI change run `PORT=3101 npm run test:e2e -- tests/e2e/visual-regression.spec.ts --update-snapshots` and commit the PNGs. Never record them against a dev server.
 - Rust changes: `cargo test --lib` (see [.claude/rules/persistence.md](.claude/rules/persistence.md)).
 - Merging runs a tiered E2E set from a pre-merge hook (docs-only changes skip it; others run smoke plus the specs mapped to the touched area). List the specs you ran in the PR body as `E2E-specs: a b c`. Tier rules: [.claude/rules/e2e-gate.md](.claude/rules/e2e-gate.md).
-- Opt in to checks before every push: `git config core.hooksPath .githooks` (`npm run verify`; in testing mode `fast` only the unit tests of changed code).
+- Opt in to checks before every push: `git config core.hooksPath .githooks` (`npm run verify`; a sprint branch into `next` runs the lighter set of `.githooks/pre-push`).
 
 Issue and PR numbers: in code, comments, test names and docs a bare `#n` always means the private archive of the project's earlier history, `jaylouiz/kan-do-archive` (numbers up to #704, not public); a reference to an issue or PR of this repo is written `kd#n`. GitHub text (issues, PRs, commit messages) keeps the plain `#n`, which GitHub links to this repo; commit messages up to `cda2fa7b` use archive numbers.
 
@@ -169,7 +169,6 @@ UI work: UX direction is settled in the issue first. Throwaway prototypes live o
 - A `PreToolUse` guard blocks risky commands: `pkill` of nuxt, `tauri dev` with the real app identity, real releases, and plain `npm install|i|ci`. The message names the allowed command; do not work around it.
 - A pre-merge hook (`.claude/hooks/e2e-before-merge.sh`) runs the tiered E2E gate on `gh pr merge`, against a production build; it may take up to 1800 s and blocks the merge on a failure.
 - Prerequisites for the hooks: `jq` and `perl` on `PATH` (macOS ships perl; `brew install jq`), Chromium for Playwright (`npx playwright install chromium`), and `npx nuxt prepare` once per checkout or worktree (lint and typecheck read `.nuxt/`). Without `perl` the pre-merge hook refuses a merge command; without `jq` it cannot read the command at all, so install both.
-- The testing mode (`.claude/testing-mode`, `fast` or `quality`, untracked) is read per checkout; without the file everything runs in `quality`.
 - Workflow skills (`/aw-build` and friends, [agent-workflow](https://github.com/jaylouiz/agent-workflow)), Orca and the FigCraft design canvas are the maintainer's personal tooling and not part of the repo; the method is described in this file, not required.
 
 ## README screenshots

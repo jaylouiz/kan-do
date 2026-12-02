@@ -149,14 +149,13 @@ describe('wf_pr_body_check Pattern gate (#586)', () => {
     expect(check(ui, `${diverged}Rule candidate: maybe\n`)).toContain('Rule candidate')
   })
 
-  // #955: a sprint PR (`Sprint: next`) defers the design review to hardening; the Pattern record and E2E-specs stay.
-  it('lets a sprint PR into next leave out the Design review, but not the Pattern line or the E2E-specs line', () => {
-    expect(check(ui, 'Sprint: next\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toBeNull()
-    expect(check(ui, 'Sprint: next\nE2E-specs: smoke\n')).toContain("no 'Pattern:' line")
+  // #955: a sprint PR (`Sprint: next`) keeps the Pattern record and E2E-specs; since #973 the design gate runs in the sprint
+  // build too, so a sprint UI PR needs its Design review like any other UI PR.
+  it('asks a sprint PR into next for the Design review, the Pattern line and the E2E-specs line', () => {
+    expect(check(ui, 'Sprint: next\nE2E-specs: smoke\n## Design review\nno findings\nPattern: none (copy fix)\n')).toBeNull()
+    expect(check(ui, 'Sprint: next\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toContain('Design review')
+    expect(check(ui, 'Sprint: next\nE2E-specs: smoke\n## Design review\nok\n')).toContain("no 'Pattern:' line")
     expect(check(ui, 'Sprint: next\nPattern: none (copy fix)\n')).toContain('E2E-specs')
-    // only a line-leading `Sprint: next` counts; anything else is checked as before
-    expect(check(ui, 'Sprint: next week\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toContain('Design review')
-    expect(check(ui, 'See Sprint: next\nE2E-specs: smoke\nPattern: none (copy fix)\n')).toContain('Design review')
   })
 
   it('skips the extra checks when git cannot say what the diff touches', () => {

@@ -14,7 +14,7 @@
  * CLI (the `plan` job of `.github/workflows/ci.yml`): reads `GITHUB_EVENT_NAME`, and for a pull request `PR_BODY`,
  * `PR_BASE_REF`, `PR_HEAD_SHA` (event data, only ever read from the environment, never interpolated into a shell line);
  * writes `run`, `tier`, `specs` (space separated basenames, empty for the full suite), `total` and `shards` (a JSON
- * array) to `GITHUB_OUTPUT`. CI has no `.claude/testing-mode`, so the gate runs in `quality`.
+ * array) to `GITHUB_OUTPUT`.
  */
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
@@ -29,7 +29,6 @@ export const FORCE_FULL_PATHS = [
   '.github/workflows/**',
   'scripts/ci-e2e-plan.mjs',
   'scripts/e2e-gate.mjs',
-  'scripts/testing-mode.mjs',
   'scripts/sprint-base.mjs',
   'scripts/release/e2e.mjs',
   'scripts/e2e-server.mjs',
@@ -85,7 +84,6 @@ function gateDecision(env) {
   const files = git('diff', '--name-only', mergeBase, head).split('\n').filter(Boolean)
   const stdin = JSON.stringify({ files, body: env.PR_BODY ?? '', baseRefName: base, headRefOid: head })
   const gateEnv = { ...env, ...(forcesFull(files) ? { E2E_GATE: 'full' } : {}) }
-  delete gateEnv.KANDO_TESTING_MODE
   const out = execFileSync('node', [join(ROOT, 'scripts/e2e-gate.mjs')], { input: stdin, encoding: 'utf8', env: gateEnv, maxBuffer: 64 * 1024 * 1024 })
   return JSON.parse(out)
 }
