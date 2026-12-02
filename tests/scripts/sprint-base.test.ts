@@ -92,6 +92,18 @@ describe('sprintBase (#955)', () => {
     expect(base(second.dir)).toBe('main')
   })
 
+  // review of PR #960: after the hardening merge deletes `next` (and a fetch --prune drops origin/next), a branch whose
+  // config still names `next` must get the full checks, not a light tier against a ref that is gone
+  it('reads main for a gh-merge-base of next once origin/next is gone', () => {
+    const { dir, git, commit } = repo()
+    git('checkout', '-qb', 'feat/8-x', 'origin/next')
+    commit('b')
+    git('config', 'branch.feat/8-x.gh-merge-base', 'next')
+    expect(base(dir)).toBe('next')
+    git('update-ref', '-d', 'refs/remotes/origin/next')
+    expect(base(dir)).toBe('main')
+  })
+
   it('reads the integration branch itself as main (hardening runs there and targets main)', () => {
     const { dir, git } = repo()
     git('checkout', '-q', 'next')

@@ -6,6 +6,8 @@
  *
  * `next` only on evidence, in this order:
  * - the branch `next` itself is `main`: the hardening run works there and its PR targets `main`;
+ * - no `origin/next` is `main`: no sprint runs (or its hardening merge deleted `next`), also for a branch whose config
+ *   below still names `next` (review of PR #960: it would keep a light tier against a ref that is gone);
  * - `git config branch.<branch>.gh-merge-base` set (gh's own per-branch base, `gh pr create` reads it): `next` when it
  *   names `next`, else `main` (a hardening branch off `next` sets `main`);
  * - the branch contains a commit of `origin/next` that `origin/main` lacks (`merge-base HEAD origin/next` is no
@@ -37,10 +39,11 @@ export function sprintBase(root = ROOT, env = process.env) {
   }
   const branch = out('branch', '--show-current')
   if (!branch || branch === INTEGRATION_BRANCH) return DEFAULT_BRANCH
-  const configured = out('config', '--get', `branch.${branch}.gh-merge-base`)
-  if (configured) return configured === INTEGRATION_BRANCH ? INTEGRATION_BRANCH : DEFAULT_BRANCH
+  // no origin/next (never fetched, or deleted by the hardening merge and pruned): no sprint, whatever the config says
   const next = `refs/remotes/origin/${INTEGRATION_BRANCH}`
   if (!out('rev-parse', '--verify', '--quiet', next)) return DEFAULT_BRANCH
+  const configured = out('config', '--get', `branch.${branch}.gh-merge-base`)
+  if (configured) return configured === INTEGRATION_BRANCH ? INTEGRATION_BRANCH : DEFAULT_BRANCH
   const shared = out('merge-base', 'HEAD', next)
   if (!shared) return DEFAULT_BRANCH
   // exit 1 = not an ancestor: the branch holds a next-only commit; 0 or an error (no origin/main) stays main

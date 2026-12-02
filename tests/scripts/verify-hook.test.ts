@@ -33,6 +33,17 @@ describe('verify.sh sprint tier (#955)', () => {
     expect(row[3]).toBe('fast')
   })
 
+  // review of PR #960: once origin/next is gone, a branch configured for next is checked in full, not skipped
+  it('branch configured for next after origin/next is gone: every check as on main', () => {
+    const repo = hookRepo({ mode: 'quality', sprint: true })
+    cleanups.push(repo.cleanup)
+    repo.git('config', 'branch.feat/1-x.gh-merge-base', 'next')
+    repo.git('update-ref', '-d', 'refs/remotes/origin/next')
+    const result = spawnSync('bash', [join(repo.root, '.claude/hooks/verify.sh')], { env: { ...repo.env, CLAUDE_PROJECT_DIR: repo.repo }, input: '{"session_id":"verify-hook-test"}', encoding: 'utf8' })
+    expect(result.status).toBe(0)
+    expect(repo.calls()).toEqual([...LIGHT_CHECKS, 'npx vitest run', 'design-scan'])
+  })
+
   it.each(['quality', 'fast'] as const)('next-based branch, %s: the light set against origin/next, no rendered scan', (mode) => {
     const { status, calls, row } = runVerify({ mode, sprint: true })
     expect(status).toBe(0)

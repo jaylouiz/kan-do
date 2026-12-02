@@ -13,9 +13,9 @@ non-production builds off, ADR 021). `tests/config/sprint-profile.test.ts` keeps
 
 ## Light checks
 
-How the hooks tell a sprint branch: `scripts/sprint-base.mjs` (header) prints `next` for a branch whose
-`branch.<b>.gh-merge-base` is `next` or that holds a commit only `origin/next` has; anything else, and `next` itself, is
-`main`. A sprint build may set `git config branch.<b>.gh-merge-base next` right after `git reset --keep origin/next` (then
+How the hooks tell a sprint branch: `scripts/sprint-base.mjs` (header) prints `next` while `origin/next` exists, for a branch
+whose `branch.<b>.gh-merge-base` is `next` or that holds a commit only `origin/next` has; anything else, and `next` itself,
+is `main`. A sprint build may set `git config branch.<b>.gh-merge-base next` right after `git reset --keep origin/next` (then
 `gh pr create` defaults to `next` too); without it the first builds of a sprint, while `next` still equals `main`, get the
 full checks.
 

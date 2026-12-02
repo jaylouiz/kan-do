@@ -681,6 +681,8 @@ describe('selectE2e sprint tier (#955)', () => {
 
   it('runs only touched and named specs for a style-only PR into next, none when there are none', () => {
     expect(gate({ files: ['assets/css/board.css'], base: 'next' }).tier).toBe('style')
+    // a changed baseline selects its spec in every tier (#684), the sprint tier included (review of PR #960)
+    expect(gate({ files: ['tests/e2e/snapshots/visual-regression.spec.ts/board.png'], base: 'next' })).toMatchObject({ tier: 'sprint', specs: ['visual-regression'] })
     expect(gate({ files: ['components/board/ColumnDropZone.vue'], base: 'next', styleOnlyVue: ['components/board/ColumnDropZone.vue'], body: 'E2E-specs: smoke\n' })).toMatchObject({ tier: 'sprint', specs: ['smoke'] })
   })
 

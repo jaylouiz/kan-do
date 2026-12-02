@@ -348,7 +348,8 @@ export function selectE2e({ files, body = '', config, existingSpecs, env = {}, m
     const named = bodySpecNames(body)
     const unknown = [...new Set(named.filter(name => !exists.has(name)))]
     const styleOnly = rest.every(file => isDocsOnly(file) || isStyleFile(file))
-    const touched = files.map(specName).filter(Boolean)
+    // a changed baseline still selects the spec that records it, as in every tier (#684)
+    const touched = [...files.map(specName), ...files.map(snapshotSpec)].filter(Boolean)
     const picked = [...new Set([...(styleOnly ? [] : config.sprint.specs), ...touched, ...named])].filter(name => exists.has(name)).sort()
     if (picked.length === 0) return result('style', 'sprint, style-only: css, <style> blocks, comments, docs, snapshots', [], [], unknown)
     return result('sprint', `sprint (base ${INTEGRATION_BRANCH}): ${styleOnly ? 'style-only, touched specs + E2E-specs line' : 'sprint smoke + touched specs + E2E-specs line'}`, picked, [], unknown)
