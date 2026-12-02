@@ -44,6 +44,7 @@
           class="add-task-slot-draft"
           :initial-title="flowTitle"
           :suspended="props.hidden"
+          :planned="props.planned"
           @saved="onFlowSaved"
           @cancel="closeFlow"
         />
@@ -84,11 +85,13 @@ interface Props {
   icon?: string;
   /** Adding happens in the card itself (#649, Offen): `open()` shows NewCardFlow instead of emitting `open` */
   inCard?: boolean;
+  /** The task made here is planned even on the place "Alle" (#941: "Für heute"); off, "Alle" makes it not planned (#367) */
+  planned?: boolean;
   /** Where focus goes after a cancel or a save that finds no card, when the slot has no button of its own (Offen: the header's add button) */
   focusFallback?: () => HTMLElement | null;
 }
 
-const props = withDefaults(defineProps<Props>(), { showButton: true, hidden: false, icon: 'i-ph-plus', inCard: false });
+const props = withDefaults(defineProps<Props>(), { showButton: true, hidden: false, icon: 'i-ph-plus', inCard: false, planned: false });
 
 const emit = defineEmits<{
   open: [];
@@ -185,7 +188,7 @@ watch(() => route.path, (path) => {
 // Offen's card carried from Heute to "Alle" would save a task that lands under "Alle Aufgaben" while its card stands in
 // Offen, beside the card of that side (#567): it gives way like a card the sheet takes over, a typed title comes back with "Rückgängig"
 watch(place, (next, prev) => {
-  if (next !== 'all' || prev === 'all' || !flowOpen.value) return;
+  if (props.planned || next !== 'all' || prev === 'all' || !flowOpen.value) return;
   // A card whose task is stored or being created (#758) just closes: the task stays in Offen, nothing to take back
   if (flowRef.value?.holdsTask) {
     void closeFlow();

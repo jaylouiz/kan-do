@@ -298,6 +298,8 @@ const props = defineProps<{
   initialTitle?: string;
   /** A drag is running: the card keeps its box (hidden by the slot), nothing is cancelled, and it takes the focus back after */
   suspended?: boolean;
+  /** Planned even on the place "Alle" (#941: the "Für heute" column's card) */
+  planned?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -764,7 +766,7 @@ function draftFields(): Partial<Task> {
     timeBoxSeconds: fields.value.timebox && minutes.value ? minutes.value * 60 : null,
     isUnplanned: false,
     // On the place "Alle" the saved card goes to "Alle Aufgaben" (#367)
-    ...(newTaskStartsNotPlanned() ? { notPlanned: true as const } : {}),
+    ...(!props.planned && newTaskStartsNotPlanned() ? { notPlanned: true as const } : {}),
   };
 }
 
