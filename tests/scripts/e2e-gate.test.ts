@@ -5,7 +5,7 @@ import { join, resolve, matchesGlob as pathMatchesGlob } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import GateProgressReporter from '../../scripts/e2e-gate-reporter.mjs'
 import {
-  bodySpecNames, fastReleaseSpecs, changedTextStrings, isStyleOnlyVue, listCataloguedComponents, listSpecs, localeStrings, parseProgress, parsePr, readE2eSources, resumeArgs, selectE2e, specsImportingHelpers,
+  bodySpecNames, changedTextStrings, isStyleOnlyVue, listSpecs, localeStrings, parseProgress, parsePr, readE2eSources, resumeArgs, selectE2e, specsImportingHelpers,
   specsMentioning, testIdStrings, vueStyleJudge,
 } from '../../scripts/e2e-gate.mjs'
 import {
@@ -26,7 +26,7 @@ const matchesGlob = (file: string, glob: string) => {
   return file.startsWith(prefix) && pathMatchesGlob(file, glob)
 }
 
-interface Config { smoke: string[], design?: { paths: string[], specs: string[] }, catalog?: { paths: string[], components: string, specs: string[] }, visual?: { paths: string[], specs: string[] }, sprint?: { specs: string[] }, map: { paths: string[], specs: string[], risk?: boolean, fast?: string[] }[] }
+interface Config { smoke: string[], design?: { paths: string[], specs: string[] }, visual?: { paths: string[], specs: string[] }, sprint?: { specs: string[] }, map: { area?: string, paths: string[], specs: string[], risk?: boolean, style?: boolean }[] }
 const config = JSON.parse(readFileSync(resolve(root, '.claude/hooks/e2e-gate.json'), 'utf8')) as Config
 const existingSpecs = listSpecs(root)
 /** One file per glob of the former `full` list (#446): none of them selects the whole suite any more. */
@@ -303,7 +303,7 @@ describe('selectE2e', () => {
     })
 
     it('runs the design scan and the screenshots for a .vue file whose changed lines all lie in <style>, even in a risk area', () => {
-      const result = select({ files: ['components/task/TaskStack.vue', 'docs/a.md'], styleOnlyVue: ['components/task/TaskStack.vue'] })
+      const result = select({ files: ['components/board/ColumnDropZone.vue', 'docs/a.md'], styleOnlyVue: ['components/board/ColumnDropZone.vue'] })
       expect(result).toMatchObject({ tier: 'targeted', specs: [...config.design!.specs, ...VISUAL].toSorted() })
     })
 
@@ -360,29 +360,80 @@ describe('selectE2e', () => {
     })
   })
 
-  it('runs the scroll bar specs for a task sheet shell change, also in fast mode (#719: #705 went red on main)', () => {
+  it('runs the scroll bar specs for a task sheet shell change (#719: #705 went red on main)', () => {
     for (const file of ['components/task/TaskMorphShell.vue', 'utils/sheetPlacement.ts']) {
-      for (const mode of ['quality', 'fast']) {
-        const result = select({ files: [file], env: { KANDO_TESTING_MODE: mode } })
-        expect(result.specs, `${file} ${mode}`).toEqual(expect.arrayContaining(['scrollbar-shift', 'scrollbar-gutter']))
-      }
+      expect(select({ files: [file] }).specs, file).toEqual(expect.arrayContaining(['scrollbar-shift', 'scrollbar-gutter']))
     }
   })
 
-  it('runs the Reminders read-only and topic picker specs for a task sheet content change, also in fast mode (#868: #867 went red on main)', () => {
+  it('runs the Reminders read-only and topic picker specs for a task sheet content change (#868: #867 went red on main)', () => {
     for (const file of ['components/task/TaskDetailContent.vue', 'components/task/TaskDetailNotes.vue', 'components/task/TaskSheetMenu.vue', 'components/task/TaskPropertyRow.vue', 'components/task/TaskMorphShell.vue']) {
-      for (const mode of ['quality', 'fast']) {
-        const result = select({ files: [file], env: { KANDO_TESTING_MODE: mode } })
-        expect(result.specs, `${file} ${mode}`).toEqual(expect.arrayContaining(['reminders-source', 'topic-management']))
-      }
+      expect(select({ files: [file] }).specs, file).toEqual(expect.arrayContaining(['reminders-source', 'topic-management']))
     }
   })
 
-  it('keeps the phone hit areas and the motion guard in fast mode for task, settings and intro hint files (#822, #823: #818 and #820 went red on main)', () => {
+  it('runs the phone hit areas and the motion guard for task, settings and intro hint files (#822, #823: #818 and #820 went red on main)', () => {
     for (const [file, spec] of [['components/task/TaskDetailMetadata.vue', 'phone-hit-areas'], ['components/board/IntroHintOverlay.vue', 'motion-guard'], ['components/settings/IntroHintsSheet.vue', 'motion-guard']] as const) {
-      const result = select({ files: [file], env: { KANDO_TESTING_MODE: 'fast' } })
-      expect(result.specs, file).toContain(spec)
+      expect(select({ files: [file] }).specs, file).toContain(spec)
     }
+  })
+
+  // #399: PR 397 added the navigation wait bar to app.vue; its gate missed scrollbar-shift, which reads the bar as a moved element
+  it('runs the layout-shift spec for the navigation wait bar files', () => {
+    for (const file of ['app.vue', 'plugins/route-preload.client.ts']) {
+      expect(select({ files: [file] }).specs, file).toEqual(expect.arrayContaining(['scrollbar-shift', 'route-preload', 'statistics-page']))
+    }
+  })
+
+  // #962: the fast testing mode is gone; the old environment override changes nothing
+  it('ignores a leftover KANDO_TESTING_MODE=fast', () => {
+    const file = 'utils/middleEllipsis.ts'
+    expect(select({ files: [file], env: { KANDO_TESTING_MODE: 'fast' } })).toEqual(select({ files: [file] }))
+    expect(select({ files: ['composables/useBoardDndKit.ts'], env: { KANDO_TESTING_MODE: 'fast' } }).tier).toBe('targeted')
+  })
+
+  // #971: #969 changed the card width (TaskCard.vue, board.css, main.css) and the gate selected none of the specs that
+  // measure card geometry; all went red on main (#972)
+  describe('card geometry (#971)', () => {
+    const GEOMETRY = ['stack-delete-gap', 'stack-width', 'timebox-progress-chip', 'trash']
+    const rule = config.map.find(entry => entry.style && entry.specs.includes('stack-delete-gap'))
+
+    it('is one map rule flagged style, whose specs all exist', () => {
+      expect(rule?.area).toContain('#971')
+      expect([...rule!.specs].sort()).toEqual(GEOMETRY)
+      for (const name of rule!.specs) expect(existingSpecs, name).toContain(name)
+    })
+
+    it('selects the geometry specs for the file list of #969', () => {
+      const files = ['assets/css/board.css', 'assets/css/main.css', 'components/task/TaskCard.vue', 'tests/e2e/new-card-flow.spec.ts', 'tests/e2e/snapshots/visual-regression.spec.ts/focus-task-card.png']
+      expect(select({ files }).specs).toEqual(expect.arrayContaining(GEOMETRY))
+      // the same with the card change inside <style> only: still a style-only PR, still the geometry specs
+      expect(select({ files, styleOnlyVue: ['components/task/TaskCard.vue'] }).specs).toEqual(expect.arrayContaining(GEOMETRY))
+    })
+
+    it('runs them for a CSS-only card change, in the style-only path', () => {
+      for (const [files, styleOnlyVue] of [[['assets/css/main.css'], []], [['assets/css/board.css'], []], [['components/task/TaskCard.vue'], ['components/task/TaskCard.vue']]] as const) {
+        const result = select({ files: [...files], styleOnlyVue: [...styleOnlyVue] })
+        expect(result.tier, files[0]).toBe('targeted')
+        expect(result.reason, files[0]).toContain('style rules')
+        expect(result.specs, files[0]).toEqual(expect.arrayContaining(GEOMETRY))
+      }
+    })
+
+    it('leaves an unrelated stylesheet without them', () => {
+      const result = select({ files: ['assets/css/app-nav.css'] })
+      for (const name of GEOMETRY) expect(result.specs, name).not.toContain(name)
+      expect(result.reason).not.toContain('style rules')
+    })
+
+    it('selects the gap specs for the deleted-card gap alone', () => {
+      expect(select({ files: ['components/task/TaskDeletedGap.vue'] }).specs).toEqual(expect.arrayContaining(['trash', 'stack-delete-gap']))
+    })
+
+    it('keeps a style-only change of an unflagged rule to the design scan and the screenshots', () => {
+      // assets/css/dnd.css matches risk-area rules (drag-and-drop), none flagged style
+      expect(select({ files: ['assets/css/dnd.css'] }).specs).toEqual([...config.design!.specs, ...VISUAL].toSorted())
+    })
   })
 
   it('selects smoke + mapped specs for a data settings component', () => {
@@ -457,12 +508,11 @@ const sfc = (template: string, script: string, style: string) =>
 describe('specs that broke on main without the gate selecting them (#317)', () => {
   const pick = (files: string[]) =>
     selectE2e({
-      files, body: '', env: {}, mode: 'quality', config, existingSpecs,
+      files, body: '', env: {}, config, existingSpecs,
       isStyleOnlyVueFile: () => ({ styleOnly: false, failed: false }),
       specsImportingHelper: helpers => specsImportingHelpers(helpers, e2eSources),
       changedStrings: () => ({ strings: [], failed: [] }),
       specsMentioning: () => [],
-      cataloguedComponents: () => listCataloguedComponents(root),
     }).specs
 
   it.each([
@@ -477,186 +527,13 @@ describe('specs that broke on main without the gate selecting them (#317)', () =
   })
 })
 
-describe('selectE2e in fast testing mode (#693)', () => {
-  const fast = (input: { files: string[], body?: string, env?: Record<string, string>, styleOnlyVue?: string[], mode?: string }) =>
-    selectE2e({
-      files: input.files,
-      body: input.body,
-      env: input.env,
-      mode: 'mode' in input ? input.mode : 'fast',
-      config,
-      existingSpecs,
-      isStyleOnlyVueFile: file => ({ styleOnly: (input.styleOnlyVue ?? []).includes(file), failed: false }),
-      specsImportingHelper: helpers => specsImportingHelpers(helpers, e2eSources),
-      changedStrings: () => ({ strings: ['Offen'], failed: [] }),
-      specsMentioning: strings => specsMentioning(strings, e2eSources),
-      cataloguedComponents: () => listCataloguedComponents(root),
-    })
-
-  it('keeps the server error page spec in the fast tier for the error handler and the Nuxt config (#541)', () => {
-    for (const file of ['server/error-handler.ts', 'nuxt.config.ts', 'package.json']) {
-      expect(fast({ files: [file] }).specs).toContain('server-error-page')
-    }
-  })
-
-  it('runs smoke only for a non-risk, uncatalogued file: no design specs, no label/testid match', () => {
-    const result = fast({ files: ['utils/middleEllipsis.ts'] })
-    expect(result).toMatchObject({ tier: 'fast', specs: [...config.smoke].sort(), byText: [] })
-    expect(result.specs).not.toContain('design-detect')
-    expect(fast({ files: ['components/settings/DataBackupList.vue'], mode: 'quality' }).specs).toEqual(expect.arrayContaining(config.design!.specs))
-  })
-
-  // kd#230: PR 228 changed `--shadow-task` and the style of TaskCard, BoardPageDots and PageSheet; fast mode ran 37 specs, not ui-catalog
-  describe('the style fingerprint (kd#230)', () => {
-    const fingerprint = config.catalog!.specs
-    const withFingerprint = [...config.smoke, ...fingerprint].sort()
-
-    it('adds ui-catalog, and no other design spec, for a changed catalogued component', () => {
-      const result = fast({ files: ['components/settings/DataBackupList.vue'] })
-      expect(result).toMatchObject({ tier: 'fast', specs: withFingerprint })
-      expect(result.specs).not.toContain('design-detect')
-      expect(fast({ files: ['components/task/TaskCard.vue', 'components/board/BoardPageDots.vue'] }).specs).toContain('ui-catalog')
-    })
-
-    it('reads no catalog folder for a file that cannot match, and nothing from a missing one', () => {
-      let reads = 0
-      const run = (files: string[]) => selectE2e({ files, config, existingSpecs, mode: 'fast', cataloguedComponents: () => { reads += 1; return new Set(['TaskCard']) } })
-      expect(run(['server/api/x.ts', 'components/a/Other.vue', 'docs/a.md']).specs).not.toContain('ui-catalog')
-      expect(reads).toBe(1) // only the .vue file asked
-      reads = 0
-      expect(run(['components/a/TaskCard.vue', 'components/a/Other.vue']).specs).toContain('ui-catalog')
-      expect(reads).toBe(1)
-      expect(run(['components/a/Other.vue', 'components/a/Another.vue']).specs).not.toContain('ui-catalog') // one read per selection, however many files
-      expect(reads).toBe(2)
-      reads = 0
-      run(['server/api/x.ts', 'assets/css/main.css'])
-      expect(reads).toBe(0)
-      const empty = mkdtempSync(join(tmpdir(), 'kando-gate-nocatalog-'))
-      expect(listCataloguedComponents(empty).size).toBe(0)
-      rmSync(empty, { recursive: true })
-    })
-
-    it('adds it for a token sheet or the theme config, and for a style-only PR that the gate used to skip', () => {
-      expect(fast({ files: ['assets/css/main.css'] })).toMatchObject({ tier: 'targeted', reason: 'style-only + style fingerprint + visual baselines', specs: [...fingerprint, ...VISUAL].sort() })
-      expect(fast({ files: ['app.config.ts'] }).specs).toContain('ui-catalog')
-      expect(fast({ files: ['assets/img/desk.svg'] }).specs).not.toContain('ui-catalog')
-      expect(fast({ files: ['components/task/TaskCard.vue'], styleOnlyVue: ['components/task/TaskCard.vue'] })).toMatchObject({ tier: 'targeted', specs: [...fingerprint, ...VISUAL].sort() })
-      // a changed spec still runs next to it
-      expect(fast({ files: ['assets/css/dnd.css', 'tests/e2e/a11y.spec.ts'] }).specs).toEqual(['a11y', ...fingerprint, ...VISUAL].sort())
-    })
-
-    it('does not add it for a component without a catalog entry, a composable, a lib file or docs', () => {
-      expect(listCataloguedComponents(root).has('Board')).toBe(true)
-      expect(listCataloguedComponents(root).has('NoSuchComponent')).toBe(false)
-      expect(fast({ files: ['components/a/NoSuchComponent.vue'], styleOnlyVue: ['components/a/NoSuchComponent.vue'] })).toMatchObject({ tier: 'targeted', specs: VISUAL }) // no fingerprint, the screenshots only
-      expect(fast({ files: ['composables/useFeedback.ts', 'lib/taskDates.ts'] }).specs).not.toContain('ui-catalog')
-      expect(fast({ files: ['docs/design/backlog.md'] }).tier).toBe('skip')
-    })
-
-    it('leaves quality mode as it was: the design set carries the fingerprint', () => {
-      expect(fast({ files: ['assets/css/main.css'], mode: 'quality' })).toMatchObject({ reason: 'style-only + design scan + visual baselines', specs: [...config.design!.specs, ...VISUAL].toSorted() })
-    })
-  })
-
-  it('still runs the mapped specs of a risk-area file', () => {
-    const result = fast({ files: ['composables/useBoardDndKit.ts'] })
-    expect(result.tier).toBe('fast')
-    expect(result.specs).toEqual(expect.arrayContaining(['drag-and-drop', 'stack-motion', ...config.smoke]))
-    expect(result.specs).not.toContain('design-detect')
-  })
-
-  // #456: the One Height Rule (#424) changed the button theme in app.config.ts; the fast gate ran visual-regression and the catalog fingerprint
-  // only, and main went red on the specs that assert a button's height
-  it('runs the specs that assert button heights for a change to app.config.ts, in fast mode', () => {
-    const result = fast({ files: ['app.config.ts'] })
-    expect(result.tier).toBe('fast')
-    expect(result.specs).toEqual(expect.arrayContaining([...BUTTON_HEIGHT_SPECS, 'visual-regression', ...config.smoke]))
-    expect(result.specs).not.toContain('design-detect')
-  })
-
-  // #399: PR 397 added the navigation wait bar to app.vue; its fast gate ran 19 specs and missed scrollbar-shift, which reads the bar as a moved element
-  it('runs the layout-shift spec for the navigation wait bar files', () => {
-    for (const file of ['app.vue', 'plugins/route-preload.client.ts']) {
-      expect(fast({ files: [file] }).specs, file).toEqual(expect.arrayContaining(['scrollbar-shift', 'route-preload', 'statistics-page']))
-    }
-  })
-
-  it('adds the touched specs, the helper importers and the E2E-specs line, and still flags unknown names', () => {
-    const result = fast({ files: ['utils/middleEllipsis.ts', 'tests/e2e/a11y.spec.ts', 'tests/e2e/helpers/notionWizard.ts'], body: 'E2E-specs: trash nope' })
-    expect(result.specs).toEqual(expect.arrayContaining(['a11y', 'trash', 'sources-settings', 'welcome-setup']))
-    expect(result.unknown).toEqual(['nope'])
-  })
-
-  it('reports an unmapped file the same way quality does', () => {
-    expect(fast({ files: ['utils/middleEllipsis.ts'] }).unmapped).toEqual(select({ files: ['utils/middleEllipsis.ts'] }).unmapped)
-  })
-
-  it('runs the fingerprint and the screenshots for a style-only PR, not the design scan (kd#230, #684)', () => {
-    expect(fast({ files: ['assets/css/dnd.css'] }).specs).toEqual(['ui-catalog', ...VISUAL].sort())
-    expect(fast({ files: ['components/a/B.vue'], styleOnlyVue: ['components/a/B.vue'] })).toMatchObject({ tier: 'targeted', specs: VISUAL })
-    expect(fast({ files: ['tests/e2e/snapshots/visual-regression.spec.ts/board.png'] })).toMatchObject({ tier: 'targeted', specs: VISUAL })
-    expect(fast({ files: ['components/a/B.vue', 'tests/e2e/a11y.spec.ts'], styleOnlyVue: ['components/a/B.vue'] }).specs).toEqual(['a11y', ...VISUAL].sort())
-    expect(fast({ files: ['scripts/report.css'] })).toMatchObject({ tier: 'style', specs: [] })
-    expect(fast({ files: ['tests/e2e/snapshots/ui-catalog/Board.json'], body: 'E2E-specs: a11y' })).toMatchObject({ tier: 'targeted', specs: ['a11y'] })
-  })
-
-  // #684: the fast tier dropped every non-risk rule, so board and task UI merged with stale baselines (#676, #682)
-  describe('the screenshots in fast mode (#684)', () => {
-    it('keeps visual-regression, and nothing else of a non-risk rule, for board, task, ui, layout, timer and css files', () => {
-      for (const file of ['components/board/BoardColumn.vue', 'components/task/TaskCard.vue', 'components/ui/ResponsiveOverlay.vue', 'layouts/default.vue', 'pages/tasks.vue', 'lib/taskTimers.ts', 'app.vue', 'components/AppShell.vue', 'composables/useBoardPages.ts']) {
-        const result = fast({ files: [file, 'tests/store/x.test.ts'] })
-        expect(result.specs, file).toContain('visual-regression')
-        expect(result.specs, file).not.toContain('done-drop') // the rest of the rule stays dropped
-      }
-      expect(fast({ files: ['utils/middleEllipsis.ts'] }).specs).not.toContain('visual-regression')
-    })
-
-    it('has the screenshots in the quality tier of the same files, as before', () => {
-      expect(fast({ files: ['components/board/BoardColumn.vue'], mode: 'quality' }).specs).toContain('visual-regression')
-    })
-
-    it('flags every non-risk map rule that lists visual-regression with fast, so a new rule cannot drop it again', () => {
-      const rules = config.map.filter(rule => rule.specs.includes('visual-regression') && !rule.risk)
-      expect(rules.length).toBeGreaterThan(0)
-      for (const rule of rules) expect(rule.fast, rule.paths.join(' ')).toContain('visual-regression')
-      for (const rule of config.map) for (const name of rule.fast ?? []) expect(rule.specs, rule.paths.join(' ')).toContain(name)
-    })
-  })
-
-  it('keeps docs-only skip, E2E_GATE=full and the unresolved-list fallback', () => {
-    expect(fast({ files: ['docs/a.md'] }).tier).toBe('skip')
-    expect(fast({ files: ['utils/middleEllipsis.ts'], env: { E2E_GATE: 'full' } }).tier).toBe('full')
-    expect(selectE2e({ files: null, config, existingSpecs, mode: 'fast' }).tier).toBe('full')
-  })
-
-  it('reads a missing or unknown mode as quality', () => {
-    for (const mode of [undefined, '', 'Fast', 'turbo']) {
-      expect(fast({ files: ['components/settings/DataBackupList.vue'], mode }).tier, String(mode)).toBe('targeted')
-    }
-  })
-
-  it('treats the gate\'s own files as a risk area, so a gate change keeps its mapped specs', () => {
-    expect(fast({ files: ['scripts/e2e-gate.mjs'] }).specs).toEqual(expect.arrayContaining(['drag-sync', 'data-settings', 'timer-lifecycle']))
-  })
-
-  it('builds the release fast tier from smoke and the risk-area rules', () => {
-    const specs = fastReleaseSpecs(config, existingSpecs)
-    expect(specs).toEqual(expect.arrayContaining([...config.smoke, 'drag-sync', 'visual-regression']))
-    expect(specs).not.toContain('design-detect')
-    expect(specs.length).toBeLessThan(existingSpecs.length)
-    expect(specs).toEqual([...specs].sort())
-    expect(fastReleaseSpecs({ smoke: ['a'], map: [{ specs: ['b'], risk: true }, { specs: ['c'] }] }, ['a', 'b', 'c'])).toEqual(['a', 'b'])
-  })
-})
-
 // #955: a PR into the sprint integration branch `next` gets the light sprint tier; a PR into `main` exactly the tiers above.
 describe('selectE2e sprint tier (#955)', () => {
-  const gate = (input: { files: string[] | null, base?: string, body?: string, env?: Record<string, string>, styleOnlyVue?: string[], mode?: string }) =>
+  const gate = (input: { files: string[] | null, base?: string, body?: string, env?: Record<string, string>, styleOnlyVue?: string[] }) =>
     selectE2e({
       files: input.files,
       body: input.body,
       env: input.env,
-      mode: input.mode ?? 'quality',
       base: input.base,
       config,
       existingSpecs,
@@ -664,18 +541,15 @@ describe('selectE2e sprint tier (#955)', () => {
       specsImportingHelper: helpers => specsImportingHelpers(helpers, e2eSources),
       changedStrings: () => ({ strings: ['Offen'], failed: [] }),
       specsMentioning: strings => specsMentioning(strings, e2eSources),
-      cataloguedComponents: () => listCataloguedComponents(root),
     })
   const risky = ['store/tasks.ts', 'components/board/ColumnDropZone.vue', 'tests/e2e/day-close.spec.ts']
 
-  it('runs the sprint smoke, the touched specs and the E2E-specs line for a PR into next, in both modes', () => {
-    for (const mode of ['quality', 'fast']) {
-      const decision = gate({ files: risky, base: 'next', body: 'E2E-specs: task-detail nonexistent\n', mode })
-      expect(decision.tier, mode).toBe('sprint')
-      expect(decision.specs, mode).toEqual(['day-close', 'smoke', 'task-detail'])
-      expect(decision.unknown, mode).toEqual(['nonexistent'])
-      expect(decision.unmapped, mode).toEqual([])
-    }
+  it('runs the sprint smoke, the touched specs and the E2E-specs line for a PR into next', () => {
+    const decision = gate({ files: risky, base: 'next', body: 'E2E-specs: task-detail nonexistent\n' })
+    expect(decision.tier).toBe('sprint')
+    expect(decision.specs).toEqual(['day-close', 'smoke', 'task-detail'])
+    expect(decision.unknown).toEqual(['nonexistent'])
+    expect(decision.unmapped).toEqual([])
     expect(config.sprint?.specs).toEqual(['smoke'])
   })
 
@@ -692,17 +566,21 @@ describe('selectE2e sprint tier (#955)', () => {
     expect(gate({ files: null, base: 'next' }).tier).toBe('full')
   })
 
-  it('decides a PR into main (or with no base) exactly as before, in both modes', () => {
-    for (const mode of ['quality', 'fast']) {
-      const before = gate({ files: risky, mode, body: 'E2E-specs: task-detail\n' })
-      expect(before.tier, mode).toBe(mode === 'fast' ? 'fast' : 'targeted')
-      expect(gate({ files: risky, mode, base: 'main', body: 'E2E-specs: task-detail\n' }), mode).toEqual(before)
-      expect(before.specs.length, mode).toBeGreaterThan(5)
-      expect(before.specs, mode).toEqual(expect.arrayContaining([...config.smoke, 'day-close', 'task-detail']))
-    }
+  it('decides a PR into main (or with no base) with the full tiers', () => {
+    const before = gate({ files: risky, body: 'E2E-specs: task-detail\n' })
+    expect(before.tier).toBe('targeted')
+    expect(gate({ files: risky, base: 'main', body: 'E2E-specs: task-detail\n' })).toEqual(before)
+    expect(before.specs.length).toBeGreaterThan(5)
+    expect(before.specs).toEqual(expect.arrayContaining([...config.smoke, 'day-close', 'task-detail']))
+  })
+
+  it('runs no map rule for a PR into next, the style-flagged card geometry rule included (#971)', () => {
+    expect(gate({ files: ['assets/css/main.css'], base: 'next' }).tier).toBe('style')
+    expect(gate({ files: ['components/task/TaskCard.vue'], base: 'next' }).specs).toEqual(['smoke'])
   })
 })
 
+// `risk: true` marks the rules of the profile's risk areas (documentation since the fast tier is gone, #962)
 describe('risk flags in e2e-gate.json (#693)', () => {
   const flagged = (config.map as { risk?: boolean, paths: string[] }[]).filter(rule => rule.risk)
   const covers = (file: string) => flagged.some(rule => rule.paths.some(glob => matchesGlob(file, glob)))
@@ -1004,9 +882,9 @@ describe('progress of a gate run (#830)', () => {
 })
 
 describe('gate CLI', () => {
-  const run = (input: unknown, mode = 'quality') => JSON.parse(
-    execFileSync('node', [resolve(root, 'scripts/e2e-gate.mjs')], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, E2E_GATE: '', KANDO_TESTING_MODE: mode } }),
-  ) as { tier: string, args: string[], specs: string[], byText: string[], reason: string, mode: string }
+  const run = (input: unknown, env: Record<string, string> = {}) => JSON.parse(
+    execFileSync('node', [resolve(root, 'scripts/e2e-gate.mjs')], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, E2E_GATE: '', ...env } }),
+  ) as { tier: string, args: string[], specs: string[], byText: string[], reason: string, mode?: string }
 
   it('takes the gh JSON on stdin and prints the decision with the Playwright arguments', () => {
     const targeted = run({ files: [{ path: 'composables/useDataFolder.ts' }], body: '' })
@@ -1032,7 +910,7 @@ describe('gate CLI', () => {
 
   it('runs the whole suite (no spec files) only for E2E_GATE=full', () => {
     const full = JSON.parse(
-      execFileSync('node', [resolve(root, 'scripts/e2e-gate.mjs')], { input: JSON.stringify({ files: [{ path: 'utils/middleEllipsis.ts' }] }), encoding: 'utf8', env: { ...process.env, E2E_GATE: 'full', KANDO_TESTING_MODE: 'fast' } }),
+      execFileSync('node', [resolve(root, 'scripts/e2e-gate.mjs')], { input: JSON.stringify({ files: [{ path: 'utils/middleEllipsis.ts' }] }), encoding: 'utf8', env: { ...process.env, E2E_GATE: 'full' } }),
     ) as { tier: string, args: string[], specs: string[] }
     expect(full.tier).toBe('full')
     expect(full.args.filter(arg => arg.endsWith('.spec.ts'))).toEqual([])
@@ -1056,14 +934,13 @@ describe('gate CLI', () => {
     expect(run({}).tier).toBe('full')
   })
 
-  it('reports the testing mode and tier fast in the decision (#693)', () => {
-    const fast = run({ files: [{ path: 'composables/useBoardDndKit.ts' }], body: '' }, 'fast')
-    expect(fast).toMatchObject({ tier: 'fast', mode: 'fast' })
-    expect(fast.args.filter(arg => arg.endsWith('.spec.ts'))).toContain('tests/e2e/drag-and-drop.spec.ts')
-    expect(run({ files: [{ path: 'composables/useBoardDndKit.ts' }], body: '' }, 'quality')).toMatchObject({ tier: 'targeted', mode: 'quality' })
-    expect(run({ files: [{ path: 'composables/useBoardDndKit.ts' }], body: '' }, 'typo')).toMatchObject({ tier: 'targeted', mode: 'quality' })
-    expect(run({ files: [{ path: 'docs/a.md' }] }, 'fast').tier).toBe('skip')
-    expect(run({}, 'fast').tier).toBe('full')
+  // #962: no testing mode: the decision has no `mode` field and the old environment override is ignored
+  it('reports no testing mode and ignores KANDO_TESTING_MODE', () => {
+    const input = { files: [{ path: 'composables/useBoardDndKit.ts' }], body: '' }
+    const plain = run(input)
+    expect(plain.tier).toBe('targeted')
+    expect(plain).not.toHaveProperty('mode')
+    expect(run(input, { KANDO_TESTING_MODE: 'fast' })).toEqual(plain)
   })
 
   // Wiring of the git reads (#525), replayed on the commit that caused the escape (#508). The spec text is today's,

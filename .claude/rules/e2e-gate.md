@@ -9,9 +9,10 @@ paths:
 
 # Pre-merge E2E gate
 
-The tiers (docs-only skip, style-only, smoke + mapped specs, `fast` testing mode, `E2E_GATE=full` as the only whole-suite switch) are in the header of `scripts/e2e-gate.mjs` and the `$comment` of `.claude/hooks/e2e-gate.json`; repo scoping, the machine-wide lock and the resume of a failed run are in `.claude/hooks/e2e-before-merge.sh` and its tests (`tests/scripts/e2e-before-merge-hook.test.ts`). `tests/scripts/e2e-gate.test.ts` holds the map coverage, the risk flags and `fast: ["visual-regression"]`; `tests/scripts/ci-e2e-plan.test.ts` holds the output shape (`tier`, `specs`) CI reuses (`scripts/ci-e2e-plan.mjs`).
+The tiers (docs-only skip, style-only, smoke + mapped specs, sprint, `E2E_GATE=full` as the only whole-suite switch) are in the header of `scripts/e2e-gate.mjs` and the `$comment` of `.claude/hooks/e2e-gate.json`; repo scoping, the machine-wide lock and the resume of a failed run are in `.claude/hooks/e2e-before-merge.sh` and its tests (`tests/scripts/e2e-before-merge-hook.test.ts`). `tests/scripts/e2e-gate.test.ts` holds the map coverage, the risk flags and the card geometry rule (#971); `tests/scripts/ci-e2e-plan.test.ts` holds the output shape (`tier`, `specs`) CI reuses (`scripts/ci-e2e-plan.mjs`).
 
-- A new `map` rule is `risk: true` when its area is in the profile's "Risk areas". A non-risk rule needs `fast: [...]` for a spec that measures the rendered page across areas (`phone-hit-areas`, `motion-guard`, `visual-regression`): without it a `fast` PR never runs it (#818, #820 went red on main).
+- A new `map` rule is `risk: true` when its area is in the profile's "Risk areas" (a marker, nothing reads it since the `fast` tier is gone, #962).
+- A rule whose specs measure geometry that a stylesheet alone can move (card width, gaps) gets `style: true`: the style-only tier then runs it too (#971: #969 changed the card width and the gate selected none of the specs that measure it).
 - A PR into the sprint branch `next` gets tier `sprint` (`sprint.specs` + touched specs + the `E2E-specs:` line, #955); the hardening PR `next` -> `main` gets the normal tiers.
 - `GATE BUSY` (another merge holds the lock) failed nothing: retry the merge when that run ends.
 - `visual-regression.spec.ts` is skipped in CI (macOS baselines): a green CI run says nothing about it. A UI PR that moves visible pixels runs it on its own and commits the regenerated PNGs.

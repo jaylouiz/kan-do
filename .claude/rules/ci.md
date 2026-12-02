@@ -11,7 +11,7 @@ paths:
 What a PR runs and the local gate: root `CLAUDE.md` "CI".
 
 - `.github/workflows/ci.yml`: a push to `main` and a manual run (`gh workflow run ci.yml`) run every E2E spec over 8 shards in Playwright's image (`plan` + `e2e`). PR E2E is off by owner decision (2026-11-12, alpha): to turn it back on, drop the `if` on the `plan` job (`scripts/ci-e2e-plan.mjs` still selects the gate's specs). Docs-only changes skip; read-only, no secrets; actions pinned by SHA.
-- `git config core.hooksPath .githooks` (the maintainer's checkout) checks every push at the testing mode (`.githooks/pre-push`, `tests/config/pre-push-hook.test.ts`).
+- `git config core.hooksPath .githooks` (the maintainer's checkout) checks every push (`npm run verify`; a sprint branch the lighter sprint set; `.githooks/pre-push`, `tests/config/pre-push-hook.test.ts`).
 
 ## Cloudflare (the public instance, #279, ADR 021)
 

@@ -6,10 +6,11 @@ import { join, resolve } from 'node:path'
 /**
  * A throwaway checkout for running the real check hooks (#955): `origin/main`, `origin/next` with one sprint commit, and
  * a branch `feat/1-x` with one change, based on `origin/next` (`sprint`) or `origin/main`. `npm` and `npx` are stubs
- * that log their arguments, `scripts/design-scan.mjs` is a stub that logs `design-scan`; the hooks' own helper scripts
- * (`testing-mode.mjs`, `sprint-base.mjs`) are the real ones. `calls()` reads the log, `cleanup()` removes everything.
+ * that log their arguments, `scripts/design-scan.mjs` is a stub that logs `design-scan`; the hooks' own helper script
+ * (`sprint-base.mjs`) is the real one. `modeFile` writes a retired `.claude/testing-mode` (#962: no hook reads it any more).
+ * `calls()` reads the log, `cleanup()` removes everything.
  */
-export function hookRepo({ mode, sprint }: { mode: 'fast' | 'quality', sprint: boolean }) {
+export function hookRepo({ sprint, modeFile }: { sprint: boolean, modeFile?: string }) {
   const root = resolve(__dirname, '../..')
   const dir = mkdtempSync(join(tmpdir(), 'kando-hook-repo-'))
   const repo = join(dir, 'repo')
@@ -26,11 +27,10 @@ export function hookRepo({ mode, sprint }: { mode: 'fast' | 'quality', sprint: b
   }
   const env = { PATH: `${bin}:${process.env.PATH}`, HOME: dir, TMPDIR: dir, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
   const git = (...args: string[]) => execFileSync('git', args, { cwd: repo, env, stdio: 'pipe' }).toString().trim()
-  copyFileSync(join(root, 'scripts/testing-mode.mjs'), join(repo, 'scripts/testing-mode.mjs'))
   copyFileSync(join(root, 'scripts/sprint-base.mjs'), join(repo, 'scripts/sprint-base.mjs'))
   writeFileSync(join(repo, 'scripts/design-scan.mjs'), `import { appendFileSync } from 'node:fs'\nappendFileSync(${JSON.stringify(log)}, 'design-scan\\n')\n`)
   writeFileSync(join(repo, '.gitignore'), 'node_modules\n.nuxt\n.claude/testing-mode\n')
-  writeFileSync(join(repo, '.claude/testing-mode'), `${mode}\n`)
+  if (modeFile !== undefined) writeFileSync(join(repo, '.claude/testing-mode'), `${modeFile}\n`)
   git('init', '-q', '-b', 'main')
   git('add', '.')
   git('commit', '-qm', 'base')

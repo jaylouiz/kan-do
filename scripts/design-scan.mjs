@@ -7,7 +7,8 @@
  * Why here: `.vue` files get the detector's regex rules only, so per edit nothing sees contrast or text size; the
  * pre-merge gate would, but only at merge. This moves the finding to the turn that caused it.
  *
- * Cheap when idle: no design-path change against the merge base = no run; the same content as the last passing run
+ * Cheap when idle: no design-path change against the merge base (with `origin/next` on a sprint branch, #973, else
+ * `origin/main`) = no run; the same content as the last passing run
  * (a hash of every changed design file) = no run. It serves its own production build on a free port
  * (scripts/e2e-server.mjs via Playwright's webServer), so a dev server on :3000 is never touched.
  *
@@ -20,6 +21,7 @@ import { tmpdir } from 'node:os'
 import { join, matchesGlob, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findFreePort } from './release/e2e.mjs'
+import { sprintBase } from './sprint-base.mjs'
 
 const root = resolve(fileURLToPath(import.meta.url), '../..')
 const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' })
@@ -27,9 +29,11 @@ const lines = (out) => out.split('\n').map(s => s.trim()).filter(Boolean)
 
 const config = JSON.parse(readFileSync(join(root, '.claude/hooks/e2e-gate.json'), 'utf8'))
 const designPaths = config.design?.paths ?? []
-const base = git('merge-base', 'origin/main', 'HEAD').stdout.trim()
+// A sprint branch is judged on its own change, against `origin/next` (#973); every other branch against `origin/main`.
+const target = `origin/${sprintBase(root)}`
+const base = git('merge-base', target, 'HEAD').stdout.trim()
 if (!base) {
-  console.log('design-scan: no merge base with origin/main, skipped')
+  console.log(`design-scan: no merge base with ${target}, skipped`)
   process.exit(0)
 }
 const changed = new Set([
@@ -38,7 +42,7 @@ const changed = new Set([
 ])
 const design = [...changed].filter(file => designPaths.some(glob => matchesGlob(file, glob))).sort()
 if (design.length === 0) {
-  console.log('design-scan: no design-path change, skipped')
+  console.log(`design-scan: no design-path change against ${target}, skipped`)
   process.exit(0)
 }
 

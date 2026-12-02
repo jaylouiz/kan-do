@@ -108,8 +108,6 @@ Rules live in `DESIGN.md` (direction, tokens, named rules, recurring patterns; p
 
 ## Hooks
 
-**Testing mode** (#693): `.claude/testing-mode` (untracked; a worktree without its own file reads the main checkout's, kd#222) = `fast` or `quality` (default; missing or unknown reads as `quality`), honoured by the Stop hook, the pre-merge gate, `npm run release --stage` and the workflow skills; switching it is the user's one-way decision. Rules: profile "Verification".
-
 The `Stop` hook (`.claude/hooks/verify.sh`) runs `lint:ci`, `typecheck`, `design:detect`, `vitest run` and, after a design-path change, the rendered Impeccable scan before Claude may finish; a `PostToolUse` hook lints every changed file. Both skip `proto/*` branches. Detail and limits: `.claude/rules/hooks.md`.
 
 A `PreToolUse` Bash hook (`.claude/hooks/guard-commands.sh`) blocks a few commands (list: `.claude/rules/hooks.md`) and names the allowed one in its message. Do not work around it. A worktree-isolated session (background job, isolated subagent) also refuses any Bash call that mixes a VCS command with a `cd`, a `-C`, a `$(…)`, a loop or a heredoc, or that only names the VCS in a text argument: run each VCS command as its own plain call, pass SHAs literally, write scripts with Write.

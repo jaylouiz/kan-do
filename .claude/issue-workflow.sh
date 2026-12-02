@@ -111,7 +111,7 @@ wf_e2e_selection_check() {
   decision=$(jq -n --argjson files "$files" --arg head "$(git rev-parse HEAD 2>/dev/null)" --arg base "${3:-main}" '{files: $files, body: "", baseRefName: $base, headRefOid: $head}' \
     | (cd "$root" && node --disable-warning=ExperimentalWarning scripts/e2e-gate.mjs 2>/dev/null)) || return 0
   [ "$(printf '%s' "$decision" | jq -r '.tier // empty')" ] || return 0
-  case "$(printf '%s' "$decision" | jq -r .tier)" in targeted|fast|sprint) ;; *) return 0 ;; esac
+  case "$(printf '%s' "$decision" | jq -r .tier)" in targeted|sprint) ;; *) return 0 ;; esac
   named=" $(grep '^E2E-specs:' "$1" | sed 's/^E2E-specs://' | tr '\n\r,' '   ' | tr -s ' ') "
   missing=""
   for spec in $(printf '%s' "$decision" | jq -r '.specs[]'); do
@@ -124,7 +124,7 @@ wf_e2e_selection_check() {
 # Pattern-check record (#586; rule: .claude/rules/ui-patterns.md): valid `Pattern:` lines, and for a `diverged from`
 # line a `Rule candidate:` line (#587). Skipped, never failed, when git cannot say what the diff touches.
 # A sprint PR (#955, agent-workflow sprint mode) carries a line-leading `Sprint: next`: its diff and the gate's selection
-# are read against origin/next, and the design review waits for the hardening run; the Pattern lines stay required.
+# are read against origin/next; the Pattern lines and the design review stay required (#973).
 wf_pr_body_check() {
   grep -q '^E2E-specs:' "$1" || { echo "missing the 'E2E-specs: a b c' line (basenames of the E2E specs you ran; spelled with the hyphen). A diff the gate skips (docs, unit tests) writes 'E2E-specs: none' (a leading none names no spec, as in the gate; #915); any other diff names the specs the gate selects, which a later refusal lists"; return 1; }
   [ "$(grep -c '^E2E-specs:' "$1")" -eq 1 ] || { echo "more than one line starts with 'E2E-specs:': keep one and edit it in place (the merge gate reads every such line as spec names)"; return 1; }
@@ -153,7 +153,8 @@ wf_pr_body_check() {
   # Theme and CSS changes (app.config.ts, assets/) are UI too: the design review is a hard gate for them (#342 skipped it).
   printf '%s\n' "$changed" | grep -Eq '^(components/.*\.vue|pages/.*\.vue|layouts/|app\.vue$|app\.config\.ts$|assets/)' || return 0
   local grammar="Pattern grammar (.claude/rules/ui-patterns.md): 'Pattern: <user job> → reused <Element>' | '→ aligned with <Element>' | '→ diverged from <Element>: <reason>' | '→ new (no existing pattern; searched: <terms>)' | 'Pattern: none (<why>)'"
-  [ "$into" = next ] || grep -Eqi '^#+ *Design review' "$1" || { echo "this PR touches UI source files but the body has no '## Design review' section with the review's findings or the concrete error (hard gate, profile 'Design quality')"; return 1; }
+  # a sprint PR too: the design gate runs in the sprint build since #973
+  grep -Eqi '^#+ *Design review' "$1" || { echo "this PR touches UI source files but the body has no '## Design review' section with the review's findings or the concrete error (hard gate, profile 'Design quality')"; return 1; }
   printf '%s\n' "$changed" | grep -Eq '^(components/.*\.vue|pages/.*\.vue|layouts/|app\.vue$)' || return 0
   lines=$(grep -E '^[-* ]*Pattern:' "$1")
   [ -n "$lines" ] || { echo "this PR touches UI source files but the body has no 'Pattern:' line (Pattern check, #586). $grammar"; return 1; }

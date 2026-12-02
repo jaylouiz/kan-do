@@ -21,9 +21,11 @@ full checks.
 
 | Check | Sprint branch / PR into `next` | Everything else |
 |---|---|---|
-| Stop hook, pre-push hook | `lint:ci`, `typecheck`, `design:detect`, `vitest run --changed origin/next`; no rendered scan; both testing modes | unchanged (testing mode) |
+| Stop hook | `lint:ci`, `typecheck`, `design:detect`, `vitest run --changed origin/next`, `vitest run tests/config` (#973: `--changed` misses the ratchet and config tests, PR #964 went red in CI), the rendered Impeccable scan on the branch's own change (`scripts/design-scan.mjs` against `origin/next`) | the full set |
+| pre-push hook | the same without the rendered scan | `npm run verify` |
+| design gate | a UI change: the profile's "Design quality" gate (`/impeccable critique`) on the sprint build's own change, findings under `## Design review` in the PR body (`wf_pr_body_check` asks for it, #973: #968 surfaced only in hardening) | unchanged |
 | pre-merge E2E gate | tier `sprint`: `smoke` + touched specs + the `E2E-specs:` line (`sprint` in `.claude/hooks/e2e-gate.json`); docs-only skip and `E2E_GATE=full` as always | unchanged |
-| PR body (`wf_pr_body_check`) | a line-leading `Sprint: next`: `E2E-specs:` against `origin/next`, `Pattern:` lines required, no `## Design review` | unchanged |
+| PR body (`wf_pr_body_check`) | a line-leading `Sprint: next`: `E2E-specs:` against `origin/next`, `Pattern:` lines and `## Design review` (UI) required | unchanged |
 | GitHub CI | the PR's `quality` job (`gh pr checks` before the sprint merge) | unchanged |
 
 Tests a sprint build writes: logic with a branch, and the profile's "Risk areas"; the rest of the cases go under the PR's
@@ -31,8 +33,9 @@ Tests a sprint build writes: logic with a branch, and the profile's "Risk areas"
 
 ## Deferred to hardening
 
-Rendered Impeccable scan and the design gate (`/impeccable critique`), visual baselines, ARIA state snapshots, screenshots
-at 390px and other viewports, the copy pass, the code review, the remaining test cases, migrations of persisted shapes.
+Visual baselines, ARIA state snapshots, screenshots at 390px and other viewports, the copy pass, the code review, the
+remaining test cases, migrations of persisted shapes. (The rendered scan and the design gate run in the sprint build since
+#973; hardening runs one final scan over the merged `next`.)
 
 ## Test build
 
@@ -51,18 +54,24 @@ these are kan-do's steps, in order):
    in `gh pr list --base next --state merged`), then `git merge origin/main`.
 3. **Deferred items**: collect every merged sprint PR's `## Deferred to hardening`
    (`gh pr list --base next --state merged --json number,body`) and work each one off.
-4. **Full verification**, `quality` whatever `.claude/testing-mode` says (`.claude/issue-workflow/verification.md`): tests
-   for all cases of each accepted issue, regression tests, `npx vitest run tests/config`, `npm run verify`.
+4. **Full verification** (`.claude/issue-workflow/verification.md`): tests for all cases of each accepted issue,
+   regression tests, `npx vitest run tests/config`, `npm run verify`.
 5. **UI**: screenshots desktop + 390px (profile "Screenshots"), `visual-regression` baselines on the production build,
-   the rendered Impeccable scan and ARIA state snapshots (`tests/e2e/design-detect.spec.ts`,
-   `tests/e2e/state-structure.spec.ts`), the design gate of the profile's "Design quality".
+   ARIA state snapshots (`tests/e2e/state-structure.spec.ts`), one final rendered Impeccable scan over the merged `next`
+   (`tests/e2e/design-detect.spec.ts`; the sprint builds scanned their own changes) and the design gate of the profile's
+   "Design quality" on the whole sprint.
 6. **Copy**: the `copy-writer` pass over every new or changed key; new terms stay `proposed`.
 7. **Persisted shapes**: find every change (`git diff origin/main...HEAD -- store/ composables/ lib/dataStorage.ts
    'utils/dataFile/**' src-tauri/` and `PERSISTED_KEYS`) and give each a migration or a backward-compatible read for the
    real app, covered by a test that loads the old shape (`.claude/rules/persistence.md`). Kan-do Next's data was
    disposable; the real app's is not.
-8. **Review and gate**: the review route of a lead, and the E2E gate tier for the whole `next` → `main` diff
-   (`gh pr view <pr> --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`, every selected spec on the
-   `E2E-specs:` line; the base is `main`, so the full tiers apply).
+8. **Review and gate**: the review route of a lead; the `E2E-specs:` line names every spec the gate selects for the whole
+   `next` → `main` diff (`gh pr view <pr> --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`; the base
+   is `main`, so the full tiers apply). **One final gate run** (#973; the pilot ran a full run and then the merge gate on
+   the same head, 12-15 min each): no intermediate full E2E run; once the head is final (review fixes pushed), run the
+   merge hook itself from the PR head's worktree, which runs the full suite and stamps the head without merging:
+   `printf '{"tool_input":{"command":"E2E_GATE=full gh pr merge <pr>"}}' | bash .claude/hooks/e2e-before-merge.sh`
+   (`run_in_background`, `timeout: 7200000`; exit 0 = passed and stamped, 2 = blocked, its message says why). The
+   coordinator's merge of the same head finds the `<sha>.full` stamp and runs nothing; any later commit needs a new run.
 9. **Hardening rule**: fix only what changes no visible behaviour. A changed flow, text, state or look is one decision
    request on the sprint tracker, never a silent fix.

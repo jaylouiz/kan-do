@@ -111,7 +111,6 @@ Changes here are expensive or fragile; they raise the tech-check rating and get 
 ## Verification
 
 Full text: .claude/issue-workflow/verification.md (read when: Build step 5, Specify sizing)
-- testing mode (#693): `.claude/testing-mode` holds `fast` or `quality` (default and fallback `quality`); read it before writing tests or choosing checks (what `fast` trims: the partial)
 - gate command: `npm run verify` (lint:ci, typecheck, vitest; the Stop hook runs the same)
 - E2E: `PORT=<free port> npm run test:e2e -- tests/e2e/<name>.spec.ts`, always the production build, never `nuxt dev`; list the specs you ran as `E2E-specs: a b c` (basenames) in the PR body
 - gate tier before READY: `gh pr view <pr> --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`, run what its `tier` says (tiers: `.claude/rules/e2e-gate.md`)
@@ -127,7 +126,7 @@ Full text: .claude/issue-workflow/verification.md (read when: Build step 5, Spec
 ## Decisions
 
 User decision 2026-10-30. Rule, labels and `~/.claude/agent-workflow/bin/decide.sh`: `~/.claude/agent-workflow/reference/decisions.md`.
-- one-way (a decision request, the issue parks): a Design round of a `needs-design` issue; changing a DESIGN.md principle, named rule or token other than the palette (detail that lives in code, such as timings, sizes or a component's exact look, is two-way: decide, record it in the issue and the component's doc block); deleting or rewriting existing user data (persisted state, Notion/Todoist/GitHub content); release or other outward-facing actions; switching the testing mode or weakening a verification gate (Stop hook, pre-merge E2E gate, release checks; #693); a held merge; low confidence on something expensive to undo
+- one-way (a decision request, the issue parks): a Design round of a `needs-design` issue; changing a DESIGN.md principle, named rule or token other than the palette (detail that lives in code, such as timings, sizes or a component's exact look, is two-way: decide, record it in the issue and the component's doc block); deleting or rewriting existing user data (persisted state, Notion/Todoist/GitHub content); release or other outward-facing actions; weakening a verification gate (Stop hook, pre-merge E2E gate, release checks; #693); a held merge; low confidence on something expensive to undo
 - explicitly two-way (decide, record in `## Decisions` + `~/.claude/agent-workflow/bin/decide.sh record`, continue, merge): technical structure (e.g. a separate settings store vs. reusing a store); `custom-forest` palette changes (also recorded in DESIGN.md); integration changes that hit no one-way item; data model or persisted-shape changes, provided old persisted data still loads (migration or backward-compatible read, covered by a test); a scope change against the issue that the coordinator (standalone: the reviewer) agrees is reasonable
 - digest cap: 2h (`--cap 7200`, the script default)
 
@@ -135,8 +134,8 @@ User decision 2026-10-30. Rule, labels and `~/.claude/agent-workflow/bin/decide.
 
 Full text: .claude/issue-workflow/sprint.md (read when: a sprint build, merge or hardening)
 - integration branch: `next`, never deployed
-- light checks: lint, typecheck, `design:detect`, changed unit tests, gate tier `sprint`; recognised by `scripts/sprint-base.mjs`, the PR base and the body line `Sprint: next`
-- deferred: rendered scan, design gate, baselines, 390px, copy pass, review
+- light checks: lint, typecheck, `design:detect`, changed unit tests, `tests/config`, the rendered scan and the design gate of a UI change, gate tier `sprint`; recognised by `scripts/sprint-base.mjs`, the PR base and the body line `Sprint: next`
+- deferred: baselines, 390px, copy pass, review
 - test build: `npm run next:install` (detached, notification when ready)
 - hardening checklist: the partial; persisted-shape changes get a migration for the real app
 

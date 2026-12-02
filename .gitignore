@@ -47,7 +47,7 @@ tests/e2e/test-results/**
 .claude/settings.local.json
 .claude/launch.json
 .claude/worktrees/
-# testing mode (#693): per checkout; the hooks read a missing file as `quality`
+# retired testing mode file (#693, removed in #962): nothing reads it; ignored so a leftover copy is never committed
 .claude/testing-mode
 # installed per machine by `playwright-cli install --skills` (.claude/hooks/cloud-setup.sh)
 .claude/skills/playwright-cli/

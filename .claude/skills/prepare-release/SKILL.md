@@ -62,7 +62,7 @@ Format and rules: `release-notes/README.md` (parser `lib/releaseNotesFormat.mjs`
 - **Fixes**: one short English line per user-noticeable fix or smaller improvement, with `(#n)`.
   Internal work stays out.
 - A scope in the argument narrows the Highlights (and Fixes) to that scope.
-- **Stage** (#693): `alpha` | `beta` | `stable`, default `alpha`. An `alpha`/`beta`/`stable` word in the argument pins it. Write it as the last `## Fixes` line, `Stage: <stage>` (a `None.`-highlights file still gets a `## Fixes` section for it). Read `.claude/testing-mode`: a `stable` release needs `quality`; when it says `fast`, stop and tell the user to switch it first (one-way, theirs to decide).
+- **Stage** (#693): `alpha` | `beta` | `stable`, default `alpha`. An `alpha`/`beta`/`stable` word in the argument pins it. Write it as the last `## Fixes` line, `Stage: <stage>` (a `None.`-highlights file still gets a `## Fixes` section for it).
 
 ## 5. Validate
 
@@ -81,11 +81,11 @@ is" / "edit". After a yes commit only the notes file (`docs(release): notes for 
 
 ## 7. Publish (alpha, beta) or hand over (stable)
 
-`alpha` or `beta`: run `npm run release <version> -- --stage <stage>` yourself with `run_in_background` (in `quality` testing mode verify, the full E2E suite, the build and notarization exceed the 10 minute foreground limit; `fast` skips verify and E2E), wait for its notification, never `--skip-verify` or `--skip-e2e`, read its result, then walk the "Verify a release" checklist in `docs/release.md`; on a failure report it with the "Recovery" section and do not retry blindly. `stable`: tell the user to run, in this session:
+`alpha` or `beta`: run `npm run release <version> -- --stage <stage>` yourself with `run_in_background` (verify, the full E2E suite, the build and notarization exceed the 10 minute foreground limit), wait for its notification, never `--skip-verify` or `--skip-e2e`, read its result, then walk the "Verify a release" checklist in `docs/release.md`; on a failure report it with the "Recovery" section and do not retry blindly. `stable`: tell the user to run, in this session:
 
 ```
 ! npm run release <version> -- --stage <stage>
 ```
 
-It runs `npm run verify` and the full E2E suite (about 6 minutes on a quiet machine, against a production build; an alpha or beta release in fast testing mode skips verify and E2E altogether, a stable one always runs the full suite), builds, signs and publishes. Afterwards
+It runs `npm run verify` and the full E2E suite (about 6 minutes on a quiet machine, against a production build; every stage runs it), builds, signs and publishes. Afterwards
 point at the "Verify a release" checklist in `docs/release.md`; on a failure, its "Recovery" section.

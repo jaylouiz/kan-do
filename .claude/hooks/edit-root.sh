@@ -42,7 +42,7 @@ kando_recorded_roots() { [ -f "$(kando_roots_file "$1")" ] && sort -u "$(kando_r
 # State, not recorded edits: it also sees what the per-edit hooks miss (a JSON or lockfile written by Bash, a merge).
 
 # kando_tree_inputs <root>: what the checks read: commit, uncommitted diff, untracked files (content hashes).
-# verify.sh hashes it plus the testing mode into its pass fingerprint.
+# verify.sh hashes it plus its tier into its pass fingerprint.
 kando_tree_inputs() {
   (
     cd "$1" || exit 0

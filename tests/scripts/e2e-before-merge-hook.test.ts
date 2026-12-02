@@ -1127,7 +1127,7 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     const npmLog = join(bin, 'npm.log')
     const lockDir = join(dir, '.git', 'kando-e2e-gate.lock')
     const stampDir = join(dir, '.git', 'kando-e2e-pass')
-    const hookEnv = (env: Record<string, string>) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_PROJECT_DIR: dir, GH_REPO: 'o/r', KANDO_TESTING_MODE: 'quality', E2E_GATE: '', E2E_GATE_LOCK_POLL_SECONDS: '0.2', FAKE_NPM_LOG: npmLog, ...env })
+    const hookEnv = (env: Record<string, string>) => ({ ...process.env, PATH: `${bin}:${process.env.PATH}`, CLAUDE_PROJECT_DIR: dir, GH_REPO: 'o/r', E2E_GATE: '', E2E_GATE_LOCK_POLL_SECONDS: '0.2', FAKE_NPM_LOG: npmLog, ...env })
     const input = JSON.stringify({ tool_input: { command: 'gh pr merge 77 --merge' } })
     const hookPath = resolve(root, '.claude/hooks/e2e-before-merge.sh')
     const run = (env: Record<string, string> = {}) => spawnSync('bash', [hookPath], { input, encoding: 'utf8', env: hookEnv(env) })

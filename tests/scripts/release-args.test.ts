@@ -46,9 +46,12 @@ describe('release arguments', () => {
     expect(parseArgs([], {}).error).toContain('--stage alpha|beta|stable')
   })
 
-  it('runs the fast E2E tier only for a non-stable stage in fast mode, after verify', () => {
+  // #962: the fast testing mode is gone; every stage runs verify and the full suite
+  it('reads no testing mode and runs verify and the full suite for every stage', () => {
     const script = readFileSync(resolve(root, 'scripts/release.mjs'), 'utf8')
-    expect(script).toContain("const fast = mode === 'fast' && stage !== 'stable'")
+    expect(script).not.toMatch(/testing-mode|readTestingMode|fastReleaseSpecs|options\.mode/)
+    expect(script).toContain("run('npm', ['run', 'verify'])")
+    expect(script).toContain('stampPath(commonDir, sha, FULL_KEY)')
   })
 
   it('rejects a missing version, unknown flags and extra arguments', () => {
