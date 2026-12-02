@@ -159,6 +159,20 @@ test.describe('/ui one-page view: dev-tool acceptance', () => {
     })
   }
 
+  // #976: the header is a container query container (#968, `container-type: inline-size`), whose width never comes from its content: in a
+  // shrink-wrapped sample wrapper it collapsed to 0 px, the title hung out of it and overflowed the page by a pixel on Linux fonts.
+  test('the BoardColumnHeader samples stand in a column-wide frame, not collapsed, and inside the page at 390', async ({ page }) => {
+    await openCatalog(page, 'c=BoardColumnHeader', { width: 390, height: 844 })
+    const sample = page.locator('[data-kd-sample="BoardColumnHeader:variant:s0-add"]')
+    await expect(sample).toBeAttached()
+    const header = sample.locator('.column-header')
+    expect((await header.boundingBox())!.width).toBeGreaterThan(300)
+    const add = sample.getByRole('button')
+    const addBox = (await add.boundingBox())!
+    expect(addBox.x + addBox.width).toBeLessThanOrEqual(390 - 16 + 0.5)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
+  })
+
   test('a matrix scrolls inside its own keyboard-focusable region, never the page', async ({ page }) => {
     await openCatalog(page, 'c=UButton', { width: 390, height: 844 })
     await values(page).getByRole('button', { name: 'Whole theme' }).click()
