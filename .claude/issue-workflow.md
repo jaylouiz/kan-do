@@ -131,6 +131,15 @@ User decision 2026-10-30. Rule, labels and `~/.claude/agent-workflow/bin/decide.
 - explicitly two-way (decide, record in `## Decisions` + `~/.claude/agent-workflow/bin/decide.sh record`, continue, merge): technical structure (e.g. a separate settings store vs. reusing a store); `custom-forest` palette changes (also recorded in DESIGN.md); integration changes that hit no one-way item; data model or persisted-shape changes, provided old persisted data still loads (migration or backward-compatible read, covered by a test); a scope change against the issue that the coordinator (standalone: the reviewer) agrees is reasonable
 - digest cap: 2h (`--cap 7200`, the script default)
 
+## Sprint
+
+Full text: .claude/issue-workflow/sprint.md (read when: a sprint build, merge or hardening)
+- integration branch: `next`, never deployed
+- light checks: lint, typecheck, `design:detect`, changed unit tests, gate tier `sprint`; recognised by `scripts/sprint-base.mjs`, the PR base and the body line `Sprint: next`
+- deferred: rendered scan, design gate, baselines, 390px, copy pass, review
+- test build: `npm run next:install` (detached, notification when ready)
+- hardening checklist: the partial; persisted-shape changes get a migration for the real app
+
 ## Orchestration
 
 Runner: Orca, max 5 concurrent workers; executable facts (ports, risk globs, verify/build, after-merge steps, deploy check, PR-body check): `.claude/issue-workflow.sh`. Load rules, serializing, the merge gate, Notion contract runs, CI reruns, merging yourself, after merge:
