@@ -157,3 +157,19 @@ test('the pill window reserves no gutter, so the pill is painted to its right en
   expect(box).toEqual({ gutter: 0, classic: false })
   expect(await pill.evaluate(el => Math.round(el.getBoundingClientRect().right))).toBe(280)
 })
+
+// A full-window stage covers the board and nothing scrolls under it: its photo reaches the window's right edge, no page-coloured strip (#965)
+for (const viewport of [{ name: 'desktop', width: 1280, height: 700 }, { name: 'wide', width: 1800, height: 700 }]) {
+  test(`the day recap's photo reaches the right edge with a classic bar (${viewport.name})`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    await forceClassicScrollbar(page)
+    await page.goto('/tasks?seed=newday')
+    await expect(page.getByTestId('new-day-recap')).toBeVisible()
+    const edges = () => page.evaluate(() => ({
+      photo: document.querySelector('.recap-stage__photo')!.getBoundingClientRect().right,
+      window: window.innerWidth,
+    }))
+    await expect.poll(edges).toEqual(expect.objectContaining({ photo: viewport.width, window: viewport.width }))
+    expect(await page.evaluate(() => document.documentElement.clientWidth), 'no gutter while the stage covers the window').toBe(viewport.width)
+  })
+}
