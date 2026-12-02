@@ -129,6 +129,7 @@ import { armLift, boardPlaceLocation } from '~/lib/boardPlace'
 import { cssTimeMs } from '~/lib/cssTime'
 import { useLocaleFormat } from '~/composables/useLocaleFormat'
 import { useIsDesktop } from '~/composables/useIsDesktop'
+import { useStageMarker } from '~/composables/useStageMarker'
 import { dayMonthName } from '~/utils/recapDay'
 import { weekdayName } from '~/utils/doneDayLabel'
 

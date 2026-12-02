@@ -104,6 +104,7 @@ import DayCloseTopics from '~/components/board/DayCloseTopics.vue'
 import { useDayClose, useDayCloseData } from '~/composables/useDayClose'
 import { dayCloseBlocked, useDayCloseAction } from '~/composables/useDayCloseAction'
 import { useLocaleFormat } from '~/composables/useLocaleFormat'
+import { useStageMarker } from '~/composables/useStageMarker'
 import { cssTimeMs } from '~/lib/cssTime'
 import { timeBoxGroups, topicRows } from '~/utils/dayClose'
 
