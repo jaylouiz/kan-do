@@ -1101,7 +1101,8 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     '',
   ].join('\n')
 
-  const setup = () => {
+  /** `base` and `files` shape the PR the gh stub reports (#955: a PR into `next`). */
+  const setup = ({ base = 'main', files = 'scripts/e2e-gate.mjs' } = {}) => {
     const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kando-hook-run-')))
     const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8' }).trim()
     git('init', '-q')
@@ -1114,8 +1115,8 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     writeFileSync(join(bin, 'gh'), [
       '#!/bin/sh',
       'case "$*" in',
-      '  *pulls/77/files*) echo scripts/e2e-gate.mjs ;;',
-      `  *pulls/77*) echo '{"head":{"sha":"${sha}"},"base":{"ref":"main"},"body":"Gate change."}' ;;`,
+      `  *pulls/77/files*) echo ${files} ;;`,
+      `  *pulls/77*) echo '{"head":{"sha":"${sha}"},"base":{"ref":"${base}"},"body":"Gate change."}' ;;`,
       '  *) exit 1 ;;',
       'esac',
       '',
@@ -1152,6 +1153,20 @@ describe('e2e-before-merge hook: gate lock and progress (#830)', () => {
     writeFileSync(join(lockDir, 'owner'), owner ? owner(pid, started) : `${pid}\t${started}\t55\tfeedc0ffee1234567\t118\t${Math.floor(Date.now() / 1000) - 600}\n`)
     return child
   }
+
+  it('runs the sprint tier for a PR into next and the targeted tier for the same PR into main (#955)', () => {
+    const sprint = setup({ base: 'next', files: 'store/tasks.ts' })
+    const intoNext = sprint.run()
+    expect(intoNext.status, intoNext.stderr).toBe(0)
+    expect(intoNext.stderr).toContain('tier=sprint')
+    expect(sprint.specsOf(sprint.npmCalls()[0]).map(file => file.replace(/^.*\//, ''))).toEqual(['smoke.spec.ts'])
+    expect(sprint.ledgerRows().at(-1)?.slice(3, 5)).toEqual(['sprint', '1'])
+    const classic = setup({ base: 'main', files: 'store/tasks.ts' })
+    const intoMain = classic.run()
+    expect(intoMain.status, intoMain.stderr).toBe(0)
+    expect(intoMain.stderr).toContain('tier=targeted')
+    expect(classic.specsOf(classic.npmCalls()[0]).length).toBeGreaterThan(5)
+  })
 
   it('keeps the hook timeout in step with .claude/settings.json', () => {
     const settings = JSON.parse(readFileSync(join(root, '.claude/settings.json'), 'utf8')) as { hooks: Record<string, { hooks: { command: string, timeout?: number }[] }[]> }

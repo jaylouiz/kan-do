@@ -25,6 +25,11 @@ describe('planE2e', () => {
     expect(plan).toMatchObject({ run: true, tier: 'targeted', specs: ['board', 'smoke'], total: 1, shards: [1] })
   })
 
+  it('runs the listed specs of a pull request into next (gate tier sprint, #955)', () => {
+    expect(planE2e({ event: 'pull_request', decision: { tier: 'sprint', specs: ['smoke'] } })).toMatchObject({ run: true, tier: 'sprint', specs: ['smoke'], total: 1, shards: [1] })
+    expect(planE2e({ event: 'pull_request', decision: { tier: 'sprint', specs: [] } })).toMatchObject({ run: false, tier: 'sprint' })
+  })
+
   it('runs exactly the listed specs of a targeted pull request', () => {
     const plan = planE2e({ event: 'pull_request', decision: { tier: 'targeted', specs: ['copy-editor', 'smoke'] } })
     expect(plan.specs).toEqual(['copy-editor', 'smoke'])
