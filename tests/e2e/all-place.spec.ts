@@ -614,6 +614,30 @@ test.describe('The place "Alle" (#354), desktop', () => {
     await expect(page.getByTestId('not-planned-add')).toBeDisabled()
   })
 
+  test('#941: one card at a time on "Alle": "Für heute"\'s button waits while "Alle Aufgaben" holds a card or the add sheet its draft, and the other way round', async ({ context, page }) => {
+    await seedLocalBoard(context, BOARD)
+    await gotoAll(page)
+    const forToday = page.locator('#column-open').getByTestId('add-task-header-button')
+    await expect(forToday).toBeEnabled()
+    await page.getByTestId('not-planned-add').click()
+    await expect(page.getByTestId('new-card-title')).toBeFocused()
+    await expect(forToday).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('new-card-flow')).toHaveCount(0)
+    await expect(forToday).toBeEnabled()
+    await forToday.click()
+    await expect(page.locator('#column-open').getByTestId('new-card-flow')).toHaveCount(1)
+    await expect(page.getByTestId('not-planned-add')).toBeDisabled()
+    await expect(forToday).toBeDisabled()
+  })
+
+  test('#941: "Für heute"\'s button is disabled while the add sheet\'s draft is up on "Alle"', async ({ context, page }) => {
+    await seedLocalBoard(context, BOARD)
+    await page.goto('/all/add')
+    await expect(board(page)).toHaveAttribute('data-place', 'all')
+    await expect(page.locator('#column-open').getByTestId('add-task-header-button')).toBeDisabled()
+  })
+
   test('a board without any task: both columns blank, the add button works', async ({ context, page }) => {
     await seedLocalBoard(context, [])
     await gotoAll(page)

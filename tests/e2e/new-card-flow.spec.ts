@@ -299,7 +299,7 @@ for (const { name, viewport, touch } of [
       await expect(card(page).locator('.ncf__face .task-title-text')).toHaveCSS('visibility', 'hidden')
 
       // the 140-character maximum is more than the card has room for: it scrolls inside, never out of the card
-      await field.fill(`${long} ${long}`.slice(0, 140))
+      await field.fill(`${long} ${long} ${long}`.slice(0, 140))
       await settleAnimations(page)
       const grown = await box(field)
       const flowNow = await box(card(page))

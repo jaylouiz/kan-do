@@ -46,7 +46,7 @@
       :task-count="tasks.length + extraItems.length"
       :is-empty="isEmpty && !hasGaps"
       :show-add="showAddButton"
-      :add-disabled="addSlotRef?.isDrafting ?? false"
+      :add-disabled="(addSlotRef?.isDrafting ?? false) || (addSlotRef?.blockedByOtherCard ?? false)"
       @add="addSlotRef?.open()"
     />
 
@@ -604,7 +604,7 @@ const headerRef = ref<{ addButtonEl: () => HTMLElement | null } | null>(null);
 /** Where focus goes after a cancelled draft: the header's button, or the empty state's button while that one is away (#853) */
 const addFocusFallback = () =>
   headerRef.value?.addButtonEl() ?? columnEl.value?.querySelector<HTMLElement>('[data-testid="board-empty-add"]') ?? null;
-const addSlotRef = ref<{ open: () => void; isDrafting: boolean } | null>(null);
+const addSlotRef = ref<{ open: () => void; isDrafting: boolean; blockedByOtherCard: boolean } | null>(null);
 
 // Hover/focus handlers kept as no-ops for template compatibility
 const handlePointerMove = () => {};

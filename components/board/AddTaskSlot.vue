@@ -3,11 +3,11 @@
 @kind component
 @category action
 @description Draft host of a column: the box the draft card of the task being added appears in (#125). Jetzt: a card-sized add-and-start control that morphs into its draft in the same box. Offen (#248): no button of its own, the header's add button asks it to open; its draft enters at the start of the list
-@usage Offen: first item of the task list (BoardColumn); on "Alle" a second `in-card` host at the top of the "Alle Aufgaben" list (BoardNotPlanned, #567: its header button and the empty note's button open it, the task is made not planned), opened by the header button (`open()`) or by the sheet's draft (`/tasks/add`). Jetzt: overlay of the empty column (BoardColumnProgressContent), opens add-and-start
+@usage Offen: first item of the task list (BoardColumn); on "Alle" a second `in-card` host at the top of the "Alle Aufgaben" list (BoardNotPlanned, #567: its header button and the empty note's button open it, the task is made not planned) and a third in "Für heute" (`planned`, #941: a planned task), opened by the header button (`open()`) or by the sheet's draft (`/tasks/add`). Jetzt: overlay of the empty column (BoardColumnProgressContent), opens add-and-start
 @avoid Not the full add form: the sheet's TaskForm adds with all fields, NewCardFlow asks the guided questions; not for editing an existing task.
 @responsibility
 - Offen (#248): renders nothing but the draft. While no draft is open it has no box at all (`display: contents` root, no wrapper), so card positions in the list equal a board without any slot and the list's gap never opens above the first card. The draft card enters at the top: its wrapper animates the row height 0fr to 1fr with opacity, and a negative bottom margin cancels the list gap while closed, so the cards below follow in step (--duration-base = 200ms, --ease-emphasized); cancel leaves just as fast and the cards close up; reduced motion is instant
-- Exposes `open()` (the header button's entry; the in-card flow for `inCard`, `open` emit otherwise) and `isDrafting` (the header button disables itself while it is true: a second click never opens a second card). Cancel and Esc hand focus to `focusFallback` (the header button); a save focuses the saved card (as before)
+- Exposes `open()` (the header button's entry; the in-card flow for `inCard`, `open` emit otherwise) and `isDrafting` / `blockedByOtherCard` (the header button disables itself while either is true: a second click never opens a second card; the second is the planned slot of "Für heute" on "Alle" while the other side's card or the add sheet's draft is up, #941). Cancel and Esc hand focus to `focusFallback` (the header button); a save focuses the saved card (as before)
 - Jetzt: native button named by its visible label, in a regular card's box (width, --task-card-height, card radius); the box never changes size, so layout, hit area and DnD rects stay put. Inside it `.add-task-button-surface` (centred icon + label) is always the full card shape; on pointer devices surface and label appear (covering the empty Jetzt's placeholder, #805) only while the Jetzt section is hovered or the slot has focus; touch has no button, the placeholder shows
 - In-card adding (#649, `inCard`, Offen): `open()` shows NewCardFlow in the slot instead of the sheet. Esc on a typed title also shows a "Rückgängig" toast that reopens the card with it (#665), but only before the first confirm: from then on the task is stored (#758) and every close keeps it (no toast). Esc, a press outside a blank card, the sheet opening cancel it and send focus back (a press on a card cancels a blank one on release; a drag keeps the card, hidden in its place with what was typed, and it takes the focus back after the drop, #248); a save swaps it for the saved card (no fade) and focuses that card; on a phone the page scrolls that card clear of the toast (`revealSavedCard`, #665), making room first when the cards fill the page. Jetzt and every other entry (palette, nav, menu) keep the sheet
 - While the in-card form is open the Jetzt focus overlay steps aside (useInCardAdding, kd#56)
@@ -63,7 +63,7 @@ import NewCardFlow from '~/components/board/NewCardFlow.vue';
 import TaskDraftCard from '~/components/board/TaskDraftCard.vue';
 import { useTaskDraft } from '~/composables/useTaskDraft';
 import { useBoardPlace } from '~/composables/useBoardPlace';
-import { trackInCardAdding } from '~/composables/useInCardAdding';
+import { inCardAdding, trackInCardAdding } from '~/composables/useInCardAdding';
 import { TaskStatus } from '~/types/taskStatus';
 import { focusWhenReady, findSavedCardElement } from '~/utils/focusRecovery';
 import { revealSavedCard } from '~/utils/revealDraft';
@@ -116,6 +116,9 @@ const flowSaved = ref(false);
 const isSheetDrafting = computed(() => draftTask.value?.status === props.status
   && !(props.status === TaskStatus.Open && place.value === 'all'));
 const isDrafting = computed(() => isSheetDrafting.value || flowOpen.value);
+/** "Für heute" on "Alle" (#941): one card at a time (#567). While "Alle Aufgaben" holds a card or the add sheet's draft is up, this slot's button waits, so no second card opens and none is overwritten */
+const blockedByOtherCard = computed(() => props.planned && place.value === 'all' && !flowOpen.value
+  && (inCardAdding.value || draftTask.value !== null));
 
 /** The add route loaded directly (the first route of the session): its draft stands at once, the cards do not move on page load (#594) */
 const restDraft = ref(false);
@@ -127,7 +130,7 @@ watch([() => route.path, loadRestEnds], () => { restDraft.value = false; }, { fl
 
 /** The header button's entry (Offen) and the Jetzt button's click. A second call while a draft is up does nothing */
 function open() {
-  if (isDrafting.value) return;
+  if (isDrafting.value || blockedByOtherCard.value) return;
   if (!props.inCard) {
     emit('open');
     return;
@@ -200,7 +203,7 @@ watch(place, (next, prev) => {
 /** Neither button nor draft: nothing to reserve the card box for */
 const isEmpty = computed(() => !props.showButton && !isDrafting.value);
 
-defineExpose({ open, isDrafting });
+defineExpose({ open, isDrafting, blockedByOtherCard });
 </script>
 
 <style scoped>
