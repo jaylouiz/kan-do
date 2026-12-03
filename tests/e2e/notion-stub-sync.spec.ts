@@ -1,5 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
 import { seedNotionBoard, DEFAULT_NOTION_SEED_CONFIG } from './helpers/seed'
+import { NOTION_STUB_API_KEY } from './helpers/constants'
+import recordedSelectSource from '../fixtures/notion/recorded/select/data-source.json' with { type: 'json' }
+import recordedSelectQuery from '../fixtures/notion/recorded/select/query-page-1.json' with { type: 'json' }
+import recordedStatusSource from '../fixtures/notion/recorded/status/data-source.json' with { type: 'json' }
+import recordedStatusQuery from '../fixtures/notion/recorded/status/query-page-1.json' with { type: 'json' }
 
 /**
  * The server-side Notion stub keeps page state per session token: a status write is
@@ -120,4 +125,39 @@ test.describe('Custom property the task has no entry for yet (#184)', () => {
     await page.waitForTimeout(500)
     expect(writes).toEqual([])
   })
+})
+
+test.describe('Recorded Notion responses (#995)', () => {
+  // `data=recorded`: the stub replays real responses recorded from the sandbox (tests/fixtures/notion/recorded/)
+  const RECORDED = {
+    select: { source: recordedSelectSource.response.body, query: recordedSelectQuery.response.body },
+    status: { source: recordedStatusSource.response.body, query: recordedStatusQuery.response.body },
+  } as const
+  const OFFEN = 'Angebot für Kunde A schreiben' // first row of the recorded query (Today)
+
+  for (const variant of ['select', 'status'] as const) {
+    test(`${variant} Status: the board loads the recorded pages and a status move reads back in Notion's read shape`, async ({ context, page, baseURL }) => {
+      const { source, query } = RECORDED[variant]
+      const token = `${NOTION_STUB_API_KEY}:data=recorded:${variant === 'status' ? 'status=native:' : ''}${crypto.randomUUID()}`
+      await seedNotionBoard(context, [], { token, databaseId: source.parent.database_id, dataSourceId: source.id })
+      await page.goto(`${baseURL}/tasks`)
+
+      await expect(column(page, 'open').getByText(OFFEN)).toBeVisible()
+      await expect(column(page, 'progress').getByText('Release-Notes formulieren')).toBeVisible()
+      await expect(column(page, 'waiting').getByText('Rückmeldung von Legal abwarten')).toBeVisible()
+
+      await moveTo(page, OFFEN, 'Wartet')
+      await expect(column(page, 'waiting').getByText(OFFEN)).toBeVisible()
+
+      const pageId = query.results.find((row) => row.properties.Name.title[0]?.plain_text === OFFEN)!.id
+      const waiting = (source.properties.Status as { [key: string]: { options: Array<{ id: string; name: string; color: string }> } })[variant]!.options
+        .find((option) => option.name === 'Waiting')!
+      await expect
+        .poll(async () => {
+          const res = await page.request.get(`/api/notion/pages?pageId=${pageId}`, { headers: { Authorization: `Bearer ${token}` } })
+          return (await res.json()).properties.Status
+        })
+        .toEqual({ id: source.properties.Status.id, type: variant, [variant]: { id: waiting.id, name: 'Waiting', color: waiting.color } })
+    })
+  }
 })

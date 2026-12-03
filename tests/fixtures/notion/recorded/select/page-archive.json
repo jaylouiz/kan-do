@@ -1,0 +1,112 @@
+{
+  "name": "page-archive",
+  "variant": "select",
+  "notionVersion": "2025-09-03",
+  "request": {
+    "method": "patch",
+    "path": "pages/00000000-0000-4000-8000-000000000027",
+    "body": {
+      "archived": true
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "object": "page",
+      "id": "00000000-0000-4000-8000-000000000027",
+      "created_time": "2026-01-01T00:00:00.000Z",
+      "last_edited_time": "2026-01-01T00:00:00.000Z",
+      "created_by": {
+        "object": "user",
+        "id": "00000000-0000-4000-8000-000000000002"
+      },
+      "last_edited_by": {
+        "object": "user",
+        "id": "00000000-0000-4000-8000-000000000002"
+      },
+      "cover": null,
+      "icon": null,
+      "parent": {
+        "type": "data_source_id",
+        "data_source_id": "00000000-0000-4000-8000-000000000001",
+        "database_id": "00000000-0000-4000-8000-000000000016"
+      },
+      "in_trash": true,
+      "is_archived": false,
+      "is_locked": false,
+      "properties": {
+        "Priorität": {
+          "id": "Dt%5By",
+          "type": "select",
+          "select": null
+        },
+        "Thema": {
+          "id": "FNAk",
+          "type": "select",
+          "select": null
+        },
+        "Aufwand": {
+          "id": "IZFY",
+          "type": "number",
+          "number": 5
+        },
+        "Status": {
+          "id": "Lal%7B",
+          "type": "select",
+          "select": {
+            "id": "00000000-0000-4000-8000-000000000011",
+            "name": "Waiting",
+            "color": "orange"
+          }
+        },
+        "Ungeplant": {
+          "id": "UXPO",
+          "type": "checkbox",
+          "checkbox": false
+        },
+        "Erledigt am": {
+          "id": "_uMe",
+          "type": "date",
+          "date": null
+        },
+        "Aktivität": {
+          "id": "acTi",
+          "type": "multi_select",
+          "multi_select": []
+        },
+        "Timebox": {
+          "id": "%7BPkA",
+          "type": "number",
+          "number": 30
+        },
+        "Name": {
+          "id": "title",
+          "type": "title",
+          "title": [
+            {
+              "type": "text",
+              "text": {
+                "content": "Aufnahme geändert",
+                "link": null
+              },
+              "annotations": {
+                "bold": false,
+                "italic": false,
+                "strikethrough": false,
+                "underline": false,
+                "code": false,
+                "color": "default"
+              },
+              "plain_text": "Aufnahme geändert",
+              "href": null
+            }
+          ]
+        }
+      },
+      "url": "https://www.notion.so/00000000000040008000000000000027",
+      "public_url": null,
+      "archived": true,
+      "request_id": "00000000-0000-4000-8000-000000000000"
+    }
+  }
+}
