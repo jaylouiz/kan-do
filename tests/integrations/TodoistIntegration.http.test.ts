@@ -169,7 +169,7 @@ describe('TodoistIntegration over the real @todoist/sdk: the requests it sends (
       expect(sent.map(call)).toEqual(['POST /api/v1/tasks', 'POST /api/v1/tasks/row-1'])
       expect(sent[0]!.body).toEqual({ content: 'Schritt', parent_id: 'p-1', order: 2 })
       expect(sent[0]!.headers.get('X-Request-Id')).toBe('req-1')
-      // the SDK maps an update's `order` to `child_order` (as in @doist/todoist-sdk 17), an add's stays `order`
+      // the SDK maps an update's `order` to `child_order` (as the SDK did before 24), an add's stays `order`
       expect(sent[1]!.body).toEqual({ content: 'Schritt 1', child_order: 3 })
     })
   })

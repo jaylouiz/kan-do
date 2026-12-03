@@ -344,6 +344,20 @@ describe('mergeTasks with a partial done list keeps the open cards it lacks (#99
     expect(store.task('n1')).toEqual(later)
   })
 
+  it('a confirmed sync question drops what the partial list lacks, open or Done, so it is not asked again', () => {
+    store.setTasks([held('o1'), held('j1', { status: TaskStatus.Progress }), held('d1', { status: TaskStatus.Done }), held('o2')])
+    store.mergeTasks('todoist', [listed('o2')], { ...todoist, doneTasksPartial: true, confirmedDrop: true })
+    expect(store.tasks.map(task => task.id)).toEqual(['o2'])
+  })
+
+  it('an open card the partial list names as another task\'s sub task row is not kept beside the row', () => {
+    store.setTasks([held('p1'), held('c1')])
+    const parent = listed('p1', { subtasks: [{ id: 'td-c1', title: 'c1', done: false, externalId: 'td-c1' }] })
+    store.mergeTasks('todoist', [parent], { ...todoist, doneTasksPartial: true })
+    expect(store.task('c1')).toBeNull()
+    expect(store.task('p1')?.subtasks?.map(row => row.externalId)).toEqual(['td-c1'])
+  })
+
   it('a complete list still drops an open card it lacks', () => {
     store.setTasks([held('o1'), held('j1', { status: TaskStatus.Progress })])
     store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: false })

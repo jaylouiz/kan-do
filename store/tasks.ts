@@ -1535,7 +1535,8 @@ export const useTasksStore = defineStore("tasks", () => {
    *   lacks stays as it is, and so does a task with unpushed changes; every other task the list lacks is dropped.
    *   `doneTasksPartial` (`FetchedTasks.doneTasksPartial`, #952, #994: Todoist's completed-today read failed): the
    *   list's completed tasks and sub tasks may be missing, so a task the list lacks stays as it is, Done (#994) or
-   *   open (completed at the source today, #999), and so does a held row the list lacks (#952). `closesSubtasksWithTask`
+   *   open (completed at the source today, #999), and so does a held row the list lacks (#952); not after a
+   *   `confirmedDrop`, nor a task the list names as another task's sub task row. `closesSubtasksWithTask`
    *   (`TaskSourceAdapter.closesSubtasksWithTask`, Todoist): a task held Done that the source holds open again was
    *   reopened there; its children show as fetched and a row the list lacks stays, ticked (#952).
    */
@@ -1771,17 +1772,21 @@ export const useTasksStore = defineStore("tasks", () => {
     // task it lacks stays as it is, whatever its status, for as long as the lists stay partial (a retired endpoint
     // fails every time, so keep-once would drop it at the second fetch); the first complete list decides: it lists
     // the task done, or it lacks it and the task goes. A task deleted at the source meanwhile stays until then.
+    // Two exceptions: the user's "Ja" to the sync question for this list (`confirmedDrop`, #369) removes what it
+    // lacks, or the question would come back at every sync; and a task the list names as a sub task row of another
+    // task (indented under it at the source, #940) is listed, not lacked, so its card goes and the row stays.
     if (source !== 'local') {
       const partial = options.partialNotPlanned ?? [];
       const lackedBefore = lackedByLastMerge.get(source);
       const lackedNow = new Set<string>();
       const mergedIds = new Set(mergedTasks.map(merged => merged.id));
+      const listedAsRow = new Set(fetchedTasks.flatMap(fetched => (fetched.subtasks ?? []).map(row => row.externalId)));
       for (const local of tasks.value) {
         if (local.source !== source || local.externalId === null || mergedIds.has(local.id)) continue;
         const heldPastCap = local.sourceNotPlanned !== undefined && partial.includes(local.sourceNotPlanned);
         if (partial.length > 0 && (heldPastCap || local.pendingSync !== undefined)) {
           mergedTasks.push(local);
-        } else if (options.doneTasksPartial === true) {
+        } else if (options.doneTasksPartial === true && options.confirmedDrop !== true && !listedAsRow.has(local.externalId)) {
           mergedTasks.push(local);
         } else if (lackedBefore?.has(local.id) !== true && ((options.readInParts === true && options.confirmedDrop !== true) || writtenSinceFetch(local.id))) {
           mergedTasks.push(local);
