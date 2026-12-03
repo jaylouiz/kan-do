@@ -42,7 +42,7 @@ const E2E_NETWORKIDLE_SELECTORS = [
  */
 const createDocumentationPlugin = () => {
   // Import the documentation rules
-  const docRules = require('./eslint-docs-rules.js')
+  const docRules = require('./eslint-docs-rules.cjs')
   
   return {
     name: 'kan-do-docs',
