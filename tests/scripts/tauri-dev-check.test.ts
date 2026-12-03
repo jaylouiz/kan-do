@@ -44,6 +44,9 @@ describe('scripts/tauri-dev-check.mjs', () => {
       ' ERROR  (node:1) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///x/nuxt.config.ts?_1 is not specified',
       ' WARN  Duplicated imports "TaskStatus", the one from "/x/types/task.ts" has been ignored',
       ' WARN  [console.warn] [NUXT_E4007] Your project has layouts but the <NuxtLayout /> component has not been used.',
+      ' WARN  [NUXT_B5040] The config file /x/nuxt.config.ts uses ES module syntax, but its package.json does not declare a module type, so Node.js has to parse it twice to load it.',
+      '╰▶ fix: Add "type": "module" to /x/package.json.',
+      ' WARN  The css.devSourcemap option is deprecated. Please use dev.sourcemap.css instead.',
     ]
     expect(problems(lines)).toEqual([])
     for (const [, reason] of ALLOWED) expect(reason.length).toBeGreaterThan(20)

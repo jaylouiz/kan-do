@@ -30,6 +30,8 @@ export const ALLOWED = [
   [/MODULE_TYPELESS_PACKAGE_JSON|To eliminate this warning, add "type": "module"|Use `node --trace-warnings/, 'Node notes that nuxt.config.ts is loaded as ESM without "type": "module"; Nuxt loads it fine'],
   [/Duplicated imports "TaskStatus"/, 'types/task.ts re-exports TaskStatus from types/taskStatus.ts: the same enum, the auto-import picks the source'],
   [/NUXT_E4007|fix: Add <NuxtLayout> to your app.vue/, 'AppShell renders <NuxtLayout> after its first mount; Nuxt warns before it is mounted, as its message says'],
+  [/NUXT_B5040|fix: Add "type": "module"/, 'Nuxt 4.7 says the same as MODULE_TYPELESS above in its own words: nuxt.config.ts is parsed twice, Nuxt loads it fine'],
+  [/css\.devSourcemap option is deprecated/, '@nuxt/vite-builder 4.7.1 itself sets css.devSourcemap, which Vite 8 deprecates; nothing in our config sets it'],
 ]
 
 /** What counts as a problem in the combined output (colour codes stripped). */
