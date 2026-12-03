@@ -41,6 +41,9 @@ describe('TaskCardNextStep', () => {
     vi.runAllTimers()
     await wrapper.vm.$nextTick()
     expect(wrapper.get('[data-testid="task-next-step-all-done"]').text()).toBe('Alle Teilaufgaben erledigt')
+    // No visible text label (test round 2): the meaning is hidden text next to the icon, the count follows
+    expect(wrapper.get('[data-testid="task-next-step-all-done"] .sr-only').text()).toBe('Alle Teilaufgaben erledigt')
+    expect(wrapper.find('.truncate').exists()).toBe(false)
     expect(wrapper.find('[data-testid="task-next-step-tick"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="task-next-step-count"]').text()).toContain('2/2')
   })

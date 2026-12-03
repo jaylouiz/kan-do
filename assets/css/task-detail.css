@@ -387,7 +387,12 @@ button[data-slot='base'].task-property-value[aria-haspopup='listbox']:focus-visi
   }
 }
 
-/* The open add field's text starts where the row titles start (the input's own inline padding is a utility) */
+/* The add row's text (the open field's, and the resting label's) starts where the row titles' text starts: the title editor's
+   inline padding (px-2) and its transparent border, test round 2 of #948 */
 .subtask-row--add input {
-  padding-inline-start: 0;
+  padding-inline-start: calc(0.5rem + 1px);
+}
+
+.subtask-add-cta__label {
+  padding-inline-start: calc(0.5rem + 1px);
 }
