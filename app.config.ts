@@ -309,11 +309,13 @@ export default defineAppConfig({
         root: 'shadow-(--shadow-overlay)',
         actions: 'kando-toast-actions',
         // The countdown is a quiet cue that the toast will go, never louder than its soft action (#1030, D1): a 2 px
-        // line in the dimmed paper tone without a track, inset by the toast's 16 px padding (the corner radius) and
-        // lifted off the bottom edge, so no corner clips it; the same for every toast colour. The slot class lands on
-        // the `UProgress` root, so the track (`base`, Nuxt UI's 4 px `bg-accented`) and the bar (`indicator`, the
-        // toast colour, ink for neutral) are reached as its children.
-        progress: 'inset-x-4 w-auto bottom-2 *:data-[slot=base]:h-0.5 *:data-[slot=base]:bg-transparent **:data-[slot=indicator]:bg-(--ui-text-dimmed)'
+        // line without a track, inset by the toast's 16 px padding (the corner radius) and lifted off the bottom edge,
+        // so no corner clips it; the same for every toast colour. Its tone is the mid paper of `bg-inverted`
+        // (neutral-500, 5.5:1 on the sheet): the dimmed tone (neutral-400) stayed below the 3:1 of a non-text mark
+        // (DESIGN.md "Accessibility", design gate of #1034); thinness and the missing track make it quiet, not a pale tone.
+        // The slot class lands on the `UProgress` root, so the track (`base`, Nuxt UI's 4 px `bg-accented`) and the
+        // bar (`indicator`, the toast's colour) are reached as its children.
+        progress: 'inset-x-4 w-auto bottom-2 *:data-[slot=base]:h-0.5 *:data-[slot=base]:bg-transparent **:data-[slot=indicator]:bg-inverted'
       }
     },
     dropdownMenu: {
