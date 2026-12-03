@@ -31,7 +31,7 @@ Read these before you change behaviour or UI:
 Prerequisites:
 
 - Node.js 24 (`.node-version`, `engines`) and npm; Nuxt 4.
-- For the desktop app only: the Rust toolchain and the Tauri CLI (`~/.cargo/bin/cargo install tauri-cli`; release builds need >= 2.11.5).
+- For the desktop app only: the Rust toolchain (at least the `rust-version` in `src-tauri/Cargo.toml`, the highest minimum of the locked crates; raise it when a dependency update raises theirs) and the Tauri CLI (`~/.cargo/bin/cargo install tauri-cli`; release builds need >= 2.11.5).
 
 ```bash
 git clone https://github.com/jaylouiz/kan-do.git
