@@ -124,7 +124,8 @@ const isInbox = (p: Project) => p.inbox_project === true || p.is_inbox_project =
 /** Refuses (exit 1) unless the token is the test account's and the account holds nothing but the Inbox and sandbox projects. Returns the sandbox projects. */
 export async function assertSandbox(client: Client, account: string): Promise<Project[]> {
   const me = await client.request('GET', '/user')
-  if (me.status !== 200) throw new SandboxError(`The stored token was refused by Todoist (${me.status}); create a new one and store it again (docs/testing/todoist-sandbox.md).`, 2)
+  if (me.status === 401 || me.status === 403) throw new SandboxError(`The stored token was refused by Todoist (${me.status}); create a new one and store it again (docs/testing/todoist-sandbox.md).`, 2)
+  if (me.status !== 200) throw new SandboxError(`Todoist answered ${me.status} to GET /user (not a token problem, e.g. rate limit or outage); try again later. Nothing was changed.`)
   const email = String((me.body as { email?: string }).email ?? '').toLowerCase()
   if (email !== account) throw new SandboxError(`Refused: the token belongs to a different account than the Keychain item's account (${account}). Nothing was changed.`)
   const projects = await listAll<Project>(client, '/projects')
@@ -152,7 +153,7 @@ export const SCENARIOS: Record<string, SeedTask[]> = {
   edge: [
     { content: 'Umlaute äöü ß und Emoji 🚀' },
     { content: 'Ein sehr langer Titel, '.repeat(12).trim() },
-    { content: 'Erledigte Aufgabe mit offener Teilaufgabe', children: ['Noch offen'], done: true },
+    { content: 'Erledigte Aufgabe', done: true },
   ],
 }
 
@@ -223,13 +224,13 @@ export async function probe(client: Client, projectId: string): Promise<{ steps:
   const first = await send('2 repeated create, same X-Request-Id', 'POST', '/tasks', { content: 'probe request id', project_id: projectId }, headers)
   const repeat = await send('2 repeated create, same X-Request-Id', 'POST', '/tasks', { content: 'probe request id', project_id: projectId }, headers)
   const copies = (await listAll<Task>(client, `/tasks?project_id=${projectId}`)).filter(t => t.content === 'probe request id').length
-  notes.push(`check 2: answers ${first.status} and ${repeat.status}; same id returned: ${idOf(first) === idOf(repeat)}; tasks with that content in the project: ${copies} (1 = Todoist dropped the repeat)`)
+  notes.push(`check 2: answers ${first.status} and ${repeat.status}; same id returned: ${first.status === 200 && repeat.status === 200 && idOf(first) === idOf(repeat)}; tasks with that content in the project: ${copies} (1 = Todoist dropped the repeat)`)
 
   // 3. The sub task run-through: add, rename, reorder, tick, reopen, delete.
   const run = idOf(await send('3 sub task run-through', 'POST', '/tasks', { content: 'run parent', project_id: projectId }))
   const sub = idOf(await send('3 sub task run-through', 'POST', '/tasks', { content: 'run sub', project_id: projectId, parent_id: run, order: 1 }))
   await send('3 sub task run-through', 'POST', `/tasks/${sub}`, { content: 'run sub renamed' })
-  await send('3 sub task run-through', 'POST', `/tasks/${sub}`, { order: 2 })
+  await send('3 sub task run-through', 'POST', `/tasks/${sub}`, { child_order: 2 }) // the SDK's updateTask sends `child_order` for `order`
   await send('3 sub task run-through', 'POST', `/tasks/${sub}/close`)
   await send('3 sub task run-through', 'POST', `/tasks/${sub}/reopen`)
   await send('3 sub task run-through', 'DELETE', `/tasks/${sub}`)
@@ -266,10 +267,13 @@ export async function run(argv: string[], deps: Deps): Promise<void> {
       await deleteProjects(client, own)
       const id = await createProject(client, label)
       if (command === 'probe') {
-        const { steps, notes } = await probe(client, id)
-        deps.out(JSON.stringify(steps, null, 2))
-        for (const note of notes) deps.out(note)
-        await deleteProjects(client, [{ id, name: projectName(label) }])
+        try {
+          const { steps, notes } = await probe(client, id)
+          deps.out(JSON.stringify(steps, null, 2))
+          for (const note of notes) deps.out(note)
+        } finally {
+          await deleteProjects(client, [{ id, name: projectName(label) }])
+        }
       } else {
         deps.out(`reset ${projectName(label)}: ${await seedProject(client, id, values.scenario)} tasks (${values.scenario})`)
       }

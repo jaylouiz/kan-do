@@ -15,7 +15,7 @@ import {
 } from '~/scripts/todoist-sandbox.mts'
 import type { Fetch, Security } from '~/scripts/todoist-sandbox.mts'
 
-const TOKEN = 'tok_0123456789abcdef0123456789abcdef01234567'
+const TOKEN = 'fake-sandbox-token-for-tests'
 const ACCOUNT = 'sandbox+kando@example.com'
 
 const keychain = (): Security => args => {
@@ -165,7 +165,7 @@ describe('run', () => {
   it('every scenario names tasks and none is empty by accident', () => {
     expect(SCENARIOS.empty).toEqual([])
     expect(SCENARIOS.board!.some(t => t.children?.length)).toBe(true)
-    expect(SCENARIOS.edge!.some(t => t.done && t.children?.length)).toBe(true)
+    expect(SCENARIOS.edge!.some(t => t.done)).toBe(true)
   })
 })
 
@@ -174,5 +174,21 @@ describe('the script file', () => {
     const result = spawnSync('node', ['--disable-warning=MODULE_TYPELESS_PACKAGE_JSON', resolve(__dirname, '../../scripts/todoist-sandbox.mts'), 'bogus'], { encoding: 'utf8' })
     expect(result.status).toBe(1)
     expect(result.stderr).toContain('Usage: todoist-sandbox')
+  })
+})
+
+describe('assertSandbox answers', () => {
+  const answering = (status: number): Fetch => async () => ({ status, text: async () => '' })
+  it('a 401 means the token was refused (exit 2); a 429 or 500 is a retry later (exit 1)', async () => {
+    await expect(assertSandbox(createClient(TOKEN, answering(401)), ACCOUNT)).rejects.toMatchObject({ exitCode: 2 })
+    await expect(assertSandbox(createClient(TOKEN, answering(429)), ACCOUNT)).rejects.toMatchObject({ exitCode: 1, message: expect.stringContaining('try again later') })
+  })
+})
+
+describe('probe', () => {
+  it('reorders with child_order, as the SDK sends it', async () => {
+    const todoist = fakeTodoist()
+    await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: () => {} })
+    expect(todoist.calls.some(c => c.body && (c.body as Record<string, unknown>).child_order === 2)).toBe(true)
   })
 })

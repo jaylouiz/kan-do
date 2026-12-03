@@ -29,7 +29,7 @@ answers show.
 
 ## One-time setup (user)
 
-1. Create a **separate** free Todoist account (not your own), e.g. with a `+alias` mail address.
+1. Create a **separate** free Todoist account (not your own), e.g. with a `+alias` mail address. Delete the onboarding projects Todoist adds to a new account (the guard refuses any project besides the Inbox and `kan-do sandbox · …`).
 2. Todoist → Settings → Integrations → Developer → copy the API token.
 3. Store it; `security` prompts for the secret, so it never goes on the command line (`-w` last):
    ```bash
