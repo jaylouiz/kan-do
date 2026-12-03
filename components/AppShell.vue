@@ -67,7 +67,8 @@ import { useTaskSync } from "~/composables/useTaskSync";
 import { useTaskTimerDriver } from "~/composables/useTaskTimerDriver";
 import { useNativeMenu } from "~/composables/useNativeMenu";
 import { useNowWindowSync } from "~/composables/useNowWindowSync";
-import { toastTarget } from "~/composables/useToastLayer";
+import { toasterPortal } from "~/composables/useToastLayer";
+import { useToast } from "#imports";
 import { useIntroHintSteps } from "~/composables/useIntroHints";
 import { isTauri } from "~/utils/isTauri";
 import { useTasksStore } from "~/store/tasks";
@@ -78,8 +79,9 @@ import { TaskStatus } from "~/types/taskStatus";
 // before the chunk arrives still shows the dialog once it mounts, and focus capture happens at open time.
 // The palette is typed into the instant it opens, so it is not an async component (which resolves a tick after mount):
 // the component is held once loaded and mounts in the same render as the open flag.
-// The toaster's portal target (#991): the topmost open modal's ToastLayer, else <body> (`true`, Nuxt UI's default)
-const toaster = computed(() => ({ portal: toastTarget.value }));
+// The toaster's portal target (#991): the topmost open modal's ToastLayer while a toast stands, else <body> (`true`, Nuxt UI's default)
+const { toasts } = useToast();
+const toaster = computed(() => ({ portal: toasterPortal(toasts.value.length > 0) }));
 
 const CommandPalette = shallowRef<Component | null>(null);
 const loadPalette = () => import("~/components/CommandPalette.vue").then((module) => { CommandPalette.value = markRaw(module.default); });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { registerToastLayer, resetToastLayers, toastTarget, unregisterToastLayer } from '~/composables/useToastLayer'
+import { registerToastLayer, resetToastLayers, toasterPortal, toastTarget, unregisterToastLayer } from '~/composables/useToastLayer'
 
 /** #991: toasts render inside the topmost open modal, so its focus trap and aria-hidden do not shut them out. */
 describe('useToastLayer', () => {
@@ -58,5 +58,14 @@ describe('useToastLayer', () => {
     unregisterToastLayer(sheet)
     unregisterToastLayer(sheet)
     expect(toastTarget.value).toBe(true)
+  })
+
+  it('moves the toaster into the top layer only while a toast stands; an empty toast list stays in the body', () => {
+    const sheet = layer()
+    registerToastLayer(sheet)
+    expect(toasterPortal(false)).toBe(true)
+    expect(toasterPortal(true)).toBe(sheet)
+    unregisterToastLayer(sheet)
+    expect(toasterPortal(true)).toBe(true)
   })
 })
