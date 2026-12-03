@@ -46,7 +46,7 @@ function makeDeps({ logPath, echo }) {
     pid: process.pid,
     logPath,
     cargo: join(home, '.cargo', 'bin', 'cargo'),
-    npm: 'npm',
+    npx: 'npx',
     exists: existsSync,
     read,
     write: (path, text) => writeFileSync(path, text),

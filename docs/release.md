@@ -203,6 +203,8 @@ Apple credential, no token), the bundle is signed ad hoc, there are no updater a
 GitHub release. It quits only the app with the bundle id `io.github.jaylouiz.kan-do.next` and replaces only
 `~/Applications/Kan-do Next.app`; the production app is never quit, read or replaced.
 
+Its `npm ci` runs with the npm the built ref pins (`npx --yes npm@<packageManager> ci`), never the machine's own: npm 11.6 rejects the committed lockfile (an optional-peer conflict it plans differently, #1041) that the pinned npm wrote and CI accepts.
+
 The app has its own identifier, so its own data folder and Keychain service; the identifier migration never runs for it
 (`NEXT_IDENTIFIER`, `src-tauri/src/identifier_migration.rs`), and its updater is off (empty `pubkey`). It starts on the
 Local seed board; *Testdaten neu laden* in the app menu puts that board back (the previous state goes to `backups/`). Its

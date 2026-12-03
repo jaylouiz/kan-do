@@ -1,13 +1,29 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   acquireLock, APP_BUNDLE, MAX_LOCK_AGE_MS, repoRoot, BUILD_ARGS, buildEnv, buildOnce, checkInstall, firstErrorLine, NEXT_IDENTIFIER, notification,
-  noteTitle, parseArgs, parseState, paths, prsFromLog, prTries, report, tryLines, trySteps, work,
+  noteTitle, NPM_FALLBACK_VERSION, parseArgs, parseState, paths, pinnedNpm, prsFromLog, prTries, report, tryLines, trySteps, work,
 } from '../../scripts/next-install/core.mjs'
 
 const HOME = '/Users/tester'
 const P = paths(HOME)
 const SHA = 'a'.repeat(40)
 const OLD = 'b'.repeat(40)
+
+describe('pinnedNpm', () => {
+  it('names the npm the built ref pins, else the repo\'s current pin', () => {
+    expect(pinnedNpm('{"packageManager":"npm@11.7.0"}')).toBe('npm@11.7.0')
+    expect(pinnedNpm('{"packageManager":"npm@11.19.0+sha512.abc"}')).toBe('npm@11.19.0')
+    expect(pinnedNpm('{"packageManager":"npm@11.20.0-rc.1+sha512.abc"}')).toBe('npm@11.20.0-rc.1')
+    for (const text of [null, '{}', 'not json', '{"packageManager":"pnpm@9.0.0"}']) expect(pinnedNpm(text)).toBe(`npm@${NPM_FALLBACK_VERSION}`)
+  })
+
+  it('keeps the fallback in step with the pin of this repo (#1041: the machine npm 11.6 rejects the lock the pinned npm wrote)', () => {
+    const { packageManager } = JSON.parse(readFileSync('package.json', 'utf8'))
+    // on a failure: bump NPM_FALLBACK_VERSION in scripts/next-install/core.mjs together with `packageManager`
+    expect(packageManager).toBe(`npm@${NPM_FALLBACK_VERSION}`)
+  })
+})
 
 describe('parseArgs', () => {
   it('defaults to a detached build of origin/next', () => {
@@ -195,7 +211,7 @@ function machine(over: { files?: Record<string, string>, fail?: (cmd: string, ar
     pid: 100,
     logPath: '/tmp/log',
     cargo: 'cargo',
-    npm: 'npm',
+    npx: 'npx',
     exists: (path: string) => path in files || Object.keys(files).some(f => f.startsWith(`${path}/`)),
     read: (path: string) => files[path] ?? null,
     write: (path: string, text: string) => { files[path] = text },
@@ -237,12 +253,12 @@ describe('buildOnce', () => {
     const m = machine({ files: { [`${P.app}/Contents/Info.plist`]: 'old' }, running: 1 })
     const result = await buildOnce(parseArgs([]), m.deps)
     expect(result).toMatchObject({ build: 1, sha: SHA })
-    const order = m.calls.filter(c => /^(git fetch|git worktree|npm ci|cargo|plutil|osascript|ditto|rename)/.test(c))
+    const order = m.calls.filter(c => /^(git fetch|git worktree|npx|cargo|plutil|osascript|ditto|rename)/.test(c))
     expect(order).toEqual([
       'git fetch origin next main',
       'git worktree prune',
       `git worktree add --detach ${P.worktree} ${SHA}`,
-      'npm ci --no-audit --no-fund',
+      `npx --yes npm@${NPM_FALLBACK_VERSION} ci --no-audit --no-fund`,
       `cargo ${BUILD_ARGS.join(' ')}`,
       `plutil -extract CFBundleIdentifier raw ${P.built}/Contents/Info.plist`,
       `osascript -e tell application id "${NEXT_IDENTIFIER}" to quit`,
@@ -279,7 +295,7 @@ describe('buildOnce', () => {
     const result = await buildOnce(parseArgs([]), m.deps)
     expect(result).toMatchObject({ build: 5 })
     expect(m.calls).toContain(`git checkout --detach --force ${SHA}`)
-    expect(m.calls.some(c => c.startsWith('npm ci'))).toBe(false)
+    expect(m.calls.some(c => c.includes(' ci --no-audit'))).toBe(false)
     expect(m.calls).toContain(`git log --first-parent --format=%H%x09%s ${OLD}..${SHA}`)
     expect(m.notes[0]).toMatch(/^Next build 5 ready/)
   })
@@ -296,13 +312,20 @@ describe('buildOnce', () => {
     m.files[`${P.worktree}/package-lock.json`] = 'L1'
     m.calls.length = 0
     await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
-    expect(m.calls).toContain('npm ci --no-audit --no-fund')
+    expect(m.calls).toContain(`npx --yes npm@${NPM_FALLBACK_VERSION} ci --no-audit --no-fund`)
     expect(m.files[P.deps]?.trim()).toBe(sha256('L1'))
+  })
+
+  it('installs with the npm the built ref pins, never the machine npm (#1041)', async () => {
+    const m = machine({ files: { [`${P.worktree}/package.json`]: '{"packageManager":"npm@11.7.0"}' } })
+    await buildOnce(parseArgs([]), m.deps)
+    expect(m.calls).toContain('npx --yes npm@11.7.0 ci --no-audit --no-fund')
+    expect(m.calls.some(c => c.startsWith('npm '))).toBe(false)
   })
 
   it('a failed npm ci leaves no stamp, so the next run installs again', async () => {
     const { sha256 } = await import('../../scripts/next-install/core.mjs')
-    const m = machine({ files: { [P.deps]: sha256('L1'), [`${P.worktree}/package-lock.json`]: 'L2', [`${P.worktree}/node_modules/x`]: '1' }, fail: cmd => (cmd === 'npm' ? 'npm error code E404' : null) })
+    const m = machine({ files: { [P.deps]: sha256('L1'), [`${P.worktree}/package-lock.json`]: 'L2', [`${P.worktree}/node_modules/x`]: '1' }, fail: cmd => (cmd === 'npx' ? 'npm error code E404' : null) })
     await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
     expect(m.files[P.deps]).toBeUndefined()
   })
