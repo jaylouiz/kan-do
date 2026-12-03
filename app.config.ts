@@ -155,6 +155,7 @@ export default defineAppConfig({
       copyCheck: 'i-ph-check-square',
       dark: 'i-ph-moon',
       drag: 'i-ph-dots-six-vertical',
+      edit: 'i-ph-pencil-simple',
       ellipsis: 'i-ph-dots-three',
       error: 'i-ph-x-circle',
       external: ICONS.external,
@@ -179,6 +180,7 @@ export default defineAppConfig({
       success: 'i-ph-check-circle',
       system: 'i-ph-monitor',
       tip: 'i-ph-lightbulb',
+      trash: ICONS.delete,
       upload: 'i-ph-upload-simple',
       warning: 'i-ph-warning'
     },

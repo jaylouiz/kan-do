@@ -8,13 +8,13 @@ import { resolve } from 'node:path'
 // here together with the version it was read from. Update both on every @nuxt/ui bump: diff the
 // `defaultIcons` object in node_modules/@nuxt/ui/dist/shared/ui.*.mjs against NUXT_UI_ICON_KEYS.
 
-const PINNED_NUXT_UI_VERSION = '4.12.0'
+const PINNED_NUXT_UI_VERSION = '4.13.1'
 const NUXT_UI_ICON_KEYS = [
   'arrowDown', 'arrowLeft', 'arrowRight', 'arrowUp', 'caution', 'check', 'chevronDoubleLeft',
   'chevronDoubleRight', 'chevronDown', 'chevronLeft', 'chevronRight', 'chevronUp', 'close', 'copy',
-  'copyCheck', 'dark', 'drag', 'ellipsis', 'error', 'external', 'eye', 'eyeOff', 'file', 'folder',
+  'copyCheck', 'dark', 'drag', 'edit', 'ellipsis', 'error', 'external', 'eye', 'eyeOff', 'file', 'folder',
   'folderOpen', 'hash', 'info', 'light', 'loading', 'menu', 'minus', 'panelClose', 'panelOpen', 'plus',
-  'reload', 'search', 'star', 'stop', 'success', 'system', 'tip', 'upload', 'warning',
+  'reload', 'search', 'star', 'stop', 'success', 'system', 'tip', 'trash', 'upload', 'warning',
 ]
 
 const root = resolve(__dirname, '../..')
