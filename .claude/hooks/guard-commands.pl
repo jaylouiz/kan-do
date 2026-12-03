@@ -54,7 +54,7 @@
     if ($s =~ /^(?:\S*\/)?kill\b.*(?:\$\(|\x60)\s*(?:\S*\/)?pgrep\b/) {
       print "never kill what a pgrep pattern matches (it hits other workers' windows and the user's app too): pick the PID of your own `tauri dev` process after `lsof -a -p <pid> -d cwd` shows your worktree, then `kill <pid>` (docs/testing/tauri-dev-sandbox.md)"; last;
     }
-    if ($s =~ /^(?:while|until)\s+(?:!\s*)?(?:\S*\/)?pgrep\b.*\s-\w*f/) {
+    if ($s =~ /^(?:while|until)\s+(?:!\s*)?(?:\S*\/)?pgrep\b.*(?:\s-\w*f|\s--full\b)/) {
       print "never wait in a `while|until pgrep -f` loop (the pattern matches the loop's own command line, so it never ends; seen 3 runs): wait on a log line, a file the script writes at its end, or `node_modules/.bin/<tool>`, or use Monitor with an until-loop on one of those";
       last;
     }

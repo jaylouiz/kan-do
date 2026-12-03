@@ -40,13 +40,16 @@ describe('guard-commands hook', () => {
   it.each([
     ['until ! pgrep -f probe.mjs; do sleep 2; done'],
     ['while pgrep -f nuxt >/dev/null; do sleep 1; done'],
+    ['until ! pgrep --full probe.mjs; do sleep 2; done'],
+    ['while pgrep -af nuxt; do sleep 1; done'],
   ])('blocks a pgrep -f wait loop: %s', (command) => {
     const r = hook(command)
     expect(r.status).toBe(2)
     expect(r.stderr).toContain('never wait in a')
   })
 
-  it('lets a file wait loop pass', () => {
+  it('lets a file wait loop and pgrep -x pass', () => {
+    expect(hook('while pgrep -x node; do sleep 1; done').status).toBe(0)
     expect(hook('until [ -f /tmp/done.txt ]; do sleep 2; done').status).toBe(0)
   })
 
