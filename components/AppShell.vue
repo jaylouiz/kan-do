@@ -9,6 +9,7 @@
 - Mount the global app bar once (#470, ADR 017), before the page
 - Show the navigation progress bar (#376): 3px, `--ui-primary`, after a 150 ms wait, instant under reduced motion, no pointer events (assets/css/app-nav.css)
 - Mount the command palette once, while the app bar shows (#224), and the update and what's-new dialogs once on desktop (#225, #226)
+- Render the app's one toaster inside the topmost open modal (`useToastLayer`, #991), so a toast over an open sheet or dialog stays inside its focus trap and is not hidden from assistive tech
 - Provide Nuxt UI app context and the window drag strip for Tauri (#614): the title bar is an overlay, so the
   app bar row doubles as the window's grab area (`.titlebar`, desktop shell only; under a full-screen layer
   `plugins/desktop-shell.client.ts` takes over)
@@ -21,7 +22,8 @@
 -->
 
 <template>
-  <UApp>
+  <!-- The toaster follows the topmost open modal (#991): outside it the modal's focus trap and aria-hidden shut a toast out -->
+  <UApp :toaster="toaster">
     <div class="titlebar absolute h-10" :data-tauri-drag-region="isTauri() || undefined" />
     <!-- The global app bar (#470): beside the layout, so it survives page transitions; the nav comes before <main> in reading order -->
     <AppNav />
@@ -53,7 +55,7 @@
 </template>
 
 <script setup lang="ts">
-import { defineAsyncComponent, markRaw, shallowRef, watch, type Component } from "vue";
+import { computed, defineAsyncComponent, markRaw, shallowRef, watch, type Component } from "vue";
 import { useI18n } from "vue-i18n";
 import AppNav from "~/components/nav/AppNav.vue";
 import { useAppNav } from "~/composables/useAppNav";
@@ -65,6 +67,7 @@ import { useTaskSync } from "~/composables/useTaskSync";
 import { useTaskTimerDriver } from "~/composables/useTaskTimerDriver";
 import { useNativeMenu } from "~/composables/useNativeMenu";
 import { useNowWindowSync } from "~/composables/useNowWindowSync";
+import { toastTarget } from "~/composables/useToastLayer";
 import { useIntroHintSteps } from "~/composables/useIntroHints";
 import { isTauri } from "~/utils/isTauri";
 import { useTasksStore } from "~/store/tasks";
@@ -75,6 +78,9 @@ import { TaskStatus } from "~/types/taskStatus";
 // before the chunk arrives still shows the dialog once it mounts, and focus capture happens at open time.
 // The palette is typed into the instant it opens, so it is not an async component (which resolves a tick after mount):
 // the component is held once loaded and mounts in the same render as the open flag.
+// The toaster's portal target (#991): the topmost open modal's ToastLayer, else <body> (`true`, Nuxt UI's default)
+const toaster = computed(() => ({ portal: toastTarget.value }));
+
 const CommandPalette = shallowRef<Component | null>(null);
 const loadPalette = () => import("~/components/CommandPalette.vue").then((module) => { CommandPalette.value = markRaw(module.default); });
 const UpdateDialog = defineAsyncComponent(() => import("~/components/updates/UpdateDialog.vue"));

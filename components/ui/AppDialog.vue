@@ -8,18 +8,21 @@
 @responsibility
 - Apply the width of `utils/modalSizes.ts` by name, so no call site passes a `ui` prop for it
 - Merge a call site's `ui` (placing a part: a flush body, a scrolling body) over the width and the hidden description
-- Pass attributes, events and every slot through to UModal unchanged
+- Pass attributes, events and every slot through to UModal unchanged; the body slot ends with a `ToastLayer`, so the app's toaster renders inside the open dialog (#991)
 -->
 <template>
   <UModal v-bind="$attrs" :ui="mergedUi">
     <template v-for="(_, name) in $slots" :key="name" #[name]="slotProps">
       <slot :name="name" v-bind="slotProps ?? {}" />
+      <!-- Toasts render inside the open dialog (#991): every caller fills #body -->
+      <ToastLayer v-if="name === 'body'" :open="layerOpen" />
     </template>
   </UModal>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, useAttrs } from 'vue'
+import ToastLayer from '~/components/ui/ToastLayer.vue'
 import { MODAL_WIDTH, type ModalWidth } from '~/utils/modalSizes'
 
 defineOptions({ name: 'AppDialog', inheritAttrs: false })
@@ -31,6 +34,10 @@ const props = withDefaults(defineProps<{
   /** Places a part of the modal (body padding, scrolling); the width comes from `size`. */
   ui?: Record<string, string>
 }>(), { size: 'md', hideDescription: false, ui: undefined })
+
+// `open` comes in through the attributes (v-model:open); the layer hands the toasts back as soon as it turns false
+const attrs = useAttrs()
+const layerOpen = computed(() => attrs.open !== false)
 
 const mergedUi = computed(() => ({
   content: MODAL_WIDTH[props.size],

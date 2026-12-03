@@ -8,6 +8,7 @@ The row that would navigate to the page the user is already on is left out (`bui
 @usage Mounted once in app.vue while the app bar shows (not on /welcome); open with Cmd/Ctrl+K or the ⋯ panel's "Befehle". No tap entry on a phone (MorePanel hides "Befehle" there); the keyboard opens it on any width.
 @avoid Not for pointer navigation (AppNav, MorePanel); there is no tap entry on a phone. Rows keep the 44 px floor below md for Cmd/Ctrl+K in a narrow window and for a later phone entry (#345).
 @responsibility
+- Toasts (#991): a `ToastLayer` inside the modal content takes the app's toaster while the palette is open
 - Render UCommandPalette inside UModal; Esc closes and focus returns to the card
 - Show the shortcut hints of the commands (`kbds`) and the palette's own keys in the footer
 - The "focus a task with Tab" hint only on the board, the one place a card can have focus
@@ -62,6 +63,8 @@ The row that would navigate to the page the user is already on is left out (`bui
           </div>
         </template>
       </UCommandPalette>
+      <!-- Toasts render inside the open palette (#991) -->
+      <ToastLayer :open="isOpen" />
     </template>
   </UModal>
 </template>
@@ -69,6 +72,7 @@ The row that would navigate to the page the user is already on is left out (`bui
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import EmptyNote from '~/components/ui/EmptyNote.vue'
+import ToastLayer from '~/components/ui/ToastLayer.vue'
 import { useTasksStore } from '~/store/tasks'
 import { useCommandPalette } from '~/composables/useCommandPalette'
 import { useAppNav } from '~/composables/useAppNav'

@@ -298,7 +298,8 @@ export default defineAppConfig({
         size: 'lg'
       }
     },
-    // Toasts (e.g. a failed save) must stay visible above the open task sheet.
+    // Toasts (e.g. a failed save) must stay visible above the open task sheet; while a modal is open the toaster renders
+    // inside it (`ToastLayer`, #991), so the keyboard and a screen reader reach the toast's action.
     // `kando-toaster` lifts them above the phone app bar (assets/css/mobile-nav.css).
     toaster: {
       slots: {
