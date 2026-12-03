@@ -10,6 +10,7 @@ The row that would navigate to the page the user is already on is left out (`bui
 @responsibility
 - Toasts (#991): a `ToastLayer` inside the modal content takes the app's toaster while the palette is open
 - Render UCommandPalette inside UModal; Esc closes and focus returns to the card
+- Keyboard stays live after a click (#1040): a click on a row that swaps the list (children, back arrow) removes the focused node, so focus is put back on the search input and Enter runs the highlighted row
 - A row with `children` opens them in place (Kan-do Next's scenario confirm, #1036): the back arrow and Backspace return
 - Show the shortcut hints of the commands (`kbds`) and the palette's own keys in the footer
 - The "focus a task with Tab" hint only on the board, the one place a card can have focus
@@ -35,6 +36,7 @@ The row that would navigate to the page the user is already on is left out (`bui
         :fuse="fuseOptions"
         class="h-144 max-h-[calc(100dvh-6rem)]"
         @update:open="isOpen = $event"
+        @click="keepFocusInSearch"
       >
         <template #empty="{ searchTerm }">
           <EmptyNote role="status" class="px-4 py-6">
@@ -70,6 +72,7 @@ The row that would navigate to the page the user is already on is left out (`bui
 </template>
 
 <script setup lang="ts">
+import { nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import EmptyNote from '~/components/ui/EmptyNote.vue'
 import ToastLayer from '~/components/ui/ToastLayer.vue'
@@ -84,6 +87,17 @@ const tasksStore = useTasksStore()
 
 const { onBoard } = useAppNav()
 const { isOpen, groups, hasCard, restoreFocus } = useCommandPalette()
+
+/**
+ * Opening a row's children (or the back arrow) by mouse drops the clicked node, so focus falls to the modal and the
+ * palette's Enter/arrow keys never fire (#1040). Hand focus back to the search input unless it stays inside the list.
+ */
+async function keepFocusInSearch(event: MouseEvent) {
+  const root = event.currentTarget as HTMLElement | null
+  await nextTick()
+  if (!root?.isConnected || root.contains(document.activeElement)) return
+  root.querySelector<HTMLInputElement>('input')?.focus()
+}
 
 // Cmd/Ctrl+K is registered in app.vue: this component loads on first open (#288).
 
