@@ -173,6 +173,16 @@ export class TodoistIntegration {
    * @throws On a missing token and when the labels, projects or active tasks request fails
    */
   async fetchActiveBoardTasks(): Promise<Array<Task>> {
+    return (await this.fetchActiveBoardList()).tasks;
+  }
+
+  /**
+   * Same as `fetchActiveBoardTasks`, and says whether the read of today's completed tasks failed (#952):
+   * `doneSubtasksPartial` is then true, since a sub task completed today is missing from the list and must not read as
+   * deleted (`FetchedTasks.doneSubtasksPartial`).
+   * @throws Like `fetchActiveBoardTasks`
+   */
+  async fetchActiveBoardList(): Promise<{ tasks: Task[]; doneSubtasksPartial: boolean }> {
     if (!this.apiToken) {
       throw new Error('No Todoist API token configured');
     }
@@ -187,23 +197,26 @@ export class TodoistIntegration {
     const open = await this.getOpenTodoistTasks();
 
     // Step 3 (#940): a task under another task of the list is a row of that task's checklist, never a card
-    const { tasks, rowsByTask } = groupSubtasks([...completed, ...open]);
-    return this.mapTodoistTaskArrayToTaskArray(tasks).map((task) => {
-      const rows = rowsByTask.get(task.externalId ?? '');
-      return rows ? { ...task, subtasks: rows } : task;
-    });
+    const { tasks, rowsByTask } = groupSubtasks([...(completed ?? []), ...open]);
+    return {
+      tasks: this.mapTodoistTaskArrayToTaskArray(tasks).map((task) => {
+        const rows = rowsByTask.get(task.externalId ?? '');
+        return rows ? { ...task, subtasks: rows } : task;
+      }),
+      doneSubtasksPartial: completed === null,
+    };
   }
 
   /**
    * The tasks completed today. Optional enrichment, as before #318: a failing completed-tasks request
-   * (#343) is skipped, so the active tasks still arrive and the source stays healthy.
+   * (#343) is skipped, so the active tasks still arrive and the source stays healthy. `null` when it failed.
    */
-  private async getCompletedBoardTasks(): Promise<ITodoistTask[]> {
+  private async getCompletedBoardTasks(): Promise<ITodoistTask[] | null> {
     try {
       return await this.getCompletedTodayTasks();
     } catch (error) {
       if (import.meta.dev) console.warn('Skipping the completed Todoist tasks of today:', error);
-      return [];
+      return null;
     }
   }
 

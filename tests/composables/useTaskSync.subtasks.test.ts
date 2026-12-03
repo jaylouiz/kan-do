@@ -265,13 +265,13 @@ describe('sub tasks through useTaskSync (#940)', () => {
       expect(rowsOf('p1').map(([title]) => title)).toEqual(['Eins', 'Drei'])
     })
 
-    it('a tick of a child Todoist no longer holds creates the row again and ticks it', async () => {
+    it('a rename of a child Todoist no longer holds creates the row again under its new title', async () => {
       addParent(held)
       gone.add('c1')
-      useSubtasks('p1').toggle('s1', true)
+      useSubtasks('p1').rename('s1', 'Eins neu')
       await settled('p1')
-      expect(sdkCalls).toEqual(['add:Eins:parent=p1:order=1', 'close:td-1', 'update:td-1:order=1', 'update:c2:order=2', 'update:c3:order=3'])
-      expect(rowsOf('p1')[0]).toEqual(['Eins', true, 'td-1'])
+      expect(sdkCalls).toEqual(['add:Eins neu:parent=p1:order=1', 'update:td-1:order=1', 'update:c2:order=2', 'update:c3:order=3'])
+      expect(rowsOf('p1')[0]).toEqual(['Eins neu', false, 'td-1'])
       expect(stored('p1').pendingSync).toBeUndefined()
     })
 
@@ -316,7 +316,7 @@ describe('sub tasks through useTaskSync (#940)', () => {
     it('the create after a 404 uses a new request id', async () => {
       addParent(held)
       gone.add('c1')
-      useSubtasks('p1').toggle('s1', true)
+      useSubtasks('p1').rename('s1', 'Eins neu')
       await settled('p1')
       expect(requestIds).toHaveLength(1)
       expect(requestIds[0]).not.toBe('s1')
@@ -339,6 +339,99 @@ describe('sub tasks through useTaskSync (#940)', () => {
       await settled('p1')
       expect(requestIds).toHaveLength(3)
       expect(requestIds[2]).not.toBe(requestIds[0])
+    })
+
+    describe('the request id of a create is kept on the marker (#952)', () => {
+      /** An app restart: a fresh Pinia app whose store holds what was persisted (a JSON copy of the tasks). */
+      const restart = () => {
+        const persisted = JSON.parse(JSON.stringify(useTasksStore().tasks)) as Task[]
+        setActivePinia(createPinia())
+        useBoardStore().setSources({ connected: ['todoist', 'notion'], default: 'local' })
+        useBoardStore().boardConfig.todoistApiToken = 'token'
+        for (const entry of persisted) useTasksStore().addTask(entry)
+      }
+
+      it('a create whose answer was lost is retried after a restart with the same request id; the entry goes once it resolved', async () => {
+        addParent()
+        lost.add('add:Eins')
+        expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])).toBe(false)
+        expect(stored('p1').pendingSync?.subtaskRequests).toEqual({ s1: requestIds[0] })
+
+        restart()
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        expect(requestIds).toHaveLength(2)
+        expect(requestIds[1]).toBe(requestIds[0])
+        expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
+        expect(stored('p1').pendingSync).toBeUndefined()
+      })
+
+      it('a failed create keeps its entry while a later row resolves; each row has its own id', async () => {
+        addParent()
+        failing.add('add:Zwei:parent=p1:order=2')
+        expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins'), row('s2', 'Zwei')])).toBe(false)
+        const marker = stored('p1').pendingSync!
+        // `s1` resolved (entry gone), `s2` failed (entry kept with the id it went out with)
+        expect(Object.keys(marker.subtaskRequests ?? {})).toEqual(['s2'])
+        expect(marker.subtaskRequests?.s2).not.toBe(requestIds[0])
+
+        restart()
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        expect(requestIds).toHaveLength(2)
+        expect(requestIds[1]).toBe(marker.subtaskRequests?.s2)
+        expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1'], ['Zwei', false, 'td-2']])
+        expect(stored('p1').pendingSync).toBeUndefined()
+      })
+
+      it('a fetch that lands between a lost create and its retry keeps the row once and the request id', async () => {
+        addParent()
+        lost.add('add:Eins')
+        await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+        const first = requestIds[0]
+        // Todoist made the child, but kan-do has no answer: the list it fetches now already carries it
+        useTasksStore().mergeTasks('todoist', [task('p1', 'todoist', { subtasks: [row('td-1', 'Eins', false, 'td-1')] })])
+        expect(rowsOf('p1')).toEqual([['Eins', false, undefined]])
+        expect(stored('p1').pendingSync?.subtaskRequests).toEqual({ s1: first })
+
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        expect(requestIds).toEqual([first, first])
+      })
+
+      it('a restored task (new marker) creates its rows under new request ids', async () => {
+        addParent()
+        lost.add('add:Eins')
+        await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+        const first = requestIds[0]
+        // The restore writes a fresh marker that holds nothing (`TodoistSource.restore`): the old attempt is gone
+        useTasksStore().updateTask('p1', { pendingSync: { since: 1, attempts: 0, lastError: null, upstreamDone: false, subtasksHeld: [] } })
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        expect(requestIds).toHaveLength(2)
+        expect(requestIds[1]).not.toBe(first)
+      })
+    })
+
+    it('a tick answered 404 (Todoist holds the child closed or no longer) counts as done: no new child, the row stays ticked', async () => {
+      addParent(held)
+      gone.add('c1')
+      useSubtasks('p1').toggle('s1', true)
+      await settled('p1')
+      expect(sdkCalls).toEqual([])
+      expect(requestIds).toEqual([])
+      expect(rowsOf('p1')).toEqual([['Eins', true, 'c1'], ['Zwei', false, 'c2'], ['Drei', true, 'c3']])
+      expect(stored('p1').pendingSync).toBeUndefined()
+    })
+
+    it('an untick answered 404 still creates the row again (the user has it open)', async () => {
+      addParent(held)
+      gone.add('c3')
+      useSubtasks('p1').toggle('s3', false)
+      await settled('p1')
+      expect(sdkCalls[0]).toBe('add:Drei:parent=p1:order=3')
+      expect(rowsOf('p1')[2]).toEqual(['Drei', false, 'td-1'])
+      expect(stored('p1').pendingSync).toBeUndefined()
     })
 
     describe('the parent marked done: Todoist closes the children with it, the checklist stays (#940)', () => {
@@ -546,11 +639,12 @@ describe('sub tasks through useTaskSync (#940)', () => {
     })
 
     it('a write that never settles ends at the cap with a failure, the marker kept', async () => {
-      // Every id Todoist hands out is "not found" straight away: the tick creates the row again and again
+      // Every id Todoist hands out is "not found" straight away: the rename creates the row again at the end, and the
+      // position write that puts it first finds it gone, again and again
       for (let index = 1; index <= 100; index++) gone.add(`td-${index}`)
-      addParent([row('s1', 'Eins', false, 'c1')])
+      addParent([row('s1', 'Eins', false, 'c1'), row('s2', 'Zwei', false, 'c2')])
       gone.add('c1')
-      expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins', true, 'c1')])).toBe(false)
+      expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins neu', false, 'c1'), row('s2', 'Zwei', false, 'c2')])).toBe(false)
       expect(stored('p1').pendingSync?.lastError).toMatch(/did not settle/)
       expect(created).toBeLessThan(15)
     })

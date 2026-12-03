@@ -22,7 +22,7 @@ import { disarmTaskTimer } from "~/lib/taskTimers";
 import { isLandedCandidate } from "~/lib/createLookup";
 import { discardLiveSeconds, liveSecondsOf } from "~/lib/liveTime";
 import { generateTaskId, legacyTaskSource, normalizePendingDeletes, normalizeTasks, sourceCan, sourceSyncsTime } from "~/lib/taskSources";
-import { applySubtaskWrite, copySubtask, mergeFetchedSubtasks, type SubtaskWrite } from "~/lib/subtasks";
+import { applySubtaskWrite, copySubtask, generateSubtaskId, mergeFetchedSubtasks, type SubtaskWrite } from "~/lib/subtasks";
 import { normalizePriority } from "~/lib/priority";
 import { startOfLocalDay, wroteOf } from "~/lib/remindersSource";
 import { renameField, type NameKind } from "~/lib/topicNames";
@@ -553,11 +553,28 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
+   * The request id of the create of sub task row `rowId` of a task (#952): the one stored on the task's marker
+   * (`pendingSync.subtaskRequests`) while an earlier attempt of the create has not resolved, else a new one, stored before
+   * the create goes out, so a retry after a lost answer (also after a restart) sends the same id. A task without a marker
+   * gets a new id that is not stored (a push always runs under a marker; nothing to keep otherwise).
+   */
+  function subtaskRequestId(taskId: string, rowId: string): string {
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    const stored = marker?.subtaskRequests?.[rowId];
+    if (stored !== undefined) return stored;
+    const requestId = generateSubtaskId();
+    if (marker) marker.subtaskRequests = { ...marker.subtaskRequests, [rowId]: requestId };
+    return requestId;
+  }
+
+  /**
    * A sub task write went through (#940): the marker's record of what the source holds takes it
    * (`applySubtaskWrite`), and a created row takes the id the source gave it (`externalId`). A row the user deleted
    * while its create was on its way is held by the source all the same, so the record keeps it and the next push
    * removes it. `gone`: the source no longer holds the row a write was for (404), so it leaves the record and the next
-   * push creates it again when the list still has it. Not a change of the task: the revision stays.
+   * push creates it again when the list still has it. A create that resolved drops its request id
+   * (`pendingSync.subtaskRequests`, #952): the next create of that row is a new attempt. Not a change of the task: the
+   * revision stays.
    */
   function noteSubtaskWrite(taskId: string, write: SubtaskWrite, result: { externalId?: string; gone?: string } = {}): void {
     const target = tasks.value.find((el) => el.id === taskId);
@@ -565,6 +582,12 @@ export const useTasksStore = defineStore("tasks", () => {
     if (write.kind === 'add' && result.externalId !== undefined) {
       const row = target.subtasks?.find((entry) => entry.id === write.row.id);
       if (row) row.externalId = result.externalId;
+      const requests = target.pendingSync?.subtaskRequests;
+      if (requests && write.row.id in requests) {
+        const { [write.row.id]: _resolved, ...rest } = requests;
+        if (Object.keys(rest).length > 0) target.pendingSync!.subtaskRequests = rest;
+        else delete target.pendingSync!.subtaskRequests;
+      }
     }
     const marker = target.pendingSync;
     if (!marker || marker.subtasksHeld === undefined) return;
@@ -1510,8 +1533,12 @@ export const useTasksStore = defineStore("tasks", () => {
    *   `partialNotPlanned` (`FetchedTasks.partialNotPlanned`, Notion's capped "not planned" list, #357): for a task
    *   held as one of these values `fetchedTasks` is only a part of what the source holds. Such a task that the list
    *   lacks stays as it is, and so does a task with unpushed changes; every other task the list lacks is dropped.
+   *   `doneSubtasksPartial` (`FetchedTasks.doneSubtasksPartial`, #952: Todoist's completed-today read failed): the
+   *   list's completed sub tasks may be missing, so a held row the list lacks stays as it is. `closesSubtasksWithTask`
+   *   (`TaskSourceAdapter.closesSubtasksWithTask`, Todoist): a task held Done that the source holds open again was
+   *   reopened there; its children show as fetched and a row the list lacks stays, ticked (#952).
    */
-  function mergeTasks(source: SourceId, fetchedTasks: Task[], options: { replaceOthers?: boolean; heldTime?: (seconds: number) => number; timeWritable?: boolean; holdsOnlyOpenDone?: boolean; keepsKanDoFields?: boolean; startsNotPlanned?: boolean; planningByDate?: boolean; partialNotPlanned?: readonly string[]; readInParts?: boolean; confirmedDrop?: boolean; fetchStartedAt?: number; pushing?: (taskId: string) => boolean } = {}): void {
+  function mergeTasks(source: SourceId, fetchedTasks: Task[], options: { replaceOthers?: boolean; heldTime?: (seconds: number) => number; timeWritable?: boolean; holdsOnlyOpenDone?: boolean; keepsKanDoFields?: boolean; startsNotPlanned?: boolean; planningByDate?: boolean; partialNotPlanned?: readonly string[]; readInParts?: boolean; confirmedDrop?: boolean; fetchStartedAt?: number; pushing?: (taskId: string) => boolean; doneSubtasksPartial?: boolean; closesSubtasksWithTask?: boolean } = {}): void {
     // The page of a create in doubt (#528) belongs to the task that waits for it, not to a card of its own
     adoptLandedPages(source, fetchedTasks, options.pushing);
     const boardStore = useBoardStore();
@@ -1607,8 +1634,14 @@ export const useTasksStore = defineStore("tasks", () => {
           // A task the source holds completed keeps its own list too: Todoist closes the open children with the task, so
           // its list would tick (or, unlisted, drop) every open row; the rows stay as they were and a reopen in kan-do
           // reopens the open ones (`closesSubtasksWithTask`)
+          // #952: a list whose completed sub tasks may be incomplete (`doneSubtasksPartial`) drops no row; a task the
+          // source reopened itself shows its children as fetched (Todoist leaves the ones it closed with the task closed)
+          // and keeps the ones it no longer lists ticked (closed with the task, before today or, on a partial list, today);
+          // the reopen wins over a partial list: a row kept open there would be dropped by the next full list
+          const reopenedAtSource = options.closesSubtasksWithTask === true && existingTask.status === TaskStatus.Done;
+          const unlisted = reopenedAtSource ? 'ticked' : options.doneSubtasksPartial === true ? 'all' : undefined;
           const rows = source !== 'local' && sourceCan(source, 'subtasks') && fetchedTask.status !== TaskStatus.Done
-            ? mergeFetchedSubtasks(existingTask.subtasks, fetchedTask.subtasks)
+            ? mergeFetchedSubtasks(existingTask.subtasks, fetchedTask.subtasks, { unlisted })
             : existingTask.subtasks;
           if (rows && rows.length > 0) mergedTask.subtasks = rows;
           else delete mergedTask.subtasks;
@@ -2182,6 +2215,7 @@ export const useTasksStore = defineStore("tasks", () => {
     markPendingSync,
     markDateWrite,
     holdSubtasks,
+    subtaskRequestId,
     noteSubtaskWrite,
     noteStatusWritten,
     dropDateWrite,

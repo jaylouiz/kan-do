@@ -13,7 +13,7 @@ import type { IntegrationHealth } from '~/types/integration'
 import { TaskStatus } from '~/types/taskStatus'
 import type { TodoistIntegration } from '~/integrations/TodoistIntegration'
 import { SOURCE_CAPABILITIES, externalIdOf } from '~/lib/taskSources'
-import { SourceNotConfiguredError, type TaskSourceAdapter } from './types'
+import { SourceNotConfiguredError, type FetchedTasks, type TaskSourceAdapter } from './types'
 
 export interface TodoistSourceDeps {
   apiToken: () => string | null | undefined
@@ -73,6 +73,12 @@ export class TodoistSource implements TaskSourceAdapter {
 
   async fetchActive(): Promise<Task[]> {
     return (await this.load(this.token())).fetchActiveBoardTasks()
+  }
+
+  /** The same list, with whether its completed sub tasks may be incomplete (#952: the completed-today read failed). */
+  async fetchActiveList(): Promise<FetchedTasks> {
+    const { tasks, doneSubtasksPartial } = await (await this.load(this.token())).fetchActiveBoardList()
+    return { tasks, partialNotPlanned: [], doneSubtasksPartial }
   }
 
   /** The plan lives in kan-do only (the user's decision of 2026-11-16): nothing about it is written to Todoist. */
