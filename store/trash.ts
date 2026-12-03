@@ -45,14 +45,37 @@ export const useTrashStore = defineStore('trash', () => {
   }
 
   /**
+   * The request id of the entry's restore create (#1029): the stored one while an earlier attempt has not resolved, else
+   * a new one, stored before the create goes out, so a retry after a lost answer (also after a restart) sends the same
+   * id, which the source runs once (Todoist: the Sync command's `uuid`). A task without an entry gets a new id that is
+   * not stored (nothing to keep it on). Same rule as `tasksStore.subtaskRequestId` (#952).
+   */
+  function restoreRequestId(taskId: string): string {
+    const held = entry(taskId)
+    if (held?.restoreRequestId !== undefined) return held.restoreRequestId
+    const requestId = `restore_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`
+    if (held) entries.value = entries.value.map(item => item.taskId === taskId ? { ...item, restoreRequestId: requestId } : item)
+    return requestId
+  }
+
+  /** The source refused the entry's restore create without making anything (#1029): the next restore is a new attempt. */
+  function dropRestoreRequest(taskId: string): void {
+    const held = entry(taskId)
+    if (held?.restoreRequestId === undefined) return
+    const { restoreRequestId: _id, ...rest } = held
+    entries.value = entries.value.map(item => item.taskId === taskId ? rest : item)
+  }
+
+  /**
    * A fetch returned the page a restore's doubtful create made (#545, `tasksStore.adoptLandedPages`): the entry takes it as
-   * its page (`task.externalId`) and drops the doubt, so the next restore un-archives that page instead of creating one.
+   * its page (`task.externalId`) and drops the doubt and the create's request id (#1029), so the next restore un-archives
+   * that page instead of creating one.
    * @returns the entry as it is now, undefined when it is gone or holds no doubt
    */
   function takeLandedPage(taskId: string, pageId: string): TrashEntry | undefined {
     const held = entry(taskId)
     if (!held?.createUncertain) return undefined
-    const { createUncertain: _doubt, ...rest } = held
+    const { createUncertain: _doubt, restoreRequestId: _id, ...rest } = held
     const taken: TrashEntry = { ...rest, task: { ...held.task, externalId: pageId } }
     entries.value = entries.value.map(item => item.taskId === taskId ? taken : item)
     return taken
@@ -87,7 +110,7 @@ export const useTrashStore = defineStore('trash', () => {
     return changed
   }
 
-  return { entries, count, recent, entry, add, markCreateUncertain, takeLandedPage, remove, clear, purge, renameValue }
+  return { entries, count, recent, entry, add, markCreateUncertain, restoreRequestId, dropRestoreRequest, takeLandedPage, remove, clear, purge, renameValue }
 }, {
   persist: {
     key: 'trash-store',
@@ -99,10 +122,14 @@ export const useTrashStore = defineStore('trash', () => {
       const valid = stored.filter(item => item?.task)
       const revived = valid.map((item) => {
         const [task] = reviveTaskDates([item.task])
-        // #535: a malformed doubt reads as none (it only costs the lookup before the next create); a valid one is kept as it is
-        const { createUncertain: doubt, ...rest } = item
-        const keptDoubt = doubt === undefined ? undefined : normalizeCreateUncertain(doubt)
-        if (doubt !== undefined && keptDoubt === undefined) return { ...rest, task: task! }
+        // #535: a malformed doubt reads as none (it only costs the lookup before the next create); a valid one is kept as it is.
+        // #1029: so does a request id that is no non-empty string (the next restore is a new attempt)
+        const { createUncertain: doubt, restoreRequestId: requestId, ...rest } = item
+        const badDoubt = doubt !== undefined && normalizeCreateUncertain(doubt) === undefined
+        const badId = requestId !== undefined && (typeof requestId !== 'string' || requestId === '')
+        if (badDoubt || badId) {
+          return { ...rest, task: task!, ...(badDoubt ? {} : { createUncertain: doubt }), ...(badId ? {} : { restoreRequestId: requestId }) }
+        }
         return task === item.task ? item : { ...item, task: task! }
       })
       ctx.store.entries = revived.some((item, index) => item !== valid[index]) || valid.length !== stored.length ? revived : stored

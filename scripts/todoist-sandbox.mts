@@ -7,7 +7,7 @@
  *   node scripts/todoist-sandbox.mts reset [--scenario board] [--label default]
  *   node scripts/todoist-sandbox.mts seed <scenario> [--label default]
  *   node scripts/todoist-sandbox.mts inspect [--label default]
- *   node scripts/todoist-sandbox.mts probe          # the live checks of #991 and #1028, request shapes and answers
+ *   node scripts/todoist-sandbox.mts probe          # the live checks of #991, #1028 and #1029, request shapes and answers
  *   node scripts/todoist-sandbox.mts teardown [--label default | --all]
  *
  * The token lives only in the macOS Keychain (item `kan-do-todoist-sandbox`, account = the test account's email) and is
@@ -195,7 +195,7 @@ async function deleteProjects(client: Client, projects: Project[]): Promise<void
 }
 
 // ---------------------------------------------------------------------------
-// Probe: the live checks of #991 (1-3) and #1028 (4)
+// Probe: the live checks of #991 (1-3), #1028 (4) and #1029 (5)
 // ---------------------------------------------------------------------------
 
 export interface ProbeStep { check: string; request: string; requestKeys: string; status: number; responseShape: string }
@@ -249,6 +249,24 @@ export async function probe(client: Client, projectId: string): Promise<{ steps:
   const again = await send('4 repeated item_add, same uuid', 'POST', '/sync', command)
   const children = (await listAll<Task>(client, `/tasks?parent_id=${syncParent}`)).filter(t => t.content === 'probe sync uuid').length
   notes.push(`check 4: answers ${once.status} and ${again.status}; same id mapped: ${mapped(once) !== undefined && mapped(once) === mapped(again)}; children with that content under the parent: ${children} (1 = Todoist ran the command once)`)
+
+  // 5. The restore create (#1029): a top-level item_add due today, sent twice with the same uuid and temp_id, then the
+  // task is deleted and the same command is sent a third time (what a restore retry meets when the user deleted the copy)
+  const restoreUuid = randomUUID()
+  const restoreCommand = { commands: [{ type: 'item_add', uuid: restoreUuid, temp_id: restoreUuid, args: { content: 'probe restore uuid', project_id: projectId, due: { string: 'today' } } }] }
+  const restoreMapped = (answer: Answer) => ((answer.body as { temp_id_mapping?: Record<string, string> } | null)?.temp_id_mapping ?? {})[restoreUuid]
+  const countRestored = async () => (await listAll<Task>(client, `/tasks?project_id=${projectId}`)).filter(t => t.content === 'probe restore uuid').length
+  const made = await send('5 restore item_add, same uuid', 'POST', '/sync', restoreCommand)
+  const madeAgain = await send('5 restore item_add, same uuid', 'POST', '/sync', restoreCommand)
+  const restoredId = restoreMapped(made)
+  const liveOnce = await countRestored()
+  const read = await send('5 restore item_add, same uuid', 'GET', `/tasks/${restoredId}`)
+  const dueSet = Boolean((read.body as { due?: { date?: string } | null } | null)?.due?.date)
+  await send('5 restore item_add, same uuid', 'DELETE', `/tasks/${restoredId}`)
+  const afterDelete = await send('5 restore item_add, same uuid', 'POST', '/sync', restoreCommand)
+  const readDeleted = await send('5 restore item_add, same uuid', 'GET', `/tasks/${restoredId}`)
+  const liveAfter = await countRestored()
+  notes.push(`check 5: answers ${made.status} and ${madeAgain.status}; same id mapped: ${restoredId !== undefined && restoredId === restoreMapped(madeAgain)}; tasks with that content: ${liveOnce} (1 = Todoist ran the command once); due date set: ${dueSet}; after the delete the repeat answered ${afterDelete.status}, mapped to the deleted id: ${restoreMapped(afterDelete) === restoredId}; reading that id answered ${readDeleted.status}${readDeleted.status === 200 ? ` (is_deleted: ${String((readDeleted.body as { is_deleted?: boolean }).is_deleted)})` : ''}; tasks with that content now: ${liveAfter} (0 = the repeat made nothing)`)
   return { steps, notes }
 }
 

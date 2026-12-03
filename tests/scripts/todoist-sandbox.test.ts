@@ -198,7 +198,7 @@ describe('probe', () => {
     const todoist = fakeTodoist()
     const out: string[] = []
     await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: line => out.push(line) })
-    const syncs = todoist.calls.filter(c => c.path === '/sync')
+    const syncs = todoist.calls.filter(c => c.path === '/sync' && (c.body as { commands: { args: { content: string } }[] }).commands[0]!.args.content === 'probe sync uuid')
     expect(syncs).toHaveLength(2)
     const [first, repeat] = syncs.map(c => (c.body as { commands: Record<string, unknown>[] }).commands[0]!)
     expect(first).toMatchObject({ type: 'item_add', args: { content: 'probe sync uuid', child_order: 1 } })
@@ -206,6 +206,24 @@ describe('probe', () => {
     expect(repeat).toEqual(first)
     expect(out.join('\n')).toContain('"4 repeated item_add, same uuid"')
     expect(out.join('\n')).toContain('check 4: answers 200 and 200; same id mapped: true; children with that content under the parent: 1')
+  })
+
+  it('check 5 sends the restore item_add (top level, due today) twice, deletes the task and sends it a third time (#1029)', async () => {
+    const todoist = fakeTodoist()
+    const out: string[] = []
+    await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: line => out.push(line) })
+    const syncs = todoist.calls.filter(c => c.path === '/sync' && (c.body as { commands: { args: { content: string } }[] }).commands[0]!.args.content === 'probe restore uuid')
+    expect(syncs).toHaveLength(3)
+    const commands = syncs.map(c => (c.body as { commands: Record<string, unknown>[] }).commands[0]!)
+    expect(commands[0]).toMatchObject({ type: 'item_add', args: { due: { string: 'today' } } })
+    expect(commands[0]!.args).not.toHaveProperty('parent_id')
+    expect(commands[0]!.uuid).toBe(commands[0]!.temp_id)
+    expect(commands[1]).toEqual(commands[0])
+    expect(commands[2]).toEqual(commands[0])
+    const between = todoist.calls.slice(todoist.calls.indexOf(syncs[1]!), todoist.calls.indexOf(syncs[2]!)).map(c => c.method)
+    expect(between).toContain('DELETE')
+    expect(out.join('\n')).toContain('"5 restore item_add, same uuid"')
+    expect(out.join('\n')).toMatch(/check 5: answers 200 and 200; same id mapped: true; tasks with that content: 1 /)
   })
 
   it('reorders with child_order, as the SDK sends it', async () => {

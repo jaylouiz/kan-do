@@ -24,4 +24,12 @@ export interface TrashEntry {
    * restore create is in doubt (also on every entry stored before #535).
    */
   createUncertain?: CreateUncertain
+  /**
+   * The request id of this entry's restore create (#1029): stored before the create goes out and sent again by every
+   * retry of it, so a source that runs one id once (Todoist: the Sync command's `uuid`) makes the task once after a lost
+   * answer, also after a restart. Dropped when the source refused the create without making anything, and with the
+   * doubt when a fetch hands the landed page to the entry. Absent: no attempt in flight (also on every entry stored
+   * before #1029; a malformed value reads as none).
+   */
+  restoreRequestId?: string
 }

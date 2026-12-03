@@ -140,10 +140,10 @@ describe('TodoistIntegration over the real @todoist/sdk: the requests it sends (
       ])
     })
 
-    it('createTask posts the task due today with priority, time box label and project, then closes a done one', async () => {
+    it('createTask sends one Sync item_add due today with priority, time box label and project, keyed by the request id, then closes a done one (#1029)', async () => {
       const { sent } = stubTodoist((request) => {
         if (request.path === '/api/v1/projects') return { results: [apiProject], next_cursor: null }
-        if (call(request) === 'POST /api/v1/tasks') return apiTask('new-1', { content: 'Bericht' })
+        if (call(request) === 'POST /api/v1/sync') return { full_sync: true, sync_token: 'tok', sync_status: { 'req-9': 'ok' }, temp_id_mapping: { 'req-9': 'new-1' } }
         return undefined
       })
       const task: Task = {
@@ -151,13 +151,24 @@ describe('TodoistIntegration over the real @todoist/sdk: the requests it sends (
         timeBoxSeconds: 1500, timeSpentSeconds: 0, topic: 'Büro', topicColorCode: null, timerId: null,
         source: 'local', externalId: null,
       }
-      const created = await new TodoistIntegration('token-1').createTask(task)
+      const created = await new TodoistIntegration('token-1').createTask(task, 'req-9')
 
-      expect(sent.map(call)).toEqual(['GET /api/v1/projects', 'POST /api/v1/tasks', 'POST /api/v1/tasks/new-1/close'])
+      expect(sent.map(call)).toEqual(['GET /api/v1/projects', 'POST /api/v1/sync', 'POST /api/v1/tasks/new-1/close'])
       expect(sent[1]!.body).toEqual({
-        content: 'Bericht', description: 'Kapitel 2', priority: priorityToTodoist(1), labels: ['25min'], project_id: 'p1', due_string: 'today',
+        commands: [{
+          type: 'item_add', uuid: 'req-9', temp_id: 'req-9',
+          args: { content: 'Bericht', description: 'Kapitel 2', priority: priorityToTodoist(1), labels: ['25min'], project_id: 'p1', due: { string: 'today' } },
+        }],
       })
       expect(created).toMatchObject({ id: 'new-1', externalId: 'new-1', source: 'todoist', status: TaskStatus.Done })
+    })
+
+    it('holdsTask reads the task: listed is true, a 404 is false (#1029)', async () => {
+      const { sent } = stubTodoist((request) => (request.path.endsWith('/gone') ? new Response('{"error":"Task not found"}', { status: 404 }) : apiTask('t-1')))
+      const todoist = new TodoistIntegration('token-1')
+      await expect(todoist.holdsTask('t-1')).resolves.toBe(true)
+      await expect(todoist.holdsTask('gone')).resolves.toBe(false)
+      expect(sent.map(call)).toEqual(['GET /api/v1/tasks/t-1', 'GET /api/v1/tasks/gone'])
     })
 
     // #1028: Todoist ignores `X-Request-Id` on a REST create, so the create is a Sync API `item_add` whose `uuid` and

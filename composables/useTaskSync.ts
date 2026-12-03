@@ -1153,7 +1153,8 @@ export const useTaskSync = () => {
    * the board, the entry stays in the trash (the caller reports it).
    * - the delete has not reached the source yet (queued offline): the delete is cancelled, nothing is called;
    * - otherwise the source restores first (`adapter.restore`: Local re-adds, Notion un-archives the page or
-   *   creates a new one, Todoist creates a new task), a source that is not connected or offline rejects;
+   *   creates a new one, Todoist creates a new task under the entry's request id, #1029), a source that is not
+   *   connected or offline rejects;
    * - then, in one synchronous step: `undeleteTask`, add to the board, the restore guard (a fetch that started
    *   before does not drop the task), carry-over, and the trash entry goes.
    * A task from Jetzt returns to Offen (WIP limit), every other task to its old column, at its end.
@@ -1194,13 +1195,19 @@ export const useTaskSync = () => {
       const ownsGuard = !restoresInFlight.has(taskId);
       restoresInFlight.add(taskId);
       endWrite = beginSourceWrite(base.source);
+      // One request id per restore, stored on the entry before the create goes out and sent by every retry of it (#1029),
+      // so a source that runs one id once (Todoist: the Sync command's `uuid`) makes the task once after a lost answer,
+      // also after a restart. A create the source refused made nothing (`createRefused`): its id goes, the next is new
+      const requestId = trashStore.restoreRequestId(taskId);
       try {
         restored = await adapterFor(base.source).restore(clean, {
           claimedExternalIds: tasksStore.claimedPages(base.source),
           ...(trashStore.entry(taskId)?.createUncertain ? { createUncertain: trashStore.entry(taskId)!.createUncertain } : {}),
+          requestId,
         });
       } catch (error) {
         endWrite();
+        if ((error as { createRefused?: unknown } | null)?.createRefused === true) trashStore.dropRestoreRequest(taskId);
         // The entry stays in the trash; a create that may have landed is remembered on it (the same rule as a push)
         if (createOutcomeUnknown(error)) trashStore.markCreateUncertain(taskId, attemptedAt, base.title || 'Untitled');
         throw error;

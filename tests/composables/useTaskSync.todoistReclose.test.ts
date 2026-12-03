@@ -36,10 +36,11 @@ vi.mock('@todoist/sdk', () => ({
       reopenTask: request('reopen'),
       deleteTask: request('delete'),
       getProjects: async () => ({ results: [] }),
-      addTask: async () => {
+      // A restore creates the task through one Sync API `item_add` (#1029)
+      sync: async ({ commands: [command] }: { commands: { uuid: string; tempId: string }[] }) => {
         if (unreachable) throw new Error('Failed to fetch')
         sdkCalls.push('add:td-new')
-        return { id: 'td-new' }
+        return { syncStatus: { [command!.uuid]: 'ok' }, tempIdMapping: { [command!.tempId]: 'td-new' } }
       },
     }
   }),

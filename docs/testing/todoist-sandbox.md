@@ -8,7 +8,7 @@ may write to freely.
 npm run todoist:sandbox -- reset [--scenario board|empty|edge] [--label default]  # delete + rebuild "kan-do sandbox · <label>", seed it
 npm run todoist:sandbox -- seed <scenario> [--label default]                       # add a scenario to the existing project
 npm run todoist:sandbox -- inspect [--label default]                               # compact JSON of the open tasks: what did kan-do write?
-npm run todoist:sandbox -- probe                                                   # the live checks of #991 and #1028
+npm run todoist:sandbox -- probe                                                   # the live checks of #991, #1028 and #1029
 npm run todoist:sandbox -- teardown [--label default | --all]
 ```
 
@@ -17,7 +17,9 @@ body keys and the answer's status and body keys, never values: (1) close a sub t
 (2) create twice with the same `X-Request-Id` and count the tasks (Todoist ignores it: two tasks), (3) add, rename,
 reorder, tick, reopen and delete a sub task, then close the deleted one, (4) send one Sync API `item_add` twice with the
 same `uuid` and `temp_id` and count the children (Todoist runs it once and maps the repeat to the same id: how kan-do
-creates a sub task, #1028). The script calls `https://api.todoist.com/api/v1` with `fetch`, not the SDK, so raw
+creates a sub task, #1028), (5) send the restore's top-level `item_add` (due today) twice with the same `uuid`, delete
+the task and send it a third time, noting what Todoist maps the repeat to and whether it creates anything (how kan-do
+restores a task Todoist deleted, #1029). The script calls `https://api.todoist.com/api/v1` with `fetch`, not the SDK, so raw
 answers show.
 
 ## Safety
