@@ -277,7 +277,8 @@ import type {
 } from '~/types/notion';
 
 import { useBoardStore } from '~/store/board';
-import { notionStageOnArrival, type NotionSetupStage } from '~/lib/notionSetupStage';
+import { propertyMappingDiffers } from '~/utils/notionPropertyMapping';
+import { notionStageOnArrival,type NotionSetupStage } from '~/lib/notionSetupStage';
 
 defineOptions({ name: 'NotionSettingsPage' });
 
@@ -685,12 +686,9 @@ const resetProperties = () => {
   hasPropertyChanges.value = false;
 };
 
-/**
- * The mapper reports every edit (#949): "Speichern" is there once the "Teilaufgaben" field differs from the saved answer.
- * Only that field: the tab never tracked its other fields (its Save stayed disabled, a separate finding).
- */
+/** The mapper reports every edit: "Speichern" is there while any field differs from the saved mapping (#1021). */
 const onPropertyMappingChange = (mapping: NotionPropertyMapping) => {
-  hasPropertyChanges.value = mapping.subtasks !== undefined && mapping.subtasks !== notionConfig.config?.propertyMapping?.subtasks;
+  hasPropertyChanges.value = propertyMappingDiffers(mapping, notionConfig.config?.propertyMapping);
 };
 
 const handlePropertyMappingSaved = async (mapping: NotionPropertyMapping) => {
