@@ -467,6 +467,7 @@ describe('the build info of "Neu in diesem Build" (#1037)', () => {
     expect(noteTitle('fix: the countdown is quiet')).toBe('the countdown is quiet')
     expect(noteTitle('Stacks')).toBe('Stacks')
     expect(noteTitle('Notion: sub-items on the card')).toBe('Notion: sub-items on the card')
+    expect(noteTitle('polish(board): quieter card shadow (#424)')).toBe('quieter card shadow')
   })
 
   it('is written before the build and handed to it; it lists every PR since main, asking gh once per PR', async () => {

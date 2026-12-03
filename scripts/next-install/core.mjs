@@ -192,7 +192,7 @@ export function prTries(body) {
 
 /** A PR title as a note: without the conventional `type(scope):` prefix and the trailing `(#N)`. */
 export function noteTitle(title) {
-  return title.replace(/^(feat|fix|chore|docs|refactor|test|tests|perf|ci|build|style|revert)(\([^)]*\))?!?:\s*/i, '').replace(/\s*\(#\d+\)\s*$/, '').trim() || title
+  return title.replace(/^(feat|fix|polish|chore|docs|refactor|test|tests|perf|ci|build|style|revert)(\([^)]*\))?!?:\s*/i, '').replace(/\s*\(#\d+\)\s*$/, '').trim() || title
 }
 
 /** The build info the app bakes in (#1037): every PR on the ref since `main`, oldest first. */
