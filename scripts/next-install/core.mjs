@@ -158,10 +158,10 @@ export function tryLines(body) {
 /** How many try steps a note keeps (#1037: concise notes). */
 const MAX_TRY_STEPS = 3
 
-/** A step's first sentence: up to the first `. ` / `: ` after a word, else the whole line; markdown emphasis dropped. */
+/** A step's first sentence: up to the first `.`, `!` or `?` before a space or the end (not inside `e.g.` / `i.e.`), else the whole line; markdown emphasis dropped. */
 function firstSentence(text) {
   const plain = text.replace(/\*\*|__|`/g, '').trim()
-  const match = /^(.+?[.!?])(\s|$)/.exec(plain)
+  const match = /^(.+?(?<!\.\w)[.!?])(\s|$)/.exec(plain)
   return (match ? match[1] : plain).trim()
 }
 
@@ -192,7 +192,7 @@ export function prTries(body) {
 
 /** A PR title as a note: without the conventional `type(scope):` prefix and the trailing `(#N)`. */
 export function noteTitle(title) {
-  return title.replace(/^[a-z]+(\([^)]*\))?!?:\s*/i, '').replace(/\s*\(#\d+\)\s*$/, '').trim() || title
+  return title.replace(/^(feat|fix|chore|docs|refactor|test|tests|perf|ci|build|style|revert)(\([^)]*\))?!?:\s*/i, '').replace(/\s*\(#\d+\)\s*$/, '').trim() || title
 }
 
 /** The build info the app bakes in (#1037): every PR on the ref since `main`, oldest first. */

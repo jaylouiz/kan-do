@@ -13,7 +13,6 @@ const packageJson = fs.readFileSync('./package.json', 'utf8')
 const version = JSON.parse(packageJson).version || 0
 
 const isDev = process.env.NODE_ENV !== 'production'
-/** This checkout's own `.claude` folder as a watcher glob (see `ignore` below: root-anchored, a worktree lives inside one). */
 /** The build info of a Kan-do Next build (#1037), or null. */
 function readKandoNextBuildInfo(path: string | undefined) {
   if (!path) return null
@@ -24,6 +23,7 @@ function readKandoNextBuildInfo(path: string | undefined) {
   }
 }
 
+/** This checkout's own `.claude` folder as a watcher glob (see `ignore` below: root-anchored, a worktree lives inside one). */
 const CLAUDE_DIR = `${fileURLToPath(new URL('./.claude', import.meta.url))}/**`
 
 // Live copy editor (#59): in `nuxt dev`, and in the E2E build (scripts/e2e-server.mjs sets the flag so the specs can

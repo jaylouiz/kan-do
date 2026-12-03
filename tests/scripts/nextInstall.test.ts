@@ -456,6 +456,7 @@ describe('the build info of "Neu in diesem Build" (#1037)', () => {
   it('reads at most three Try this steps, each cut to its first sentence; Try in Next lines win', () => {
     expect(trySteps(sprintBody)).toEqual(['Connect a Notion database that uses sub-items (a page with a few).', 'Open the parent, tab Teilaufgaben: the question names the cards.', 'Tick a row'])
     expect(trySteps('no section')).toEqual([])
+    expect(trySteps('## Try this\n1. Pick a scenario, e.g. Notion (Stub). Then drag a card.')).toEqual(['Pick a scenario, e.g. Notion (Stub).'])
     expect(trySteps(null)).toEqual([])
     expect(prTries(`Try in Next: open a stack\n${sprintBody}`)).toEqual(['open a stack'])
     expect(prTries(sprintBody)).toHaveLength(3)
@@ -465,6 +466,7 @@ describe('the build info of "Neu in diesem Build" (#1037)', () => {
     expect(noteTitle('feat(subtasks): Notion sub-items as the checklist of their parent (#949) (#1022)')).toBe('Notion sub-items as the checklist of their parent (#949)')
     expect(noteTitle('fix: the countdown is quiet')).toBe('the countdown is quiet')
     expect(noteTitle('Stacks')).toBe('Stacks')
+    expect(noteTitle('Notion: sub-items on the card')).toBe('Notion: sub-items on the card')
   })
 
   it('is written before the build and handed to it; it lists every PR since main, asking gh once per PR', async () => {

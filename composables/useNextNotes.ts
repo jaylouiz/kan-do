@@ -84,11 +84,17 @@ export function useNextNotes(buildInfo: NextBuildInfo | null) {
     })
   }
 
-  /** The palette row: the dialog with this start's split (or, before the check ran, the stored one). */
+  /** The palette row: the dialog with this start's split (or, when the check took none, the stored one; unreadable storage lists every PR as new). */
   function openNotes(): void {
-    if (!state.checked && buildInfo) {
-      const store = storage()
-      Object.assign(state, { info: buildInfo, ...splitNotes(buildInfo, store ? readSeenPrs(store) : null) })
+    if (buildInfo && state.info === null) {
+      let seen: Set<number> | null
+      try {
+        const store = storage()
+        seen = store ? readSeenPrs(store) : null
+      } catch {
+        seen = null
+      }
+      Object.assign(state, { info: buildInfo, ...splitNotes(buildInfo, seen) })
     }
     state.info = buildInfo
     state.open = true

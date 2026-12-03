@@ -112,8 +112,12 @@ describe('useNextNotes: "Neu in diesem Build" on start (#1037)', () => {
   it('unreadable storage: no toast, no crash', async () => {
     const getItem = vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('denied') })
     try {
-      await useNextNotes(info(3, [1])).checkOnStart()
+      const notes = useNextNotes(info(3, [1, 2]))
+      await notes.checkOnStart()
       expect(toastAddMock).not.toHaveBeenCalled()
+      // the palette still lists the build's PRs, not "Keine Änderungen gegenüber main."
+      notes.openNotes()
+      expect(numbers(notes.state.fresh)).toEqual([2, 1])
     } finally {
       getItem.mockRestore()
     }
