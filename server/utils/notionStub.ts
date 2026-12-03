@@ -338,6 +338,29 @@ export const stubCreateFailureStatus = (token?: string | null): number | null =>
   return match ? Number(match[1]) : null
 }
 
+/** Named latency presets of the stub (#982): `typical` is what real Notion answers in (0.3-0.5 s per call), `slow` a bad day. */
+export const STUB_LATENCY_PRESETS = { fast: 0, typical: 400, slow: 2500 } as const
+
+/** Upper bound for `latency=<ms>`, so a typo cannot hang a request for minutes. */
+const MAX_STUB_LATENCY_MS = 10_000
+
+const parseLatency = (value: string | undefined): number | null => {
+  if (!value) return null
+  if (value in STUB_LATENCY_PRESETS) return STUB_LATENCY_PRESETS[value as keyof typeof STUB_LATENCY_PRESETS]
+  return /^\d+$/.test(value) ? Math.min(Number(value), MAX_STUB_LATENCY_MS) : null
+}
+
+/**
+ * The answer delay in ms a stub token asks for: `notion_test_stub:latency=slow:<session>` (a preset name or a number
+ * of ms, capped). Without the option the `NOTION_STUB_LATENCY` environment variable (same values, e.g.
+ * `NOTION_STUB_LATENCY=typical npm run dev:e2e`) sets it server-wide; the default is 0, so specs stay as fast as before.
+ */
+export const stubLatencyMs = (token?: string | null): number => {
+  if (!token || !isStubToken(token)) return 0
+  const match = /(?:^|:)latency=([a-z0-9]+)(?::|$)/.exec(token)
+  return parseLatency(match?.[1]) ?? parseLatency(process.env.NOTION_STUB_LATENCY) ?? 0
+}
+
 /** An error shaped like the client's `APIResponseError` for the given status. */
 export const stubFailureError = (status: number, message?: string): Error =>
   Object.assign(new Error(message ?? `Simulated Notion failure (${status})`), {

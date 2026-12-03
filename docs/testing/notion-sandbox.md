@@ -16,6 +16,10 @@ Server-side, in `server/utils/notionStub.ts`. Writes (create, update) are kept i
 
 **Paging:** a stub token with `pages=<n>` (e.g. `notion_test_stub:pages=130:<session>`, cap 2000) pads the session with synthetic Today tasks `stub-filler-001…` up to n pages in total; `query-data-source` honours `page_size` (max 100) and `start_cursor` and reports `has_more` / `next_cursor` (`stub-cursor:<offset>`, opaque). The `filter` is otherwise ignored.
 
+**Latency (#982):** a stub token with `latency=<fast|typical|slow|ms>` (e.g. `notion_test_stub:latency=slow:<session>`; presets 0 / 400 / 2500 ms, a number is capped at 10 s) delays every `/api/notion/*` answer, so loading and sync states can be designed, screenshotted and asserted; a `fail=` token fails after the delay. `NOTION_STUB_LATENCY=typical npm run dev:e2e` sets it for a token without the option. Default 0.
+
+**Drift (#982):** `tests/contract/notion-stub-drift.contract.test.ts` (part of `npm run test:contract`) compares the key paths of the stub's pages, data source and property schema with a fresh sandbox database (select and native Status): the stub may send less than Notion, never a key Notion does not send. A property type the sandbox has no sample of fails it as `uncovered`, so the check cannot shrink silently. Not offline: a stub fixture edited without a contract run is unchecked until the next one.
+
 **Native Status (#312):** a stub token with `status=native` (e.g. `notion_test_stub:status=native:<session>`) behaves like a database whose `Status` property is Notion's native Status type: the data-source schema (`database-schema-status` fixture) and the pages carry `status`, and a `Status` filter condition or write with the wrong key (`select` for a native token, `status` for any other) fails with a 400 `validation_error`, which the routes pass through as 400 `NOTION_API_ERROR`. Other properties are not checked. Seed it with `seedNotionBoard(context, tasks, { token: 'notion_test_stub:status=native:x' })`.
 
 ## Sandbox

@@ -42,6 +42,10 @@ jobs:
       - run: npx vitest run tests/config/ui-catalog-build-output.test.ts
         env:
           UI_CATALOG_REQUIRE_BUILD: '1'
+      # The seed modes and the Notion stub (#981) are dev-only too: the generated build must contain neither.
+      - run: npx vitest run tests/config/dev-only-build-output.test.ts
+        env:
+          DEV_ONLY_REQUIRE_BUILD: '1'
       # Advisory design anti-pattern scan (regex mode on .vue); findings never fail the job.
       - name: Impeccable detector (advisory)
         run: |
