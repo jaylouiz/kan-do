@@ -150,6 +150,22 @@ test.describe('Command palette', () => {
     await expect(palette(page).getByRole('option', { name: /Lokales Board|Neu in diesem Build/ })).toHaveCount(0)
   })
 
+  // Nested rows exist only where the scenario tools do (`nuxt dev`, the Kan-do Next build): a production build has none, so this
+  // runs against `BASE_URL=<dev server>` and is skipped otherwise.
+  test('Enter runs the child row after a mouse click opened a nested row (#1040)', async ({ page }) => {
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page).getByRole('group', { name: 'Aktionen' })).toBeVisible()
+    const parent = palette(page).getByRole('option', { name: /^Lokales Board Sechs/ })
+    test.skip(await parent.count() === 0, 'no nested palette rows in a production build (needs nuxt dev)')
+    await parent.click()
+    const child = palette(page).getByRole('option', { name: /Laden/ })
+    await expect(child).toHaveAttribute('data-highlighted', '')
+    // The clicked row left the DOM: focus must be back on the search input, or no key reaches the palette
+    await expect(palette(page).getByRole('textbox')).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(palette(page)).toBeHidden()
+  })
+
   test('Statistik öffnen goes to the statistics page', async ({ page }) => {
     await page.keyboard.press('ControlOrMeta+k')
     // keys typed before the search input has focus are lost and the list stays unfiltered (flaked 1 in 10 on main too, #345)
