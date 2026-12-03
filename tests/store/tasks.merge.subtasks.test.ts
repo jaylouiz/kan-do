@@ -132,6 +132,15 @@ describe('mergeTasks with sub tasks (#940)', () => {
       expect(merged.pendingSync).toBeUndefined()
     })
 
+    it('a reopen seen on a list whose completed read failed still ticks the rows it lacks; the next full list keeps them', () => {
+      store.setTasks([doneTask()])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, closesSubtasksWithTask: true, doneSubtasksPartial: true })
+      expect(store.task('p')!.subtasks).toEqual([row('s1', true, 'c1'), row('s2', true, 'c2'), row('s3', true, 'c3')])
+      // The next full fetch is no reopen any more: ticked rows it lacks stay (Todoist lists only today's completed items)
+      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, closesSubtasksWithTask: true })
+      expect(store.task('p')!.subtasks).toEqual([row('s1', true, 'c1'), row('s2', true, 'c2'), row('s3', true, 'c3')])
+    })
+
     it('without the flag an open row the list lacks goes, as before', () => {
       store.setTasks([doneTask()])
       store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c1', 'Schritt s1')) })], { fetchStartedAt: T0 })

@@ -1636,9 +1636,10 @@ export const useTasksStore = defineStore("tasks", () => {
           // reopens the open ones (`closesSubtasksWithTask`)
           // #952: a list whose completed sub tasks may be incomplete (`doneSubtasksPartial`) drops no row; a task the
           // source reopened itself shows its children as fetched (Todoist leaves the ones it closed with the task closed)
-          // and keeps the ones it no longer lists ticked (closed with the task before today)
+          // and keeps the ones it no longer lists ticked (closed with the task, before today or, on a partial list, today);
+          // the reopen wins over a partial list: a row kept open there would be dropped by the next full list
           const reopenedAtSource = options.closesSubtasksWithTask === true && existingTask.status === TaskStatus.Done;
-          const unlisted = options.doneSubtasksPartial === true ? 'all' : reopenedAtSource ? 'ticked' : undefined;
+          const unlisted = reopenedAtSource ? 'ticked' : options.doneSubtasksPartial === true ? 'all' : undefined;
           const rows = source !== 'local' && sourceCan(source, 'subtasks') && fetchedTask.status !== TaskStatus.Done
             ? mergeFetchedSubtasks(existingTask.subtasks, fetchedTask.subtasks, { unlisted })
             : existingTask.subtasks;
