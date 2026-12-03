@@ -33,7 +33,7 @@ export function findStaticSdkImports(text: string): string[] {
   for (const m of text.matchAll(/^\s*import\s+(type\s+)?[^;'"]*?from\s+['"]([^'"]+)['"]/gm)) {
     const [whole, typeOnly, specifier] = m
     if (typeOnly) continue
-    if (/(^|\/)integrations\/TodoistIntegration$/.test(specifier ?? '') || specifier === '@doist/todoist-api-typescript') found.push(whole.trim())
+    if (/(^|\/)integrations\/TodoistIntegration$/.test(specifier ?? '') || specifier === '@todoist/sdk') found.push(whole.trim())
   }
   return found
 }
@@ -62,7 +62,7 @@ describe('the Todoist SDK stays out of the first load (#275)', () => {
   // validation library (321 kB, 88 kB gzipped) into the first load of a board that has no Todoist source.
   it('tells a static value import from a type import and a dynamic one', () => {
     expect(findStaticSdkImports(`import { TodoistIntegration } from '~/integrations/TodoistIntegration'`)).toHaveLength(1)
-    expect(findStaticSdkImports(`import { TodoistApi } from "@doist/todoist-api-typescript";`)).toHaveLength(1)
+    expect(findStaticSdkImports(`import { TodoistApi } from "@todoist/sdk";`)).toHaveLength(1)
     expect(findStaticSdkImports(`import type { TodoistIntegration } from '~/integrations/TodoistIntegration'`)).toHaveLength(0)
     expect(findStaticSdkImports(`const m = await import('~/integrations/TodoistIntegration')`)).toHaveLength(0)
   })

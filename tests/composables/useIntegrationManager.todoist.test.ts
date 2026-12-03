@@ -17,7 +17,7 @@ vi.mock('~/store/taskStatistics', () => ({
 const getLabelsMock = vi.fn()
 const getProjectsMock = vi.fn()
 const getTasksMock = vi.fn()
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     return { getLabels: getLabelsMock, getProjects: getProjectsMock, getTasks: getTasksMock, getTask: vi.fn() }
   }),

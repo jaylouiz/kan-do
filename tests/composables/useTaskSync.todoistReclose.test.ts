@@ -23,7 +23,7 @@ vi.mock('~/store/taskStatistics', () => ({
 const sdkCalls: string[] = []
 let unreachable = false
 const failing = new Set<string>()
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     const request = (name: string) => async (id: string) => {
       if (unreachable) throw new Error('Failed to fetch')

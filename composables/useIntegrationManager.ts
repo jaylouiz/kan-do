@@ -80,7 +80,7 @@ export const useIntegrationManager = () => {
     // Nor may it drop a task written since this fetch began: the list may have been read before the write
     let partialNotPlanned: readonly string[] = [];
     let readInParts = false;
-    // Its completed tasks and sub tasks may be incomplete (#952, #994): the merge keeps the Done ones the list lacks
+    // Its completed tasks and sub tasks may be incomplete (#952, #994, #999): the merge keeps every one the list lacks
     let doneTasksPartial = false;
     const fetchStartedAt = Date.now();
     try {

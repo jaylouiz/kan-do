@@ -5,6 +5,7 @@ import type { Task } from '~/types/task'
 import { TaskStatus } from '~/types/taskStatus'
 import { mapHelpers } from '~/utils/mapHelpers'
 import { usePropertyOptionsStore } from '~/store/propertyOptions'
+import { useBoardStore } from '~/store/board'
 
 vi.mock('~/store/taskStatistics', () => ({
   useTaskStatisticsStore: () => ({ syncExistingDoneTasks: vi.fn(), updateTaskRecord: vi.fn() }),
@@ -268,17 +269,99 @@ describe('mergeTasks with a partial done list (#994)', () => {
     expect(store.task('d1')?.status).toBe(TaskStatus.Done)
   })
 
-  it('still drops an open card the partial list lacks: only the done part is partial', () => {
-    store.setTasks([done('d1'), makeTask({ id: 'o1', source: 'todoist' }), makeTask({ id: 'w1', source: 'todoist', status: TaskStatus.Waiting })])
-    store.mergeTasks('todoist', [], { doneTasksPartial: true })
-    expect(store.task('o1')).toBeNull()
-    expect(store.task('w1')).toBeNull()
-    expect(store.task('d1')).not.toBeNull()
-  })
-
   it('a complete list drops a Done card it lacks, as before', () => {
     store.setTasks([done('d1')])
     store.mergeTasks('todoist', [])
     expect(store.task('d1')).toBeNull()
+  })
+})
+
+// #999: the partial list also lacks an open card the user ticked off at Todoist today (it is in neither part), and a
+// card reopened in kan-do whose reopen still waits. Every held card it lacks stays as it is, whatever its status, for as
+// long as the lists stay partial (D1); the first complete list decides: Erledigt when it lists the card done, gone when not
+describe('mergeTasks with a partial done list keeps the open cards it lacks (#999)', () => {
+  let store: ReturnType<typeof useTasksStore>
+  // A held card's `id` is kan-do's own; the list names it by its Todoist id
+  const held = (id: string, overrides: Partial<Task> = {}) =>
+    makeTask({ id, externalId: `td-${id}`, source: 'todoist', timeBoxSeconds: 1800, timeSpentSeconds: 900, ...overrides })
+  const listed = (id: string, overrides: Partial<Task> = {}) =>
+    makeTask({ id: `td-${id}`, externalId: `td-${id}`, source: 'todoist', ...overrides })
+  const todoist = { holdsOnlyOpenDone: true, startsNotPlanned: true, closesSubtasksWithTask: true }
+  const order = (status: TaskStatus) => useBoardStore().columns.find(column => column.taskStatus === status)?.taskOrder
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    store = useTasksStore()
+  })
+
+  it('keeps an Offen, Jetzt and Wartet card the partial list lacks, unchanged and in place', () => {
+    const cards = [
+      held('o1'), held('o2'), held('j1', { status: TaskStatus.Progress }), held('w1', { status: TaskStatus.Waiting }),
+    ]
+    store.setTasks(cards)
+    useBoardStore().reconcileColumnsWithTasks(store.tasks)
+    store.mergeTasks('todoist', [listed('o2')], { ...todoist, doneTasksPartial: true })
+    for (const card of cards.filter(card => card.id !== 'o2')) expect(store.task(card.id)).toEqual(card)
+    expect(order(TaskStatus.Open)).toEqual(['o1', 'o2'])
+    expect(order(TaskStatus.Progress)).toEqual(['j1'])
+    expect(order(TaskStatus.Waiting)).toEqual(['w1'])
+  })
+
+  it('keeps it through partial lists in a row', () => {
+    const card = held('j1', { status: TaskStatus.Progress })
+    store.setTasks([card])
+    for (let fetch = 0; fetch < 4; fetch++) store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: true })
+    expect(store.task('j1')).toEqual(card)
+  })
+
+  it('the next complete list that lists it done shows the same card in Erledigt, with its time', () => {
+    store.setTasks([held('j1', { status: TaskStatus.Progress })])
+    store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: true })
+    store.mergeTasks('todoist', [listed('j1', { status: TaskStatus.Done })], { ...todoist, doneTasksPartial: false })
+    expect(store.task('j1')).toMatchObject({ id: 'j1', status: TaskStatus.Done, timeSpentSeconds: 900 })
+    expect(store.tasks.filter(task => task.externalId === 'td-j1')).toHaveLength(1)
+  })
+
+  it('the next complete list that lacks it drops it (deleted at Todoist)', () => {
+    store.setTasks([held('o1'), held('w1', { status: TaskStatus.Waiting })])
+    store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: true })
+    store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: false })
+    expect(store.task('o1')).toBeNull()
+    expect(store.task('w1')).toBeNull()
+  })
+
+  it('keeps a card reopened in kan-do whose reopen push still waits', () => {
+    const reopened = held('r1', { pendingSync: { since: 1, attempts: 1, lastError: 'offline' } })
+    store.setTasks([reopened])
+    store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: true })
+    expect(store.task('r1')).toEqual(reopened)
+  })
+
+  it('keeps a not-planned task the partial list lacks, still not planned', () => {
+    const later = held('n1', { sourceNotPlanned: 'Todoist' })
+    store.setTasks([later])
+    store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: true })
+    expect(store.task('n1')).toEqual(later)
+  })
+
+  it('a confirmed sync question drops what the partial list lacks, open or Done, so it is not asked again', () => {
+    store.setTasks([held('o1'), held('j1', { status: TaskStatus.Progress }), held('d1', { status: TaskStatus.Done }), held('o2')])
+    store.mergeTasks('todoist', [listed('o2')], { ...todoist, doneTasksPartial: true, confirmedDrop: true })
+    expect(store.tasks.map(task => task.id)).toEqual(['o2'])
+  })
+
+  it('an open card the partial list names as another task\'s sub task row is not kept beside the row', () => {
+    store.setTasks([held('p1'), held('c1')])
+    const parent = listed('p1', { subtasks: [{ id: 'td-c1', title: 'c1', done: false, externalId: 'td-c1' }] })
+    store.mergeTasks('todoist', [parent], { ...todoist, doneTasksPartial: true })
+    expect(store.task('c1')).toBeNull()
+    expect(store.task('p1')?.subtasks?.map(row => row.externalId)).toEqual(['td-c1'])
+  })
+
+  it('a complete list still drops an open card it lacks', () => {
+    store.setTasks([held('o1'), held('j1', { status: TaskStatus.Progress })])
+    store.mergeTasks('todoist', [], { ...todoist, doneTasksPartial: false })
+    expect(store.task('o1')).toBeNull()
+    expect(store.task('j1')).toBeNull()
   })
 })

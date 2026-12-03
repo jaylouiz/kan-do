@@ -1,5 +1,5 @@
-import { TodoistApi } from "@doist/todoist-api-typescript";
-import type { CustomFetch } from "@doist/todoist-api-typescript";
+import { TodoistApi } from "@todoist/sdk";
+import type { CustomFetch } from "@todoist/sdk";
 import { TaskStatus } from "~/types/taskStatus";
 import type { Subtask, Task } from "~/types/task";
 import type { ITodoistTask } from "~/types/todoistTask";
@@ -351,7 +351,7 @@ export class TodoistIntegration {
     return {
       ...item,
       isCompleted: item.checked,
-      // the SDK parses `addedAt` into a Date since todoist-sdk 17; the board mapper keeps ISO strings
+      // the SDK parses `addedAt` into a Date; the board mapper keeps ISO strings
       createdAt: item.addedAt ? new Date(item.addedAt).toISOString() : null,
       assignee: null,
       assigner: null,
