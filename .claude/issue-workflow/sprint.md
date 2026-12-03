@@ -17,7 +17,7 @@ How the hooks tell a sprint branch: `scripts/sprint-base.mjs` (header) prints `n
 whose `branch.<b>.gh-merge-base` is `next` or that holds a commit only `origin/next` has; anything else, and `next` itself,
 is `main`. A sprint build may set `git config branch.<b>.gh-merge-base next` right after `git reset --keep origin/next` (then
 `gh pr create` defaults to `next` too); without it the first builds of a sprint, while `next` still equals `main`, get the
-full checks.
+full checks. The worktree comes with `node_modules` installed from `main`: after the reset run `npx npm@11.19.0 ci` when `package-lock.json` differs from `origin/main` (a stale `@nuxt/ui` failed `tests/config` at pre-push, twice in one run, 10 min).
 
 | Check | Sprint branch / PR into `next` | Everything else |
 |---|---|---|
