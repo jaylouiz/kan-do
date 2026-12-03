@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NEXT_NOTES_TOAST_ID, resetNextNotesState, useNextNotes } from '~/composables/useNextNotes'
 import { parseBuildInfo, SEEN_PRS_KEY, splitNotes, type NextBuildInfo } from '~/lib/kandoNextNotes'
 import { toastAddMock } from '../mocks/nuxt-imports'
+import { PERSISTED_KEYS } from '~/lib/dataStorage'
+import { clearWebviewCopy } from '~/utils/dataFile/resetApp'
 
 const note = (number: number) => ({ number, title: `PR ${number}`, tries: [`try ${number}`] })
 const info = (build: number, numbers: number[]): NextBuildInfo => ({ build, sha: 'a'.repeat(40), builtAt: '2026-12-03T12:00:00.000Z', prs: numbers.map(note) })
@@ -17,6 +19,14 @@ describe('the build info of a Kan-do Next build (#1037)', () => {
     expect(parseBuildInfo(null)).toBeNull()
     expect(parseBuildInfo('{nope')).toBeNull()
     expect(parseBuildInfo(JSON.stringify({ prs: [] }))).toBeNull()
+  })
+
+  it('a scenario load or an app reset keeps the seen state: the key is outside the data file and the webview wipe', () => {
+    expect(PERSISTED_KEYS).not.toContain(SEEN_PRS_KEY)
+    localStorage.setItem(SEEN_PRS_KEY, JSON.stringify({ build: 3, prs: [1] }))
+    clearWebviewCopy(localStorage)
+    expect(localStorage.getItem(SEEN_PRS_KEY)).toBe(JSON.stringify({ build: 3, prs: [1] }))
+    localStorage.removeItem(SEEN_PRS_KEY)
   })
 
   it('splits new and earlier PRs, newest first; no record makes every PR new', () => {
