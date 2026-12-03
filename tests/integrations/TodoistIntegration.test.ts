@@ -530,12 +530,12 @@ describe('TodoistIntegration timeouts (#159)', () => {
     it('the list says when the completed-today read failed (#952): its completed sub tasks may be incomplete', async () => {
       healthySdk()
       const full = await new TodoistIntegration('token').fetchActiveBoardList()
-      expect(full.doneSubtasksPartial).toBe(false)
+      expect(full.doneTasksPartial).toBe(false)
       expect(full.tasks.map((task) => task.id)).toEqual(['t1'])
 
       getCompletedMock.mockRejectedValue(new TypeError('Failed to fetch'))
       const partial = await new TodoistIntegration('token').fetchActiveBoardList()
-      expect(partial.doneSubtasksPartial).toBe(true)
+      expect(partial.doneTasksPartial).toBe(true)
       expect(partial.tasks.map((task) => task.id)).toEqual(['t1'])
     })
 

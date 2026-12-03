@@ -101,20 +101,20 @@ describe('mergeTasks with sub tasks (#940)', () => {
   describe('a list whose completed sub tasks may be incomplete (#952: Todoist\'s completed-today read failed)', () => {
     it('no row goes: an open row the list lacks stays open with its own id, a ticked one stays ticked', () => {
       store.setTasks([makeTask('p', 'todoist', { subtasks: held })])
-      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', false, 'c3', 'Neu')) })], { fetchStartedAt: T0, doneSubtasksPartial: true })
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', false, 'c3', 'Neu')) })], { fetchStartedAt: T0, doneTasksPartial: true })
       expect(store.task('p')!.subtasks).toEqual([row('s1', false, 'c1'), row('s2', true, 'c2'), row('s3', false, 'c3', 'Neu')])
     })
 
     it('the next full list ticks a row completed at the source under the same row id', () => {
       store.setTasks([makeTask('p', 'todoist', { subtasks: held })])
-      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c2', 'Schritt s2'), row('x', false, 'c3', 'Schritt s3')) })], { fetchStartedAt: T0, doneSubtasksPartial: true })
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c2', 'Schritt s2'), row('x', false, 'c3', 'Schritt s3')) })], { fetchStartedAt: T0, doneTasksPartial: true })
       store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c1', 'Schritt s1'), row('x', true, 'c2', 'Schritt s2'), row('x', false, 'c3', 'Schritt s3')) })], { fetchStartedAt: T0 })
       expect(store.task('p')!.subtasks).toEqual([row('s1', true, 'c1'), row('s2', true, 'c2'), row('s3', false, 'c3')])
     })
 
     it('a task with no list in the fetch keeps every row', () => {
       store.setTasks([makeTask('p', 'todoist', { subtasks: [row('s1', false, 'c1')] })])
-      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, doneSubtasksPartial: true })
+      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, doneTasksPartial: true })
       expect(store.task('p')!.subtasks).toEqual([row('s1', false, 'c1')])
     })
   })
@@ -134,7 +134,7 @@ describe('mergeTasks with sub tasks (#940)', () => {
 
     it('a reopen seen on a list whose completed read failed still ticks the rows it lacks; the next full list keeps them', () => {
       store.setTasks([doneTask()])
-      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, closesSubtasksWithTask: true, doneSubtasksPartial: true })
+      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, closesSubtasksWithTask: true, doneTasksPartial: true })
       expect(store.task('p')!.subtasks).toEqual([row('s1', true, 'c1'), row('s2', true, 'c2'), row('s3', true, 'c3')])
       // The next full fetch is no reopen any more: ticked rows it lacks stay (Todoist lists only today's completed items)
       store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, closesSubtasksWithTask: true })

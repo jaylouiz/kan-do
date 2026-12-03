@@ -342,10 +342,10 @@ describe('TodoistSource', () => {
   const todoistTask = (overrides: Partial<Task> = {}) => task({ source: 'todoist', externalId: 'td-1', ...overrides })
 
   it('fetchActiveList (#952) passes on whether the completed sub tasks may be incomplete; nothing is partial otherwise', async () => {
-    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [todoistTask()], doneSubtasksPartial: true })
-    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [todoistTask()], partialNotPlanned: [], doneSubtasksPartial: true })
-    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [], doneSubtasksPartial: false })
-    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [], partialNotPlanned: [], doneSubtasksPartial: false })
+    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [todoistTask()], doneTasksPartial: true })
+    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [todoistTask()], partialNotPlanned: [], doneTasksPartial: true })
+    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [], doneTasksPartial: false })
+    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [], partialNotPlanned: [], doneTasksPartial: false })
   })
 
   it('restore (#422) creates a new Todoist task: new externalId, the app id stays', async () => {

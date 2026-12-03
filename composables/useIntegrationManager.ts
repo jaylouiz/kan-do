@@ -80,11 +80,11 @@ export const useIntegrationManager = () => {
     // Nor may it drop a task written since this fetch began: the list may have been read before the write
     let partialNotPlanned: readonly string[] = [];
     let readInParts = false;
-    // Its completed sub tasks may be incomplete (#952): the merge drops no sub task row the list lacks
-    let doneSubtasksPartial = false;
+    // Its completed tasks and sub tasks may be incomplete (#952, #994): the merge keeps the Done ones the list lacks
+    let doneTasksPartial = false;
     const fetchStartedAt = Date.now();
     try {
-      if (adapter.fetchActiveList) ({ tasks, partialNotPlanned, readInParts = false, doneSubtasksPartial = false } = await adapter.fetchActiveList());
+      if (adapter.fetchActiveList) ({ tasks, partialNotPlanned, readInParts = false, doneTasksPartial = false } = await adapter.fetchActiveList());
       else tasks = await adapter.fetchActive();
     } catch (error) {
       console.error(`[IntegrationManager] Fetching ${source} failed:`, error);
@@ -140,7 +140,7 @@ export const useIntegrationManager = () => {
       confirmedDrop: asked,
       fetchStartedAt,
       pushing: isPushing,
-      doneSubtasksPartial,
+      doneTasksPartial,
       closesSubtasksWithTask: adapter.closesSubtasksWithTask === true,
     });
     if (completesSwitch) boardStore.clearSourceSwitchPending();
