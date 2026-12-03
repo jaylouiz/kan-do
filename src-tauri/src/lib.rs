@@ -1,3 +1,4 @@
+mod apple_intelligence;
 mod capture;
 mod data_file;
 mod gh_cli;
@@ -99,6 +100,8 @@ pub fn run() {
       reminders::reminders_set_due,
       reminders::reminders_set_completed,
       reminders::reminders_open_settings,
+      apple_intelligence::ai_subtasks_available,
+      apple_intelligence::ai_subtasks_suggest,
       capture::feedback_capture,
       data_file::data_load,
       data_file::data_set,

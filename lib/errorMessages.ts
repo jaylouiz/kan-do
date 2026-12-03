@@ -1,6 +1,6 @@
 import { translate } from '~/lib/i18n'
 
-export type ErrorContext = 'notion_setup' | 'todoist_setup' | 'reminders_access' | 'reminders_write' | 'task_sync' | 'task_operation' | 'setup' | 'network' | 'statistics_backfill' | 'task_delete' | 'task_restore' | 'task_create' | 'clipboard' | 'copy_title' | 'copy_id' | 'secrets' | 'secrets_reset' | 'external_link' | 'feedback'
+export type ErrorContext = 'notion_setup' | 'todoist_setup' | 'reminders_access' | 'reminders_write' | 'task_sync' | 'task_operation' | 'setup' | 'network' | 'statistics_backfill' | 'task_delete' | 'task_restore' | 'task_create' | 'clipboard' | 'copy_title' | 'copy_id' | 'secrets' | 'secrets_reset' | 'external_link' | 'feedback' | 'subtask_suggest'
 
 /** Locale keys of the user-facing error messages produced by `getErrorMessageKey`. */
 export type ErrorMessageKey =
@@ -29,6 +29,7 @@ export type ErrorMessageKey =
   | 'errors.secretsResetFailed'
   | 'errors.externalLinkFailed'
   | 'errors.feedbackFailed'
+  | 'errors.subtaskSuggestFailed'
   | 'errors.networkError'
   | 'errors.networkOffline'
   | 'errors.apiError'
@@ -99,6 +100,11 @@ export const getErrorMessageKey = (error: string | LocalizedError, errContext?: 
 
   if (errContext === 'feedback') {
     return 'errors.feedbackFailed'
+  }
+
+  // "Unterteilen" (#948): the model gave no steps (failed, refused, timed out); nothing changed
+  if (errContext === 'subtask_suggest') {
+    return 'errors.subtaskSuggestFailed'
   }
 
   if (errContext === 'task_delete') {

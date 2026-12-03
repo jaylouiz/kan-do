@@ -480,6 +480,7 @@
       "question": "Planned for {n} day. Does it really matter? | Planned for {n} days. Does it really matter?",
       "keepYes": "Yes, keep it",
       "deleteNo": "No, delete it",
+      "split": "Break down",
       "kept": "The task stays on your board.",
       "keptTip": "Tip: Start by planning the smallest possible first step."
     },
@@ -790,6 +791,7 @@
     "clipboardFailed": "The summary couldn't be copied.",
     "copyTitleFailed": "The title couldn't be copied.",
     "copyIdFailed": "The ID couldn't be copied.",
+    "subtaskSuggestFailed": "No subtasks could be suggested right now.",
     "secretsFailed": "The macOS Keychain didn't accept the change.",
     "secretsResetFailed": "The macOS Keychain isn't reachable, so the setup wasn't reset. Unlock the Keychain and try again.",
     "externalLinkFailed": "The link couldn't be opened.",
