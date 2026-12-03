@@ -13,7 +13,7 @@ import type { IntegrationHealth } from '~/types/integration'
 import { TaskStatus } from '~/types/taskStatus'
 import type { TodoistIntegration } from '~/integrations/TodoistIntegration'
 import { SOURCE_CAPABILITIES, externalIdOf } from '~/lib/taskSources'
-import { SourceNotConfiguredError, type FetchedTasks, type TaskSourceAdapter } from './types'
+import { SourceNotConfiguredError, type FetchedTasks, type RestoreContext, type TaskSourceAdapter } from './types'
 
 export interface TodoistSourceDeps {
   apiToken: () => string | null | undefined
@@ -121,11 +121,18 @@ export class TodoistSource implements TaskSourceAdapter {
    * whose completion failed after the create (Todoist holds it open) keeps its status and comes back with a marker that
    * says so, so the next push completes it once (#781). Its sub tasks went with it (#940): the rows come back without
    * their old ids and with a marker that says Todoist holds none, so the next push creates them under the new task.
+   *
+   * The create is sent under `ctx.requestId` (#1029), which the caller keeps across retries of the same restore, so a
+   * retry after a lost answer is the same command and Todoist answers it with the task it created first. A retry after a
+   * create in doubt (`ctx.createUncertain`) has that task confirmed: one the user deleted meanwhile is created anew.
+   * Without a request id (a caller that keeps none) the create goes out under a new one.
    */
-  async restore(task: Task): Promise<Task> {
+  async restore(task: Task, ctx?: RestoreContext): Promise<Task> {
     const token = this.token()
     const snapshot = { ...task }
-    const created = await (await this.load(token)).createTask(snapshot)
+    const requestId = ctx?.requestId ?? `restore_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`
+    const confirmMapped = ctx?.createUncertain !== undefined
+    const created = await (await this.load(token)).createTask(snapshot, requestId, { confirmMapped })
     const heldOpen = snapshot.status === TaskStatus.Done && created.status !== TaskStatus.Done
     const rows = (snapshot.subtasks ?? []).map(({ id, title, done }): Subtask => ({ id, title, done }))
     const pending = heldOpen || rows.length > 0

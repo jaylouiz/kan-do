@@ -14,6 +14,9 @@ export const TODOIST_TIMEOUT_MS = 10000;
 const COMPLETED_PAGE_SIZE = 200;
 const COMPLETED_PAGE_CAP = 10;
 
+/** How many tasks a restore retry creates at most when each one it finds was deleted meanwhile (`createTask`, #1029). */
+const RESTORE_CREATE_CAP = 5;
+
 /** Page size of the open-tasks read (the API's maximum). */
 const OPEN_PAGE_SIZE = 200;
 /** Guard against a cursor that never ends: 100 pages are 20 000 open tasks. Reaching it fails the fetch, a part is never shown. */
@@ -277,30 +280,33 @@ export class TodoistIntegration {
   }
 
   /**
-   * Creates the task in Todoist for a restore from kan-do's trash (#422): due today; the time box as `<n>min` label, the project by the task's topic. A task that was done is completed
-   * right after; if only that fails the created task is still returned with the status Todoist holds (Open), which the
-   * adapter turns into a pending completion (`TodoistSource.restore`, #781).
-   * Resolves to the new task (its Todoist id as `externalId`). Throws when the task could not be created.
+   * Creates the task in Todoist for a restore from kan-do's trash (#422): due today; the time box as `<n>min` label, the
+   * project by the task's topic. One Sync API `item_add` whose `uuid` and `temp_id` are `requestId` (#1029, the same
+   * mechanism as `addSubtask`, #1028): Todoist runs a command `uuid` once and answers a repeat with the id it created first,
+   * so a retry of the restore after a lost answer makes no second task. A task that was done is completed right after;
+   * if only that fails the created task is still returned with the status Todoist holds (Open), which the adapter turns
+   * into a pending completion (`TodoistSource.restore`, #781).
+   * Resolves to the new task (its Todoist id as `externalId`). Throws when the task could not be created; a command
+   * Todoist answered without creating anything (an error in `sync_status`, or `ok` without a mapping) throws with
+   * `createRefused: true`, so the caller can make the next attempt a new one.
+   *
+   * `options.confirmMapped` (a retry after a create in doubt): the task the id maps to may have been deleted since it
+   * landed (the user deleted the copy a fetch showed). It is read (`holdsTask`); one Todoist no longer holds is created
+   * once more under the next id of a series derived from `requestId` (`<id>_2`, `<id>_3`, …), so a lost answer on that
+   * create is deduplicated by the next retry too, which walks the same series (a repeat answers with its first task).
+   * After `RESTORE_CREATE_CAP` ids that all map to deleted tasks it gives up with `createRefused` (the caller starts over).
    */
-  async createTask(task: Task): Promise<Task> {
+  async createTask(task: Task, requestId: string, options: { confirmMapped?: boolean } = {}): Promise<Task> {
     if (!this.todoistProjects.length) this.todoistProjects = await this.getTodoistProjects();
     const project = task.topic ? this.todoistProjects.find((el) => el.name === task.topic) : undefined;
-    let created: SdkTask;
-    try {
-      created = await this.todoistApi.addTask({
-        content: task.title,
-        ...(task.notes ? { description: task.notes } : {}),
-        priority: priorityToTodoist(task.priority),
-        ...(task.timeBoxSeconds ? { labels: [`${Math.round(task.timeBoxSeconds / 60)}min`] } : {}),
-        ...(project ? { projectId: project.id } : {}),
-        dueString: 'today',
-      });
-    } catch (error) {
-      if (isTodoistTimeoutError(error)) throw error;
-      const original = error instanceof Error ? error.message : String(error);
-      throw new Error(`Todoist: ${original}`, { cause: error });
+    let todoistId: string | null = null;
+    for (let attempt = 1; attempt <= RESTORE_CREATE_CAP && todoistId === null; attempt++) {
+      const id = await this.addRestoredTask(task, project, attempt === 1 ? requestId : `${requestId}_${attempt}`);
+      if (!options.confirmMapped || await this.holdsTask(id)) todoistId = id;
     }
-    const todoistId = created.id.toString();
+    if (todoistId === null) {
+      throw Object.assign(new Error(`Todoist deleted every task restore create ${requestId} made`), { createRefused: true });
+    }
     let heldOpen = false;
     if (task.status === TaskStatus.Done) {
       try {
@@ -313,6 +319,49 @@ export class TodoistIntegration {
       }
     }
     return { ...task, id: todoistId, externalId: todoistId, source: 'todoist', ...(heldOpen ? { status: TaskStatus.Open } : {}) };
+  }
+
+  /** The `item_add` of `createTask`: resolves to the id Todoist maps `requestId` to. */
+  private async addRestoredTask(task: Task, project: ITodoistProject | undefined, requestId: string): Promise<string> {
+    const answer = await this.written(
+      () => this.todoistApi.sync({
+        commands: [{
+          type: 'item_add',
+          uuid: requestId,
+          tempId: requestId,
+          args: {
+            content: task.title,
+            ...(task.notes ? { description: task.notes } : {}),
+            priority: priorityToTodoist(task.priority),
+            ...(task.timeBoxSeconds ? { labels: [`${Math.round(task.timeBoxSeconds / 60)}min`] } : {}),
+            ...(project ? { projectId: project.id } : {}),
+            due: { string: 'today' },
+          },
+        }],
+      }),
+      { refused: (error) => typeof error === 'object' && error !== null && 'syncStatus' in error },
+    );
+    const mapped = answer.tempIdMapping?.[requestId];
+    if (!mapped) throw Object.assign(new Error(`Todoist did not map task create ${requestId} to a task`), { createRefused: true });
+    return String(mapped);
+  }
+
+  /**
+   * Whether Todoist still holds the task `id` (#1029): false when it answers 404 or lists the task as deleted. Used by a
+   * restore retry whose request id Todoist maps to a task it created earlier, which may have been deleted since.
+   * Throws on any other failure (the outcome is unknown).
+   */
+  async holdsTask(id: string): Promise<boolean> {
+    try {
+      const task = await this.todoistApi.getTask(id);
+      return !task.isDeleted;
+    } catch (error) {
+      const status = (error as { httpStatusCode?: unknown } | null)?.httpStatusCode;
+      if (status === 404) return false;
+      if (isTodoistTimeoutError(error)) throw error;
+      const original = error instanceof Error ? error.message : String(error);
+      throw new Error(`Todoist: ${original}`, { cause: error });
+    }
   }
 
   /**

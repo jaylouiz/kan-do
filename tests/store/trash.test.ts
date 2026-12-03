@@ -174,6 +174,74 @@ describe('trash store (#422, D3)', () => {
     for (const e of trash.entries) expect(e.createUncertain).toBeUndefined()
   })
 
+  describe('the request id of a restore\'s create (#1029)', () => {
+    it('gives one id per entry, stored before the create goes out, the same on every call until it is dropped', () => {
+      const trash = useTrashStore()
+      trash.add(entry('a', Date.now() - 1000))
+      const first = trash.restoreRequestId('a')
+      expect(first).toMatch(/\S/)
+      expect(trash.entry('a')?.restoreRequestId).toBe(first)
+      expect(trash.restoreRequestId('a')).toBe(first)
+      trash.dropRestoreRequest('a')
+      expect(trash.entry('a')?.restoreRequestId).toBeUndefined()
+      const second = trash.restoreRequestId('a')
+      expect(second).not.toBe(first)
+      trash.dropRestoreRequest('missing') // no entry, nothing happens
+    })
+
+    it('an entry that is gone gets an id that is not stored', () => {
+      const trash = useTrashStore()
+      expect(trash.restoreRequestId('missing')).toMatch(/\S/)
+      expect(trash.entry('missing')).toBeUndefined()
+    })
+
+    it('each entry has its own id, and a re-delete after a restore starts without one', () => {
+      const trash = useTrashStore()
+      trash.add(entry('a', Date.now() - 1000))
+      trash.add(entry('b', Date.now() - 1000))
+      const a = trash.restoreRequestId('a')
+      expect(trash.restoreRequestId('b')).not.toBe(a)
+      trash.add(entry('a', Date.now()))
+      expect(trash.entry('a')?.restoreRequestId).toBeUndefined()
+    })
+
+    it('goes with the doubt when a fetch hands the landed page to the entry (the next restore is no create)', () => {
+      const trash = useTrashStore()
+      trash.add(entry('a', Date.now() - 1000))
+      trash.restoreRequestId('a')
+      trash.markCreateUncertain('a', 5000, 'First')
+      trash.takeLandedPage('a', 'P')
+      expect(trash.entry('a')?.restoreRequestId).toBeUndefined()
+    })
+
+    it('survives a restart: hydrates unchanged without a write; an entry stored before it has none', () => {
+      const withId = { ...entry('a', Date.now() - 1000), restoreRequestId: 'req-1', createUncertain: { since: 5000, at: 5000, title: 'a' } }
+      localStorage.setItem('trash-store', JSON.stringify({ entries: [withId, entry('old', Date.now() - 2000)] }))
+      const setItem = vi.spyOn(Storage.prototype, 'setItem')
+      freshPinia()
+      const trash = useTrashStore()
+      expect(trash.entry('a')?.restoreRequestId).toBe('req-1')
+      expect(trash.restoreRequestId('a')).toBe('req-1')
+      expect(trash.entry('old')?.restoreRequestId).toBeUndefined()
+      expect(setItem).not.toHaveBeenCalled()
+      setItem.mockRestore()
+    })
+
+    it('reads a malformed id as none and keeps the entry with its doubt', () => {
+      const bad = [
+        { ...entry('a', Date.now() - 1000), restoreRequestId: 42, createUncertain: { since: 5000, title: 'a' } },
+        { ...entry('b', Date.now() - 1000), restoreRequestId: '' },
+        { ...entry('c', Date.now() - 1000), restoreRequestId: null },
+      ]
+      localStorage.setItem('trash-store', JSON.stringify({ entries: bad }))
+      freshPinia()
+      const trash = useTrashStore()
+      expect(trash.entries.map(e => e.taskId).sort()).toEqual(['a', 'b', 'c'])
+      for (const e of trash.entries) expect(e.restoreRequestId).toBeUndefined()
+      expect(trash.entry('a')?.createUncertain).toEqual({ since: 5000, title: 'a' })
+    })
+  })
+
   it('persists an add under trash-store', async () => {
     const trash = useTrashStore()
     trash.add(entry('a'))

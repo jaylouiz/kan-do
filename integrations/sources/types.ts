@@ -72,6 +72,13 @@ export interface CreateContext {
 export interface RestoreContext extends CreateContext {
   /** An earlier restore's create of this task ended with an unknown outcome: the page may exist. */
   createUncertain?: CreateUncertain
+  /**
+   * The request id of this restore's create (#1029, `TrashEntry.restoreRequestId`): the same for every retry of the
+   * restore, a new one after a create the source refused (`createRefused`). A source that runs one id once sends it
+   * (Todoist: the Sync command's `uuid`), so a retry after a lost answer makes nothing twice; Notion ignores it (it looks
+   * for the page of a doubtful create instead, `createUncertain`).
+   */
+  requestId?: string
 }
 
 export interface TaskSourceAdapter {
@@ -218,7 +225,9 @@ export interface TaskSourceAdapter {
    * and writes the snapshot, creating a new page when the old one is gone. Todoist: creates a new task
    * (a new `externalId`; comments and other data kan-do never stored are not restored). Rejects on failure. A create
    * that ends with an unknown outcome (#535) is the one failure `createOutcomeUnknown` says so for: `ctx.createUncertain`
-   * of a later restore makes a source that can tell look for the page first (Notion, through `create`).
+   * of a later restore makes a source that can tell look for the page first (Notion, through `create`). Todoist sends
+   * its create under `ctx.requestId` instead, which it runs once (#1029); a create it refused without making anything
+   * rejects with `createRefused: true`, and the caller drops the id.
    */
   restore(task: Task, ctx?: RestoreContext): Promise<Task>
 
