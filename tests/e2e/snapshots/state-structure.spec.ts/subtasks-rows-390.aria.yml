@@ -9,5 +9,5 @@
     - checkbox "Gliederung skizzieren"
     - 'button "Teilaufgabe: Gliederung skizzieren"'
     - button "„Gliederung skizzieren“ löschen"
-- textbox "Teilaufgabe hinzufügen"
+- button "Teilaufgabe hinzufügen"
 - paragraph

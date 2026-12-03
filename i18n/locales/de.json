@@ -522,8 +522,12 @@
       "delete": "„{title}“ löschen",
       "deleted": "Teilaufgabe gelöscht",
       "add": "Teilaufgabe hinzufügen",
-      "empty": "Noch keine Teilaufgaben. Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.",
+      "addPlaceholder": "Neue Teilaufgabe",
+      "empty": "Noch keine Teilaufgaben.",
+      "emptyHint": "Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.",
+      "suggest": "Schritte vorschlagen",
       "allDone": "Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?",
+      "allDoneCard": "Alle Teilaufgaben erledigt",
       "tick": "„{title}“ abhaken",
       "move": "„{title}“ verschieben",
       "moved": "„{title}“ steht jetzt an Position {position} von {total}."

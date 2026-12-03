@@ -236,6 +236,32 @@ test.describe('Unterteilen with Apple Intelligence (#948), Mac app stub', () => 
   test('is not offered when Apple Intelligence is not available', async ({ page, context }) => {
     const triage = await open(page, context, { availability: 'not-enabled' })
     await expect(triage.getByRole('button')).toHaveText(['Ja, behalten', 'Nein, löschen'])
+    // Nor in the empty sub task tab
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect(page.getByTestId('subtask-empty-add')).toBeVisible()
+    await expect(page.getByTestId('subtask-suggest')).toHaveCount(0)
+  })
+
+  test('the empty sub task tab offers the same suggestion: one request for both places, the steps become rows', async ({ page, context }) => {
+    const triage = await open(page, context, { availability: 'available', delayMs: 400 })
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    const empty = page.getByTestId('subtask-empty')
+    await expect(empty.getByRole('button')).toHaveText(['Teilaufgabe hinzufügen', 'Schritte vorschlagen'])
+
+    const suggest = empty.getByTestId('subtask-suggest')
+    await suggest.click()
+    // Loading here, and the question's "Unterteilen" waits on the same request: neither sends a second one
+    await expect(suggest).toBeDisabled()
+    await expect(triage.getByTestId('carry-over-split')).toBeDisabled()
+
+    const list = page.getByTestId('subtask-checklist')
+    await expect(list.getByTestId('subtask-row')).toHaveCount(3)
+    await expect(list.getByTestId('subtask-check').first()).toBeFocused()
+    const requests = await page.evaluate(() => (window as unknown as { __tauriStub: { calls: Array<{ cmd: string }> } }).__tauriStub.calls
+      .filter(call => call.cmd === 'ai_subtasks_suggest'))
+    expect(requests).toHaveLength(1)
+    // The question is not answered by it: Keep and Delete stay, "Unterteilen" goes (the task has a list now)
+    await expect(triage.getByRole('button')).toHaveText(['Ja, behalten', 'Nein, löschen'])
   })
 })
 
