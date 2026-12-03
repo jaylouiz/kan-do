@@ -7,21 +7,59 @@
 @avoid Not a list of tasks (the board) and not the note (TaskDetailNotes). The next step on a board card is TaskCardNextStep. A sub task is never a card.
 @responsibility
 - Reads and writes through `useSubtasks` (every change goes through `useTaskSync.editSubtasks`); holds no list of its own
-- Empty: one sentence (EmptyNote) and the add row, nothing else
+- Empty (test round 1 of #948, user, 2026-12-03: "more sophisticated, aligned with other empty states"): EmptyState (list icon, "Noch keine Teilaufgaben.", the subline) and below it the ways to start as soft neutral buttons, "Teilaufgabe hinzufügen" (opens the add field; the empty state steps aside while it is open) and, where "Unterteilen" is offered (`useSubtaskSuggestion`, #948 D2: Mac app, Apple Intelligence available), "Schritte vorschlagen": the same request as the carried-over question, loading on the button, the steps become rows and the first row's checkbox takes the focus; a failure toasts and gives the button its focus back. Neutral, not the primary: the sheet's green lamp stays with the task's own action
 - Rows (SubtaskRow) in a list named "Teilaufgaben"; a ticked row stays in place
-- Add row: the last row, a plus where a row's checkbox sits. Enter adds the typed title at the end and keeps the focus in the field; a pasted text of several lines becomes one row per line (list marks cut off, `parseSubtaskLines`), a one-line paste is ordinary text
+- Add row (test round 1: "a usual, common pattern, no soft button"): under a list, one quiet full-width row, a plus in the checkboxes' column and "Teilaufgabe hinzufügen" in the titles' column, muted until hovered (a ghost button: no fill at rest). It opens the field in its place: Enter adds the typed title at the end and keeps the focus in the field; Escape drops the draft and closes it (the focus goes back to the row); leaving the field adds what was typed and closes it. A pasted text of several lines becomes one row per line (list marks cut off, `parseSubtaskLines`), a one-line paste is ordinary text
 - Delete: at once, with a toast "Teilaufgabe gelöscht" that offers "Rückgängig" (the row comes back where it stood)
 - Reorder: drag a row by its handle (own `DragDropProvider`, pointer and touch, `useSubtaskSortable`); Arrow up and Arrow down on the handle move it one place, the focus stays on the handle and the new position is announced in a polite live region
-- All ticked and the task not done (`canComplete`): asks in place whether the task is done too (the question is scrolled into view when it opens), with one button "Als erledigt markieren" that emits `complete` (aligned with TaskCarryOverTriage: the same quiet block, one answer, no delete). Nothing completes by itself; unticking a row takes the question away
+- All ticked and the task not done (`canComplete`): asks in place, at the top of the tab above the rows (test round 1 of #948), whether the task is done too (the question is scrolled into view when it opens), with one button "Als erledigt markieren" that emits `complete` (aligned with TaskCarryOverTriage: the same quiet block, one answer, no delete). Nothing completes by itself; unticking a row takes the question away
 - Loading and failure have no state here: the task's own sync state (the card's cloud, the sync button) covers its sub tasks
 -->
 <template>
   <section class="subtask-list" data-testid="subtask-checklist">
-    <EmptyNote v-if="rows.length === 0" class="mb-2" data-testid="subtask-empty">
-      {{ t('task.subtasks.empty') }}
-    </EmptyNote>
+    <!-- Ask in place, at the top of the tab: every sub task is ticked, the task itself is not done. Nothing completes by itself -->
+    <UCollapsible :open="asks" @animationend="showQuestion">
+      <template #content>
+        <div
+          ref="question"
+          class="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-muted/50 py-1.5 ps-4 pe-1.5"
+          role="group"
+          :aria-labelledby="questionId"
+          data-testid="subtask-all-done"
+        >
+          <p :id="questionId" class="text-body text-highlighted">{{ t('task.subtasks.allDone') }}</p>
+          <UButton color="neutral" variant="soft" icon="i-ph-check" data-testid="subtask-complete" @click="emit('complete')">
+            {{ t('task.contextMenu.markDone') }}
+          </UButton>
+        </div>
+      </template>
+    </UCollapsible>
 
-    <DragDropProvider v-else :sensors="subtaskSensors" :plugins="subtaskPlugins" @drag-end="onDragEnd">
+    <!-- Empty: EmptyState's icon, sentence and subline, with the ways to start below it -->
+    <div v-if="showEmpty" class="pt-2" data-testid="subtask-empty">
+      <EmptyState icon="i-ph-list-checks-light" :subline="t('task.subtasks.emptyHint')">
+        {{ t('task.subtasks.empty') }}
+      </EmptyState>
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <UButton color="neutral" variant="soft" icon="i-ph-plus" data-testid="subtask-empty-add" @click="openAdd">
+          {{ t('task.subtasks.add') }}
+        </UButton>
+        <UButton
+          v-if="canSuggest || suggestPending"
+          ref="suggestButton"
+          color="neutral"
+          variant="soft"
+          icon="i-ph-sparkle"
+          :loading="suggestPending"
+          data-testid="subtask-suggest"
+          @click="onSuggest"
+        >
+          {{ t('task.subtasks.suggest') }}
+        </UButton>
+      </div>
+    </div>
+
+    <DragDropProvider v-else-if="rows.length > 0" :sensors="subtaskSensors" :plugins="subtaskPlugins" @drag-end="onDragEnd">
       <ul class="subtask-list__rows" :aria-label="t('task.subtasks.listLabel')" data-testid="subtask-rows">
         <SubtaskRow
           v-for="(row, index) in rows"
@@ -36,40 +74,37 @@
       </ul>
     </DragDropProvider>
 
-    <!-- The add row: the last row of the list, the plus sits where the checkbox of a row is -->
-    <div class="subtask-row subtask-row--add">
+    <!-- The add row, the last row of the list: the plus sits where a row's checkbox is. At rest one quiet row that opens the field -->
+    <div v-if="adding" ref="addRow" class="subtask-row subtask-row--add">
       <span class="subtask-row__plus" aria-hidden="true"><UIcon name="i-ph-plus" class="size-4 text-muted" /></span>
       <UInput
         v-model="draft"
         variant="none"
         class="min-w-0 flex-1"
-        :placeholder="t('task.subtasks.add')"
+        :placeholder="t('task.subtasks.addPlaceholder')"
         :aria-label="t('task.subtasks.add')"
         enterkeyhint="done"
         data-private
         data-testid="subtask-add"
         @keydown.enter.prevent="commit"
+        @keydown.esc.stop="closeAdd"
+        @blur="onAddBlur"
         @paste="onPaste"
       />
     </div>
-
-    <!-- Ask in place: every sub task is ticked, the task itself is not done. Nothing completes by itself -->
-    <UCollapsible :open="asks" @animationend="showQuestion">
-      <template #content>
-        <div
-          ref="question"
-          class="mt-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-lg bg-muted/50 py-1.5 ps-4 pe-1.5"
-          role="group"
-          :aria-labelledby="questionId"
-          data-testid="subtask-all-done"
-        >
-          <p :id="questionId" class="text-body text-highlighted">{{ t('task.subtasks.allDone') }}</p>
-          <UButton color="neutral" variant="soft" icon="i-ph-check" data-testid="subtask-complete" @click="emit('complete')">
-            {{ t('task.contextMenu.markDone') }}
-          </UButton>
-        </div>
-      </template>
-    </UCollapsible>
+    <UButton
+      v-else-if="rows.length > 0"
+      ref="addCta"
+      class="subtask-add-cta"
+      color="neutral"
+      variant="ghost"
+      block
+      data-testid="subtask-add-open"
+      @click="openAdd"
+    >
+      <span class="subtask-row__plus shrink-0" aria-hidden="true"><UIcon name="i-ph-plus" class="size-4" /></span>
+      <span class="truncate">{{ t('task.subtasks.add') }}</span>
+    </UButton>
 
     <p class="sr-only" aria-live="polite" data-testid="subtask-live">{{ announcement }}</p>
   </section>
@@ -81,9 +116,10 @@ import { useI18n } from 'vue-i18n'
 import { DragDropProvider } from '@dnd-kit/vue'
 import { isSortable } from '@dnd-kit/vue/sortable'
 import { useToast } from '#imports'
-import EmptyNote from '~/components/ui/EmptyNote.vue'
+import EmptyState from '~/components/ui/EmptyState.vue'
 import SubtaskRow from '~/components/task/SubtaskRow.vue'
 import { useSubtasks } from '~/composables/useSubtasks'
+import { useSubtaskSuggestion } from '~/composables/useSubtaskSuggestion'
 import { subtaskPlugins, subtaskSensors } from '~/composables/useSubtaskSortable'
 import { isSubtaskList, parseSubtaskLines } from '~/lib/subtasks'
 
@@ -109,7 +145,7 @@ const questionId = `subtask-question-${useId()}`
 /** The all-done question shows: every sub task is ticked and the task is not done */
 const asks = computed(() => progress.value.allDone && props.canComplete === true)
 const question = useTemplateRef<HTMLElement>('question')
-/** The question opens under the add row, which may lie below the edge of the tab's scroll area: bring it into view */
+/** The question opens at the top of the list, which may lie above the edge of the tab's scroll area: bring it into view */
 function showQuestion() {
   if (asks.value) question.value?.scrollIntoView?.({ block: 'nearest' })
 }
@@ -121,18 +157,61 @@ watch(asks, async (open) => {
 })
 
 const draft = ref('')
+/** The add field is open (the empty state and the add row step aside for it) */
+const adding = ref(false)
+const addRow = useTemplateRef<HTMLElement>('addRow')
+const addCta = ref<{ $el?: HTMLElement } | null>(null)
+
+/** Empty and nobody adding: the empty state with its ways to start */
+const showEmpty = computed(() => rows.value.length === 0 && !adding.value)
+
+async function openAdd() {
+  adding.value = true
+  await nextTick()
+  addRow.value?.querySelector('input')?.focus()
+}
+
 function commit(event: KeyboardEvent) {
   // Enter that confirms an input method's composition is not the add
   if (event.isComposing) return
   add([draft.value])
   draft.value = ''
 }
+
+/** Escape drops the draft and closes the field (never the sheet); the focus goes back to the add row, or to the empty state's button */
+async function closeAdd() {
+  draft.value = ''
+  adding.value = false
+  await nextTick()
+  const target = rows.value.length > 0 ? addCta.value?.$el : document.querySelector<HTMLElement>('[data-testid="subtask-empty-add"]')
+  target?.focus()
+}
+
+/** Leaving the field keeps what was typed (as the row titles' editor saves on blur) and closes it */
+function onAddBlur() {
+  if (!adding.value) return
+  if (draft.value.trim()) add([draft.value])
+  draft.value = ''
+  adding.value = false
+}
+
 /** A pasted list becomes one row per line; a single line is pasted into the field as usual */
 function onPaste(event: ClipboardEvent) {
   const text = event.clipboardData?.getData('text') ?? ''
   if (!isSubtaskList(text)) return
   event.preventDefault()
   add(parseSubtaskLines(text))
+}
+
+/** "Vorschlagen" (#948): the same request as the carried-over question's "Unterteilen", offered where that one is (D2) */
+const { canSplit: canSuggest, pending: suggestPending, split } = useSubtaskSuggestion(() => props.taskId)
+const suggestButton = ref<{ $el?: HTMLElement } | null>(null)
+/** The button is disabled while the model works, which drops its focus: the first new row takes it, a failure gives it back */
+async function onSuggest() {
+  const added = await split()
+  await nextTick()
+  if (added) document.querySelector<HTMLElement>(`[data-testid="subtask-checklist"] [data-testid="subtask-check"]`)?.focus()
+  else suggestButton.value?.$el?.focus?.()
 }
 
 /** Delete acts at once; the toast is the way back */

@@ -185,6 +185,21 @@ describe('TaskCarryOverTriage (#99)', () => {
       expect(store.task('a')?.subtasks).toHaveLength(3)
     })
 
+    it('two hosts of the same task share the request: a press in the second while the first runs sends nothing (#948 iteration 2)', async () => {
+      let answer: (titles: string[]) => void = () => {}
+      ai.suggest.mockImplementation(() => new Promise(resolve => { answer = resolve }))
+      const first = await renderReady({ taskId: 'a' })
+      const second = render({ taskId: 'a' })
+      await flushPromises()
+      await first.get('[data-testid="carry-over-split"]').trigger('click')
+      expect(second.get('[data-testid="carry-over-split"]').attributes('loading')).toBe('true')
+      await second.get('[data-testid="carry-over-split"]').trigger('click')
+      answer(['Eins', 'Zwei', 'Drei'])
+      await flushPromises()
+      expect(ai.suggest).toHaveBeenCalledTimes(1)
+      expect(store.task('a')?.subtasks).toHaveLength(3)
+    })
+
     it('a failure shows one error and changes nothing; the button can be pressed again', async () => {
       ai.suggest.mockRejectedValueOnce(Object.assign(new Error('apple-intelligence: guardrail'), { kind: 'guardrail' }))
       const wrapper = await renderReady({ taskId: 'a' })

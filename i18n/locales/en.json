@@ -522,8 +522,12 @@
       "delete": "Delete “{title}”",
       "deleted": "Subtask deleted",
       "add": "Add subtask",
-      "empty": "No subtasks yet. Break the task into small steps, and the first one can be tiny.",
+      "addPlaceholder": "New subtask",
+      "empty": "No subtasks yet.",
+      "emptyHint": "Break the task into small steps, and the first one can be tiny.",
+      "suggest": "Suggest steps",
       "allDone": "All subtasks are done. Is the task done too?",
+      "allDoneCard": "All subtasks done",
       "tick": "Check off “{title}”",
       "move": "Move “{title}”",
       "moved": "“{title}” is now at position {position} of {total}."

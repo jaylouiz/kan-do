@@ -44,10 +44,11 @@
   badge at the end of the footer ("Jetzt", "Wartet", the column names): the Jetzt and Wartet cards in "Für heute" on the place
   "Alle", and a waiting task off today under "Alle Aufgaben". Such a Jetzt card is the standard card (no Jetzt bar, no
   timebox question, not the focus overlay's card): the Jetzt column owns those. A card in its own column never has it
-- Next step (#940, `TaskCardNextStep`): a card outside Erledigt whose task has an open sub task shows the first open one under the
-  title, with a round button that ticks it there (then the next one shows) and the count. The card keeps its height: the title is
+- Next step (#940, `TaskCardNextStep`): a card outside Erledigt whose task has sub tasks shows the first open one under the
+  title, with a round button that ticks it there (the tick is acknowledged, then the next one slides in, #948) and the count; with
+  every one ticked the line stays as "Alle Teilaufgaben erledigt" (#948 test round 1). The card keeps its height: the title is
   cut to one line under a topic, else two (`titleClamp`; an important utility, because the title's own clamp rules in this file are
-  unlayered). No line when every sub task is ticked, on a done card, or for a source without sub tasks
+  unlayered). No line on a done card or for a source without sub tasks
 - No activity badge on the card: the activity is for grouping and statistics, the task sheet shows it. Cards and stacks in a column sit `--task-list-gap` (0.75rem) apart
 -->
 <template>
@@ -100,14 +101,14 @@
     >
       {{ task.title }}
     </p>
-    <!-- Next step (#940): the first open sub task, ticked off right here; not on a done card -->
+    <!-- Next step (#940): the first open sub task, ticked off right here, or that all are ticked (#948); not on a done card -->
     <TaskCardNextStep
-      v-if="nextStep"
-      :title="nextStep.title"
+      v-if="hasSubtaskLine"
+      :next="subtasks.next"
       :done="subtasks.done"
       :total="subtasks.total"
       :static="preview || readonly || draft"
-      @tick="tickNextStep"
+      @tick="tickSubtask"
     />
     <!-- In-card done confirmation (#124): fades in over the card, holds, fades out to its content.
          Visual only: the undo toast and the drop announcement carry the words. -->
@@ -302,17 +303,17 @@ const textRoom = computed(() => ({
 }));
 
 /**
- * Sub tasks (#940): only for a source that has them. The card shows the first open one, never on a done card; ticking
- * it goes through `useTaskSync.editSubtasks` like every sub task change.
+ * Sub tasks (#940): only for a source that has them. The card shows the first open one, or that all are ticked (#948),
+ * never on a done card; ticking goes through `useTaskSync.editSubtasks` like every sub task change.
  */
 const subtasks = computed(() => subtaskProgress(sourceCan(props.task.source, 'subtasks') ? props.task.subtasks : undefined));
-const nextStep = computed(() => (isDone.value ? null : subtasks.value.next));
+const hasSubtaskLine = computed(() => !isDone.value && subtasks.value.total > 0);
 /** The title makes room for the line: one line under a topic, else two (the card's height is fixed) */
-const titleClamp = computed(() => (nextStep.value ? (props.task.topic ? 'line-clamp-1!' : 'line-clamp-2!') : undefined));
-function tickNextStep() {
-  const next = nextStep.value;
-  if (!next) return;
-  void useTaskSync().editSubtasks(props.task.id, (props.task.subtasks ?? []).map((row) => (row.id === next.id ? { ...row, done: true } : row)));
+const titleClamp = computed(() => (hasSubtaskLine.value ? (props.task.topic ? 'line-clamp-1!' : 'line-clamp-2!') : undefined));
+function tickSubtask(id: string) {
+  const rows = props.task.subtasks ?? [];
+  if (!rows.some((row) => row.id === id && !row.done)) return;
+  void useTaskSync().editSubtasks(props.task.id, rows.map((row) => (row.id === id ? { ...row, done: true } : row)));
 }
 
 /** Only High gets a badge on the card (#617); a stored 4 (the former urgent) counts as High */
