@@ -307,7 +307,13 @@ export default defineAppConfig({
     toast: {
       slots: {
         root: 'shadow-(--shadow-overlay)',
-        actions: 'kando-toast-actions'
+        actions: 'kando-toast-actions',
+        // The countdown is a quiet cue that the toast will go, never louder than its soft action (#1030, D1): a 2 px
+        // line in the dimmed paper tone without a track, inset by the toast's 16 px padding (the corner radius) and
+        // lifted off the bottom edge, so no corner clips it; the same for every toast colour. The slot class lands on
+        // the `UProgress` root, so the track (`base`, Nuxt UI's 4 px `bg-accented`) and the bar (`indicator`, the
+        // toast colour, ink for neutral) are reached as its children.
+        progress: 'inset-x-4 w-auto bottom-2 *:data-[slot=base]:h-0.5 *:data-[slot=base]:bg-transparent **:data-[slot=indicator]:bg-(--ui-text-dimmed)'
       }
     },
     dropdownMenu: {
