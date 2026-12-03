@@ -64,7 +64,7 @@ describe.skipIf(!enabled)('the Notion stub against real Notion (#982)', () => {
   })
 
   afterAll(async () => {
-    if (creds) await teardownSandbox(notion, creds.parentPageId, label)
+    if (creds) for (const type of ['select', 'status']) await teardownSandbox(notion, creds.parentPageId, `${label}-${type}`)
   })
 
   it('a stub page has no key a real page lacks, and its property values match the real ones per type', () => {

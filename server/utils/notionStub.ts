@@ -346,7 +346,7 @@ const MAX_STUB_LATENCY_MS = 10_000
 
 const parseLatency = (value: string | undefined): number | null => {
   if (!value) return null
-  if (value in STUB_LATENCY_PRESETS) return STUB_LATENCY_PRESETS[value as keyof typeof STUB_LATENCY_PRESETS]
+  if (Object.hasOwn(STUB_LATENCY_PRESETS, value)) return STUB_LATENCY_PRESETS[value as keyof typeof STUB_LATENCY_PRESETS]
   return /^\d+$/.test(value) ? Math.min(Number(value), MAX_STUB_LATENCY_MS) : null
 }
 
