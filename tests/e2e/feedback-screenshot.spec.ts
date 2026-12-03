@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { seedLocalBoard } from './helpers/seed'
 import { githubCalls, installTauriStub, setClipboardFails, setGithubMode, stubState } from './helpers/tauriStub'
-import { failOverToBrowserPath, mockFeedbackRelay } from './helpers/feedbackRelay'
+import { failOverToBrowserPath, mockFeedbackRelay, sendViaRelay } from './helpers/feedbackRelay'
 
 /**
  * #247: screenshot in the in-app feedback, against the stubbed desktop IPC. `feedback_capture` answers a
@@ -275,7 +275,7 @@ test.describe('Feedback screenshot (desktop, no token)', () => {
     const reports = await mockFeedbackRelay(page)
     await toReviewWithShot(page)
     await expect(page.getByTestId('feedback-delivery')).toHaveText('Wird mit dem Feedback gesendet.')
-    await page.getByTestId('feedback-send-relay').click()
+    await sendViaRelay(page)
     await expect(dialog(page)).toBeHidden()
     expect(reports).toHaveLength(1)
     const shot = reports[0]!.screenshot!

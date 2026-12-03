@@ -80,6 +80,10 @@ The `tauri build` bundle was not tried: the dev result already fails three crite
 
 The design for a later screenshot stays as decided and is not built: upload the flattened PNG through the Contents API to an orphan `feedback-assets` branch (bootstrapped with blob, tree, parentless commit, ref), embed it in the issue body, redaction as an opaque fill (no blur), task text masked in the clone unless the user turns it off, originals discarded after send. The branch grows without cleanup; retention is a decision for #247.
 
+## Amendment: consent before a relay send (2026-12, #943)
+
+The privacy notice names consent (Art. 6(1)(a) GDPR) as the basis of the relay route. The relay review step therefore asks with an unticked checkbox; the report carries `consent: { version, givenAt }`, the relay answers `400 CONSENT_REQUIRED` without it and writes a proof line into the issue. The owner and browser routes are unchanged. Detail: `docs/feedback-retention.md` "Consent proof".
+
 ## Seams
 
 - **#225 (version, log), now wired.** The app version comes from `getVersion()` (the value the updates page shows). The log tail comes from the `log_tail(lines)` command in `src-tauri/src/logging.rs`: last 30 lines (hard caps 100 lines and 8 KB) of `~/Library/Logs/io.github.jaylouiz.kan-do/kan-do.log`, lines containing a credential marker (`ghp_`, `github_pat_`, `bearer `, `authorization`) dropped, an absent file is an empty tail (no log section). Both are loaded after the dialog opens and are best effort. The OS is still the user-agent name only: #225 added no `app_info` command.

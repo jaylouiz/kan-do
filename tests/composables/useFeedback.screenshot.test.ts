@@ -219,11 +219,13 @@ describe('useFeedback screenshot', () => {
       await reachReview(big)
       expect(big.sendRoute.value).toBe('relay')
       expect(big.screenshotDelivery.value).toBe('relay')
+      big.setConsent(true)
       await big.sendViaRelay()
       expect(big.problem.value).toBe('relayImageTooLarge')
       expect(fetchMock).not.toHaveBeenCalled()
 
       big.draft.include.screenshot = false
+      big.setConsent(true) // the content changed: the tick has to be given again (#943)
       await big.sendViaRelay()
       expect(fetchMock).toHaveBeenCalledOnce()
       expect(JSON.parse(String(fetchMock.mock.calls[0]![1].body))).not.toHaveProperty('screenshot')
@@ -234,6 +236,7 @@ describe('useFeedback screenshot', () => {
       flattenMock.mockResolvedValue({ blob: new NodeBlob([FIXTURE_PNG], { type: 'image/png' }), width: 10, height: 8 })
       const small = useFeedback()
       await reachReview(small)
+      small.setConsent(true)
       const path = small.flat.value!.path
       await small.sendViaRelay()
       const sent = JSON.parse(String(fetchMock.mock.calls[0]![1].body))

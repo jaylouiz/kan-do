@@ -2,7 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
 import { seedLocalBoard } from './helpers/seed'
 import { githubCalls, installTauriStub, markRejected, setGithubMode, stubState } from './helpers/tauriStub'
-import { failOverToBrowserPath, mockFeedbackRelay } from './helpers/feedbackRelay'
+import { failOverToBrowserPath, mockFeedbackRelay, sendViaRelay } from './helpers/feedbackRelay'
 
 /** #227: in-app feedback against the stubbed desktop IPC. `github_request` never reaches GitHub. */
 
@@ -72,12 +72,59 @@ test.describe('Feedback (web)', () => {
     await expect(notice.getByRole('link', { name: 'Impressum' })).toHaveAttribute('href', /\/impressum\/$/)
     await expect(page.getByTestId('feedback-privacy-link')).toHaveAttribute('href', /\/kan-do\/datenschutz\/$/)
 
-    await page.getByTestId('feedback-send-relay').click()
+    await sendViaRelay(page)
     await expect(dialog(page)).toBeHidden()
     await expect(page.getByText('Danke, dein Feedback ist angekommen.', { exact: true })).toBeVisible()
     expect(reports).toHaveLength(1)
     expect(reports[0]!.title).toBe('Karte wird abgeschnitten')
     expect(reports[0]!.body).toContain('| Version |') // the report itself keeps its Markdown
+  })
+
+  test('consent (#943): send is disabled until the unticked box is ticked, unticking blocks it again, a new dialog starts unticked, the request carries the proof', async ({ page }) => {
+    const reports = await mockFeedbackRelay(page)
+    await openFeedback(page)
+    await toReview(page)
+    const box = page.getByTestId('feedback-consent')
+    const send = page.getByTestId('feedback-send-relay')
+    await expect(box).not.toBeChecked()
+    await expect(send).toBeDisabled()
+    // the legal wording, word for word, with working links; the disabled button names its reason
+    const text = page.getByTestId('feedback-consent-text')
+    await expect(text).toContainText('Ich willige ein, dass die oben gezeigten Angaben an Julius Wüstefeld gesendet und in einem privaten GitHub-Repository gespeichert werden, damit er mein Feedback bearbeiten kann. Ich kann die Einwilligung jederzeit per E-Mail (siehe Impressum) widerrufen; das Feedback wird dann gelöscht. Mehr dazu: Datenschutz.')
+    await expect(page.getByTestId('feedback-consent-impressum-link')).toHaveAttribute('href', /\/impressum\/$/)
+    await expect(page.getByTestId('feedback-consent-privacy-link')).toHaveAttribute('href', /\/kan-do\/datenschutz\/$/)
+    const textId = await text.getAttribute('id')
+    await expect(send).toHaveAttribute('aria-describedby', textId!)
+    await expect(box).toHaveAccessibleName(/^Ich willige ein/)
+    // a click on a link inside the label does not toggle the box
+    await page.getByTestId('feedback-consent-privacy-link').evaluate(link => link.addEventListener('click', e => e.preventDefault()))
+    await page.getByTestId('feedback-consent-privacy-link').click()
+    await expect(box).not.toBeChecked()
+    // keyboard: Space ticks, Space unticks
+    await box.focus()
+    await page.keyboard.press('Space')
+    await expect(box).toBeChecked()
+    await expect(send).toBeEnabled()
+    await settleAnimations(page)
+    const ticked = await new AxeBuilder({ page }).include('[data-testid="feedback-dialog"]').analyze()
+    expect(ticked.violations).toEqual([])
+    await page.keyboard.press('Space')
+    await expect(send).toBeDisabled()
+    // back to the form and forward again: unticked again
+    await page.getByTestId('feedback-consent').click()
+    await page.getByTestId('feedback-back').click()
+    await page.getByTestId('feedback-next').click()
+    await expect(box).not.toBeChecked()
+    await box.press('Space')
+    await send.click()
+    await expect(dialog(page)).toBeHidden()
+    expect(reports).toHaveLength(1)
+    expect(reports[0]!.consent).toEqual({ version: '2026-12', givenAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/) })
+    // a new report is a new consent
+    await openFeedback(page)
+    await toReview(page, 'Zweites')
+    await expect(page.getByTestId('feedback-consent')).not.toBeChecked()
+    await expect(page.getByTestId('feedback-send-relay')).toBeDisabled()
   })
 
   test('a rate-limited relay keeps the draft; "Erneut versuchen" sends', async ({ page }) => {
@@ -90,7 +137,7 @@ test.describe('Feedback (web)', () => {
     })
     await openFeedback(page)
     await toReview(page)
-    await page.getByTestId('feedback-send-relay').click()
+    await sendViaRelay(page)
     await expect(page.getByTestId('feedback-problem')).toContainText('Gerade kommt zu viel Feedback an.')
     await expect(page.getByTestId('feedback-send-relay')).toHaveText('Erneut versuchen')
     limited = false
@@ -109,7 +156,7 @@ test.describe('Feedback (web)', () => {
     })
     await openFeedback(page)
     await toReview(page)
-    await page.getByTestId('feedback-send-relay').click()
+    await sendViaRelay(page)
     await expect(page.getByTestId('feedback-problem')).toContainText('Das Feedback konnte gerade nicht gesendet werden.')
     await expect(page.getByTestId('feedback-send-relay')).toHaveText('Erneut versuchen')
     await expect(page.getByTestId('feedback-open-browser')).toHaveCount(0)
@@ -444,7 +491,7 @@ test.describe('Feedback without a token (desktop)', () => {
     await expect(page.getByTestId('feedback-send')).toHaveCount(0)
     await expect(page.getByTestId('feedback-open-browser')).toHaveCount(0)
     const shown = await page.getByTestId('feedback-body-preview').textContent()
-    await page.getByTestId('feedback-send-relay').click()
+    await sendViaRelay(page)
     await expect(dialog(page)).toBeHidden()
     await expect(page.getByText('Danke, dein Feedback ist angekommen.', { exact: true })).toBeVisible()
     expect(reports).toHaveLength(1)
@@ -495,7 +542,7 @@ test.describe('Feedback with a token of a user without write access (desktop)', 
     await toReview(page, 'Ohne Schreibrecht')
     await expect(page.getByTestId('feedback-send')).toHaveCount(0)
     await expect(page.getByTestId('feedback-fallback-note')).toHaveCount(0)
-    await page.getByTestId('feedback-send-relay').click()
+    await sendViaRelay(page)
     await expect(dialog(page)).toBeHidden()
     expect(reports).toHaveLength(1)
     expect((await stubState(page)).openedUrls).toEqual([])

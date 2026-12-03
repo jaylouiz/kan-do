@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
+import { FEEDBACK_CONSENT_VERSION } from '~/lib/feedback/retention'
 import { resetFeedbackState, useFeedback } from '~/composables/useFeedback'
 import { runtimeConfigMock, toastAddMock } from '../mocks/nuxt-imports'
 
@@ -37,6 +38,7 @@ async function fill(feedback: ReturnType<typeof useFeedback>) {
   feedback.draft.title = '  Karte abgeschnitten '
   feedback.draft.description = 'Der Titel ist zu lang.'
   await feedback.toReview()
+  feedback.setConsent(true)
 }
 
 describe('useFeedback: relay route', () => {
@@ -64,13 +66,110 @@ describe('useFeedback: relay route', () => {
     const shown = feedback.body.value
     await feedback.sendViaRelay()
 
-    expect(sendToRelayMock).toHaveBeenCalledExactlyOnceWith(RELAY, { title: 'Karte abgeschnitten', body: shown })
+    expect(sendToRelayMock).toHaveBeenCalledExactlyOnceWith(RELAY, {
+      title: 'Karte abgeschnitten',
+      body: shown,
+      consent: { version: FEEDBACK_CONSENT_VERSION, givenAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/) },
+    })
     expect(invokeMock.mock.calls.filter(([cmd]) => cmd === 'github_request')).toEqual([])
     expect(openUrlMock).not.toHaveBeenCalled()
     expect(feedback.isOpen.value).toBe(false)
     expect(feedback.draft.title).toBe('')
     expect(toastAddMock).toHaveBeenCalledOnce()
     expect(JSON.stringify(toastAddMock.mock.calls[0])).not.toMatch(/#\d|github\.com/)
+  })
+
+  describe('consent (#943)', () => {
+    it('starts unticked; without a tick nothing is sent, even when the button is bypassed', async () => {
+      const feedback = useFeedback()
+      await fill(feedback)
+      feedback.setConsent(false)
+      expect(feedback.consentGiven.value).toBe(false)
+      await feedback.sendViaRelay()
+      expect(sendToRelayMock).not.toHaveBeenCalled()
+      expect(feedback.isOpen.value).toBe(true)
+    })
+
+    it('unticking clears it; ticking records one instant that a second tick does not move', async () => {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date('2026-12-03T10:15:00Z'))
+        const feedback = useFeedback()
+        await fill(feedback)
+        await feedback.sendViaRelay()
+        expect(sendToRelayMock.mock.calls[0]![1].consent).toEqual({ version: FEEDBACK_CONSENT_VERSION, givenAt: '2026-12-03T10:15:00.000Z' })
+        resetFeedbackState()
+        const again = useFeedback()
+        await fill(again)
+        vi.setSystemTime(new Date('2026-12-03T10:20:00Z'))
+        again.setConsent(true)
+        again.setConsent(false)
+        expect(again.consentGiven.value).toBe(false)
+        again.setConsent(true)
+        await again.sendViaRelay()
+        expect(sendToRelayMock.mock.calls[1]![1].consent.givenAt).toBe('2026-12-03T10:20:00.000Z')
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('changing what is sent after the tick voids it: nothing is sent until it is ticked again, with a new instant', async () => {
+      vi.useFakeTimers()
+      try {
+        vi.setSystemTime(new Date('2026-12-03T10:00:00Z'))
+        const feedback = useFeedback()
+        await fill(feedback)
+        expect(feedback.consentGiven.value).toBe(true)
+        // a toggle of the review step, or a log tail that loads late, changes the body after the tick
+        feedback.draft.include.version = false
+        expect(feedback.consentGiven.value).toBe(false)
+        await feedback.sendViaRelay()
+        expect(sendToRelayMock).not.toHaveBeenCalled()
+        // toggling back restores exactly the ticked content
+        feedback.draft.include.version = true
+        expect(feedback.consentGiven.value).toBe(true)
+        feedback.draft.include.environment = false
+        vi.setSystemTime(new Date('2026-12-03T10:05:00Z'))
+        feedback.setConsent(true)
+        await feedback.sendViaRelay()
+        expect(sendToRelayMock.mock.calls[0]![1].consent.givenAt).toBe('2026-12-03T10:05:00.000Z')
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('a failed send keeps the tick and the retry carries the same proof', async () => {
+      sendToRelayMock.mockResolvedValueOnce('offline')
+      const feedback = useFeedback()
+      await fill(feedback)
+      await feedback.sendViaRelay()
+      expect(feedback.consentGiven.value).toBe(true)
+      await feedback.sendViaRelay()
+      expect(sendToRelayMock).toHaveBeenCalledTimes(2)
+      expect(sendToRelayMock.mock.calls[1]![1].consent).toEqual(sendToRelayMock.mock.calls[0]![1].consent)
+    })
+
+    it('every new dialog, back to the form and a new review step start unticked; a sent report does not carry it over', async () => {
+      const feedback = useFeedback()
+      await fill(feedback)
+      expect(feedback.consentGiven.value).toBe(true)
+      feedback.toForm()
+      expect(feedback.consentGiven.value).toBe(false)
+      await feedback.toReview()
+      expect(feedback.consentGiven.value).toBe(false)
+      feedback.setConsent(true)
+      feedback.close()
+      feedback.open()
+      expect(feedback.consentGiven.value).toBe(false)
+      feedback.draft.title = 'Noch einer'
+      await feedback.toReview()
+      feedback.setConsent(true)
+      await feedback.sendViaRelay()
+      feedback.open()
+      expect(feedback.consentGiven.value).toBe(false)
+    })
   })
 
   it('a token without write access takes the relay; the owner (write access) keeps the direct send', async () => {

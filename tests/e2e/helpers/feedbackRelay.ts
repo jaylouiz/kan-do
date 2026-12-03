@@ -4,6 +4,7 @@ import type { Page } from '@playwright/test'
 export interface RelayReport {
   title: string
   body: string
+  consent?: { version: string, givenAt: string }
   screenshot?: { path: string, content: string }
 }
 
@@ -26,6 +27,17 @@ export async function mockFeedbackRelay(page: Page, status: 201 | 429 | 502 | 50
 
 /** No relay behind the URL: the first send fails over to the browser path ("Auf GitHub öffnen"). */
 export async function failOverToBrowserPath(page: Page): Promise<void> {
-  await page.getByTestId('feedback-send-relay').click()
+  await sendViaRelay(page)
   await page.getByTestId('feedback-open-browser').waitFor()
+}
+
+/** Ticks the consent box of the relay review step (#943): "Feedback senden" stays disabled until then. */
+export async function tickConsent(page: Page): Promise<void> {
+  await page.getByTestId('feedback-consent').click()
+}
+
+/** Ticks the consent box, then presses the relay send button. */
+export async function sendViaRelay(page: Page): Promise<void> {
+  await tickConsent(page)
+  await page.getByTestId('feedback-send-relay').click()
 }

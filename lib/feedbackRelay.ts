@@ -13,9 +13,16 @@
  *   route stays (#559). So is every other status not named here (401, 403, 408, 410, 421, 3xx: an edge WAF
  *   or challenge, #572); a 2xx other than a JSON 201 is a static host's shell and `unavailable`.
  */
+/** Proof of consent (#943): the privacy-notice version the user saw and the instant they ticked the box. */
+export interface RelayConsent {
+  version: string
+  givenAt: string
+}
+
 export interface RelayReport {
   title: string
   body: string
+  consent: RelayConsent
   screenshot?: { path: string, content: string }
 }
 
