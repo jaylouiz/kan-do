@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { center } from './helpers/dnd'
 import { PHONE_FLOOR, undersizedControls } from './helpers/hitArea'
 import { settleAnimations } from './helpers/settle'
+import { expectedRing, ringOf } from './helpers/focusRing'
 import { LONG_TITLE, SEED_TASKS, seedLocalBoard, seedMixedBoard, type SeedTask } from './helpers/seed'
 
 /**
@@ -135,6 +136,8 @@ test.describe('the checklist in the task sheet', () => {
     await expect(undo).toBeVisible()
     // The toast is inside the sheet's focus trap: Tab from the last control of the sheet lands on it
     await tabTo(page, undo)
+    // The one focus ring (#1019, DESIGN.md "States"): forest green at 70 %, not Nuxt UI's grey 25 % halo
+    await expect.poll(() => ringOf(undo)).toEqual(await expectedRing(page))
     await page.keyboard.press('Enter')
     await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben'])
     await expect(sheet).toBeVisible()

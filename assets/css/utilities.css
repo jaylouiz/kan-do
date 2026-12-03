@@ -102,9 +102,10 @@ html.kando-capture-mask [data-private] {
 }
 
 /*
- * `focus-ring`: the one focus ring of DESIGN.md "States", Nuxt UI's soft halo (3px, 25% of the ink, no offset), for
- * hand-rolled controls (buttons and links Nuxt UI does not render). Nuxt UI components draw the same halo from
- * their own theme; the values are the `--focus-ring-*` tokens in main.css.
+ * `focus-ring`: the one focus ring of DESIGN.md "States" (3px, forest green at 70 %, no offset, #1019), for
+ * hand-rolled controls (buttons and links Nuxt UI does not render). Nuxt UI components draw the same ring: their
+ * theme gives the width, the unlayered `:where(:focus-visible)` rule in main.css the colour; the values are the
+ * `--focus-ring-*` tokens in main.css.
  */
 @utility focus-ring {
   &:focus-visible {
@@ -117,7 +118,7 @@ html.kando-capture-mask [data-private] {
 
 /*
  * `text-link`: the one look of a link inside a sentence (#603, DESIGN.md "Colour": links are forest green): the 600 step
- * (AA on the paper and on a sheet), underlined at rest with a 2px offset, the 700 step on hover, the `focus-ring` halo.
+ * (AA on the paper and on a sheet), underlined at rest with a 2px offset, the 700 step on hover, the `focus-ring` ring.
  * The `link` theme of `ULink` (app.config.ts) and `ExternalLink` carry it; no call site sets its own colour or underline.
  */
 @utility text-link {

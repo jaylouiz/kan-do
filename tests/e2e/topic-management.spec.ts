@@ -7,6 +7,7 @@ import {
   trashTask,
   type SeedTask,
 } from './helpers/seed'
+import { expectedRing } from './helpers/focusRing'
 
 /**
  * Topic and activity management (#430) and the topic mark (#431): rename from the settings page and from the
@@ -187,8 +188,8 @@ for (const vp of VIEWPORTS) {
         const s = getComputedStyle(el)
         return { style: s.outlineStyle, width: s.outlineWidth, offset: s.outlineOffset, color: s.outlineColor }
       })
-      // DESIGN.md "States": Nuxt UI's 3px halo without an offset, on every control.
-      await expect.poll(ring).toMatchObject({ style: 'solid', width: '3px', offset: '0px' })
+      // DESIGN.md "States": the one ring, 3px, forest green at 70 %, no offset, on every control (#1019).
+      await expect.poll(ring).toEqual(await expectedRing(page))
     })
 
     test('an activity is renamed with the Name only', async ({ page }) => {
