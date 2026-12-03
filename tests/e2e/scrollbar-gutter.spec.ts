@@ -9,7 +9,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { seedLocalBoard, fillerTasks, SEED_TASKS, type SeedTask } from './helpers/seed'
-import { goToPlace, waitForNavIdle } from './helpers/appNav'
+import { goToPlace, openDayClose, waitForNavIdle } from './helpers/appNav'
 import { forceClassicScrollbar, tagElements, boxes, moved } from './helpers/layoutShift'
 import { installTauriStub } from './helpers/tauriStub'
 
@@ -156,4 +156,37 @@ test('the pill window reserves no gutter, so the pill is painted to its right en
   }))
   expect(box).toEqual({ gutter: 0, classic: false })
   expect(await pill.evaluate(el => Math.round(el.getBoundingClientRect().right))).toBe(280)
+})
+
+// A full-window stage covers the board and nothing scrolls under it: its photo reaches the window's right edge, no page-coloured strip (#965)
+for (const viewport of [{ name: 'desktop', width: 1280, height: 700 }, { name: 'wide', width: 1800, height: 700 }]) {
+  test(`the day recap's photo reaches the right edge with a classic bar (${viewport.name})`, async ({ page }) => {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height })
+    await forceClassicScrollbar(page)
+    await page.goto('/tasks?seed=newday')
+    await expect(page.getByTestId('new-day-recap')).toBeVisible()
+    const edges = () => page.evaluate(() => ({
+      photo: document.querySelector('.recap-stage__photo')!.getBoundingClientRect().right,
+      window: window.innerWidth,
+    }))
+    await expect.poll(edges).toEqual(expect.objectContaining({ photo: viewport.width, window: viewport.width }))
+    expect(await page.evaluate(() => document.documentElement.clientWidth), 'no gutter while the stage covers the window').toBe(viewport.width)
+  })
+}
+
+// The day close shares the stage: the gutter is gone while it covers the window and is back once it is dismissed (#965)
+test('the day close stage reaches the right edge with a classic bar, and the gutter returns when it leaves', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await seedLocalBoard(context, [...SEED_TASKS, ...fillerTasks(30, 0)])
+  await forceClassicScrollbar(page)
+  await page.goto('/tasks')
+  await expect(page.locator('.task-wrapper').first()).toBeVisible()
+  const gutter = () => page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)
+  expect(await gutter(), 'the board keeps its gutter').toBeGreaterThan(0)
+  await openDayClose(page)
+  await expect(page.getByRole('region', { name: 'Tag abschließen' })).toBeVisible()
+  await expect.poll(gutter, { message: 'no gutter under the stage' }).toBe(0)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('day-close-stage')).toHaveCount(0)
+  await expect.poll(gutter, { message: 'the gutter is back' }).toBeGreaterThan(0)
 })
