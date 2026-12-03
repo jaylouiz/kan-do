@@ -48,15 +48,17 @@ export interface BuildMoveTargetsInput {
 
 /**
  * The sources `task` can move to: every other connected source (Local always), none where the source cannot
- * create tasks yet. Empty when only one source is connected, so the surfaces show no entry at all.
+ * create tasks yet, and for a task that has sub tasks none without them (#940). Empty when only one source is connected, so the surfaces show no entry at all.
  */
 export function buildMoveTargets({ t, task, connected, notionMapping, needsAttention }: BuildMoveTargetsInput): MoveTarget[] {
   const candidates: SourceId[] = ['local', ...connected]
   const pending = task.pendingMove !== undefined
   // A task of a source that cannot be moved out of (Reminders, #551) has no entry at all
   if (!sourceCan(task.source, 'moveOut')) return []
+  const hasSubtasks = (task.subtasks?.length ?? 0) > 0
   return candidates
-    .filter(source => source !== task.source && sourceCanCreate(source))
+    // A task with sub tasks moves only to a source that has them (#940, D4): they are never dropped by a move
+    .filter(source => source !== task.source && sourceCanCreate(source) && (!hasSubtasks || sourceCan(source, 'subtasks')))
     .map((source): MoveTarget => {
       const hints: string[] = []
       if (pending) {

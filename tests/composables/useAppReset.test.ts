@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { appStorage, initDataStorage, PERSISTED_KEYS, resetDataStorage } from '~/lib/dataStorage'
+import { appStorage, initDataStorage, isWritesFrozen, PERSISTED_KEYS, resetDataStorage } from '~/lib/dataStorage'
 import { resetAppResetState, useAppReset } from '~/composables/useAppReset'
 import { SECRET_ENTRIES } from '~/lib/secrets'
 import { createFakeDataBackend } from '../helpers/fakeDataBackend'
@@ -117,6 +117,36 @@ describe('app reset on desktop', () => {
     expect(events).not.toContain('reload:/welcome')
     appStorage.setItem('tasks-store', '{"tasks":[3]}')
     expect(appStorage.getItem('tasks-store')).toBe('{"tasks":[3]}')
+  })
+
+  it('drops a store write that lands while the empty envelope is being applied (writes are frozen before the replace)', async () => {
+    const backend = await desktop()
+    const importApply = backend.importApply.bind(backend)
+    backend.importApply = async (contents: string) => {
+      appStorage.setItem('tasks-store', JSON.stringify({ tasks: [{ id: 'late timer write' }] }))
+      return importApply(contents)
+    }
+    await useAppReset().confirm()
+
+    expect(events.at(-1)).toBe('reload:/welcome')
+    expect(JSON.stringify(backend.sets)).not.toContain('late timer write')
+    expect(appStorage.getItem('tasks-store')).toBeNull()
+  })
+
+  it('lifts the freeze again when the replace fails: the old state keeps saving', async () => {
+    const backend = await desktop({ failBackup: true })
+    const importApply = backend.importApply.bind(backend)
+    let frozenDuringReplace = false
+    backend.importApply = async (contents: string) => {
+      frozenDuringReplace = isWritesFrozen()
+      return importApply(contents)
+    }
+    await useAppReset().confirm()
+
+    expect(frozenDuringReplace).toBe(true)
+    expect(isWritesFrozen()).toBe(false)
+    appStorage.setItem('tasks-store', '{"tasks":[4]}')
+    expect(appStorage.getItem('tasks-store')).toBe('{"tasks":[4]}')
   })
 
   it('a refused Keychain deletion keeps the dialog open and names the token; the retry skips the second replace and finishes', async () => {

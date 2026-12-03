@@ -1,7 +1,8 @@
 import { TaskStatus } from "~/types/taskStatus";
-import type { CreateUncertain, PendingClear, Task } from "@/types/task";
+import type { CreateUncertain, PendingClear, Subtask, Task } from "@/types/task";
 import { useTaskSources } from '~/composables/useTaskSources';
-import { SourceNotConfiguredError, SourceReadOnlyError } from '~/integrations/sources/types';
+import { SourceNotConfiguredError, SourceReadOnlyError, type TaskSourceAdapter } from '~/integrations/sources/types';
+import { copySubtask, generateSubtaskId, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
 import { useTasksStore } from "~/store/tasks";
 import { useIntegrationHealthStore } from "~/store/integrationHealth";
 import { useTaskStatisticsStore } from "~/store/taskStatistics";
@@ -68,6 +69,13 @@ const statusWritesByStore = new WeakMap<object, Map<string, StatusWrite>>();
  * reconnect and a manual sync) never create an offline-made task twice: the second sees its id and updates.
  */
 const pushesByStore = new WeakMap<object, Map<string, Promise<boolean>>>();
+/**
+ * The request id of a sub task create that has not settled (#940), per store and row: one per create attempt, kept
+ * while the attempt is retried (a timeout, a failed push) and dropped when the create resolved. A later create of the
+ * same row (undo after a pushed delete, the 404 path, a trash restore) is a new attempt and gets a new id; the row's own
+ * id would make a source that honours request ids answer with the item it created first.
+ */
+const createRequestsByStore = new WeakMap<object, Map<string, string>>();
 
 /**
  * Creates and restores of a source in flight (a page may be on its way), per Pinia app (#578). A removal of a page
@@ -114,6 +122,21 @@ const isAlreadyGone = (error: unknown): boolean => {
   return status?.statusCode === 404 || status?.httpStatusCode === 404;
 };
 
+/**
+ * "Not found" anywhere in the cause chain: the Todoist writes wrap the SDK's error, so the status sits on its cause.
+ * A sub task write (#940) for an item the source no longer holds reads it.
+ */
+const isGoneAtSource = (error: unknown): boolean => {
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (typeof current === 'object' && current !== null && !seen.has(current)) {
+    seen.add(current);
+    if (isAlreadyGone(current)) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+};
+
 /** A create-doubt step (#538: the lookup or the removal) failed without a request that could change anything: the delete or move waits. */
 const isDoubtNotSettled = (error: unknown): boolean => (error as { createNotSent?: unknown } | null)?.createNotSent === true;
 
@@ -146,6 +169,8 @@ export const useTaskSync = () => {
   statusWritesByStore.set(tasksStore, statusWritesInFlight);
   const pushesInFlight = pushesByStore.get(tasksStore) ?? new Map<string, Promise<boolean>>();
   pushesByStore.set(tasksStore, pushesInFlight);
+  const createRequests = createRequestsByStore.get(tasksStore) ?? new Map<string, string>();
+  createRequestsByStore.set(tasksStore, createRequests);
   const rateLimitedUntil = rateLimitsByStore.get(tasksStore) ?? new Map<SourceId, number>();
   rateLimitsByStore.set(tasksStore, rateLimitedUntil);
   const sourceWritesInFlight = sourceWritesByStore.get(tasksStore) ?? new Map<SourceId, number>();
@@ -512,6 +537,91 @@ export const useTaskSync = () => {
   };
 
   /**
+   * Sets a task's checklist of sub tasks (#940): the one way a sub task is added, ticked, renamed, deleted or moved.
+   * `next` is the whole list in its new order. A source without the capability has none: false, nothing changes. For a
+   * source that holds sub tasks of its own the marker first notes what the source holds (`tasksStore.holdSubtasks`),
+   * then the list goes through `editTask`, so the change is stored at once and pushed like any other edit (queued while
+   * the source is unreachable, one push per task at a time); the push sends the difference (`pushSubtasks`). A Local
+   * task's list lives in the store only. Resolves like `editTask`; true when the list is already as `next` says.
+   */
+  const editSubtasks = (taskId: string, next: readonly Subtask[]): Promise<boolean> => {
+    const before = tasksStore.task(taskId);
+    if (!before || !sourceCan(before.source, 'subtasks')) return Promise.resolve(false);
+    const rows = next.map(copySubtask);
+    if (sameSubtasks(before.subtasks, rows)) return Promise.resolve(true);
+    tasksStore.holdSubtasks(taskId);
+    return editTask(taskId, { subtasks: rows.length > 0 ? rows : undefined });
+  };
+
+  /**
+   * The sub task step of a push (#940): sends what the source lacks of the task's checklist, one write at a time
+   * (`nextSubtaskWrite`: the difference between the marker's `subtasksHeld` and the list as it is now), and notes every
+   * write that went through before the next one, so a failure keeps what was sent and the next push sends the rest.
+   * Rejects on the first failure (the caller reports it and the marker stays). An item the source no longer holds
+   * (404): a delete of it is done; a rename, tick or position of it drops it from the record, so the next write creates
+   * the row again (the user still has it). Nothing to do for a marker without a record, a source without sub task
+   * writes, or a task the source has not created yet.
+   */
+  const pushSubtasks = async (taskId: string, adapter: TaskSourceAdapter): Promise<void> => {
+    if (!adapter.addSubtask || !adapter.updateSubtask || !adapter.removeSubtask) return;
+    // Every row costs at most a delete, a rename, a tick, a create and a second create after a 404, plus one order write.
+    // Read again every step: rows added while a write was on its way raise the allowance by theirs, so the cap grows only
+    // with the list and a write that never settles on an unchanged list still ends at it
+    const capOf = (): number => {
+      const current = tasksStore.task(taskId);
+      return ((current?.subtasks?.length ?? 0) + (current?.pendingSync?.subtasksHeld?.length ?? 0)) * 5 + 5;
+    };
+    let cap = capOf();
+    for (let step = 0; step < cap; step++) {
+      cap = Math.max(cap, capOf());
+      const live = tasksStore.task(taskId);
+      const held = live?.pendingSync?.subtasksHeld;
+      // Moved, deleted or disconnected while a write was on its way: nothing of this source is left to write for
+      if (!live || held === undefined || live.externalId === null || live.source !== adapter.id) return;
+      const write = nextSubtaskWrite(held, live.subtasks ?? []);
+      if (!write) return;
+      let target = write.kind === 'add' || write.kind === 'order' ? undefined : write.externalId;
+      try {
+        if (write.kind === 'remove') {
+          await adapter.removeSubtask(write.externalId);
+          tasksStore.noteSubtaskWrite(taskId, write);
+        } else if (write.kind === 'title') {
+          await adapter.updateSubtask(write.externalId, { title: write.title });
+          tasksStore.noteSubtaskWrite(taskId, write);
+        } else if (write.kind === 'done') {
+          // A tick always goes out: a child Todoist made while the task was closed (a restore, a row added meanwhile) is
+          // open there, and a close of a closed child is harmless. An untick waits while the source holds the task
+          // closed (Todoist): it would reopen the task. The record takes the row as it is; a reopen of the task marks
+          // every child closed and reopens the rows open in kan-do by then
+          const holdsBack = !write.done && adapter.closesSubtasksWithTask === true && live.pendingSync?.upstreamDone === true;
+          if (!holdsBack) {
+            await adapter.updateSubtask(write.externalId, { done: write.done });
+          }
+          tasksStore.noteSubtaskWrite(taskId, write);
+        } else if (write.kind === 'add') {
+          const attempt = `${taskId}:${write.row.id}`;
+          const requestId = createRequests.get(attempt) ?? generateSubtaskId();
+          createRequests.set(attempt, requestId);
+          const externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
+          createRequests.delete(attempt);
+          tasksStore.noteSubtaskWrite(taskId, write, { externalId });
+        } else {
+          for (const [index, externalId] of write.externalIds.entries()) {
+            target = externalId;
+            await adapter.updateSubtask(externalId, { order: index + 1 });
+          }
+          tasksStore.noteSubtaskWrite(taskId, write);
+        }
+      } catch (error) {
+        if (target === undefined || !isGoneAtSource(error)) throw error;
+        if (write.kind === 'remove') tasksStore.noteSubtaskWrite(taskId, write);
+        else tasksStore.noteSubtaskWrite(taskId, write, { gone: target });
+      }
+    }
+    throw new Error(`The sub tasks of task ${taskId} did not settle after ${cap} writes`);
+  };
+
+  /**
    * Syncs a task to the adapter of its own source
    * Local tasks have no upstream - they are already persisted via Pinia
    */
@@ -631,7 +741,15 @@ export const useTaskSync = () => {
           ...timeEditFlag(task.id),
           ...carried,
         });
+        // The status went through: a failure later in this push must not send it again (a recurring task would skip an
+        // occurrence). A reopen of a task the source closed with its children (Todoist) leaves every child closed: the
+        // checklist step below reopens the rows that are open in kan-do (#940)
+        tasksStore.noteStatusWritten(task.id, sentDone, {
+          subtasksClosed: adapter.closesSubtasksWithTask === true && heldDone === true && !sentDone,
+        });
         if (synced) applySyncedTask(task.id, synced, operationVersion, tasksStore.pendingSyncRevision(task.id) !== revision);
+        // The checklist (#940) goes after the task itself: a failure here keeps the marker with what is still to send
+        await pushSubtasks(task.id, adapter);
         // Written: a marker that stays for a newer change must not send these clears again (#780)
         if (carried.clears) tasksStore.noteClears(task.id, { drop: carried.clears });
         tasksStore.clearPendingSync(task.id, revision, sentDone);
@@ -1116,6 +1234,9 @@ export const useTaskSync = () => {
     // A cancelled queued delete leaves the source with the Jetzt status it held: tell it (a no-op write for Local)
     if (queued && status !== entry.task.status && restored.source !== 'local') {
       void updateTaskStatus({ taskId, status, skipLocalUpdate: true });
+    } else if (back?.pendingSync?.subtasksHeld !== undefined) {
+      // The source made the task anew without its sub tasks (#940, Todoist): create them now, not at the next flush
+      void runSync(back);
     }
   };
 
@@ -1447,6 +1568,7 @@ export const useTaskSync = () => {
   return {
     createTask,
     editTask,
+    editSubtasks,
     planTask,
     unplanTask,
     planTasks,

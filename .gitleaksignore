@@ -1,0 +1,26 @@
+# Findings of the first full-history scan (#978), allow-listed by fingerprint (commit:file:rule:line).
+# Add a line only for a verified fake or already public/rotated value, with the reason above it.
+
+# Cloudflare Access application AUD tag: an identifier checked against the JWT, public by design (ADR 021), not a credential.
+fad4699c476bc1c46502fc37cda7c3cb4e472c50:wrangler.jsonc:generic-api-key:80
+
+# Fake Notion token in log-redaction unit tests.
+2d089dabe6513384bba5597cb9b7ea67a9e44a48:worker/log.test.ts:generic-api-key:10
+cf429284e2d44ace9dd38a92058508687c87b434:server/api/__tests__/serverLog.test.ts:generic-api-key:9
+cf429284e2d44ace9dd38a92058508687c87b434:tests/server/api/notion/log-privacy.test.ts:generic-api-key:11
+
+# Fake GitHub token in the settings E2E spec.
+224594312840b5a21059686c7a5652e2d13f7c99:tests/e2e/github-settings.spec.ts:generic-api-key:12
+84f21728c9a221fcc8c02a1ba02ecc9af46fae6e:tests/e2e/github-settings.spec.ts:generic-api-key:10
+
+# Content hashes in docs/copy/terms.lock.json (not secrets).
+224594312840b5a21059686c7a5652e2d13f7c99:docs/copy/terms.lock.json:generic-api-key:14
+a126da2842f922b3b5336d5107b757b616321922:docs/copy/terms.lock.json:generic-api-key:14
+
+# Command lines in the Notion sandbox doc flagged by the generic rule (no secret in them).
+224594312840b5a21059686c7a5652e2d13f7c99:docs/testing/notion-sandbox.md:generic-api-key:31
+90f6750d95e648499d4ccdcb1f9524983e018a27:docs/testing/notion-sandbox.md:generic-api-key:27
+
+# Notion token in the removed DnD migration plan; the removal commit e63c0615 says it was rotated.
+36762b9c512e67dd7ff164bf2f6c6991dc82818c:docs/migration/sortablejs-to-formkit-dnd-agent-plan.md:generic-api-key:7
+36762b9c512e67dd7ff164bf2f6c6991dc82818c:docs/migration/sortablejs-to-formkit-dnd-agent-plan.md:generic-api-key:375

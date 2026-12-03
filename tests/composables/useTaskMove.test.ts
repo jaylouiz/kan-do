@@ -96,6 +96,18 @@ describe('useTaskMove (#322)', () => {
     expect(tasksStore.isMoveHeld('a')).toBe(false)
   })
 
+  it('a task with sub tasks does not move to a source without them: nothing changes, no toast, no call (#940)', async () => {
+    tasksStore.task('a')!.subtasks = [{ id: 's1', title: 'Angebot schreiben', done: false }]
+    const { moveTaskToSource } = useTaskMove()
+
+    expect(moveTaskToSource('a', 'notion')).toBe(false)
+    expect(tasksStore.task('a')).toMatchObject({ source: 'local', externalId: null, subtasks: [{ id: 's1' }] })
+    expect(tasksStore.task('a')?.pendingMove).toBeUndefined()
+    vi.advanceTimersByTime(MOVE_UNDO_WINDOW_MS)
+    await flushPromises()
+    expect(calls).toEqual([])
+  })
+
   it('Undo restores source and externalId exactly, makes zero adapter calls and removes the marker', async () => {
     const { moveTaskToSource } = useTaskMove()
     moveTaskToSource('n', 'local')

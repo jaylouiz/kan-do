@@ -1,0 +1,24 @@
+name: Gitleaks
+
+# Secret scanning of every push to main and every PR (#978; the action scans the commits of the event, the first
+# full-history scan ran locally, see the PR). Known fake tokens are listed one by one in
+# `.gitleaksignore`, each with the reason; a new finding fails the run.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: read # the action lists the PR's commits
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,0 +1,16 @@
+- list "Teilaufgaben":
+  - listitem:
+    - button "„Ziele sammeln“ verschieben"
+    - checkbox "Ziele sammeln" [checked]
+    - 'button "Teilaufgabe: Ziele sammeln"'
+    - button "„Ziele sammeln“ löschen"
+  - listitem:
+    - button "„Gliederung skizzieren“ verschieben"
+    - checkbox "Gliederung skizzieren" [checked]
+    - 'button "Teilaufgabe: Gliederung skizzieren"'
+    - button "„Gliederung skizzieren“ löschen"
+- textbox "Teilaufgabe hinzufügen"
+- group "Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?":
+  - paragraph: Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?
+  - button "Als erledigt markieren"
+- paragraph

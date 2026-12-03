@@ -249,7 +249,7 @@ describe('read-only', () => {
     await expect(source.create()).rejects.toBeInstanceOf(RemindersReadOnlyError)
     await expect(source.remove()).rejects.toBeInstanceOf(RemindersReadOnlyError)
     await expect(source.restore()).rejects.toBeInstanceOf(RemindersReadOnlyError)
-    expect(source.capabilities).toEqual({ create: false, remove: false, moveOut: false, editText: false })
+    expect(source.capabilities).toEqual({ create: false, remove: false, moveOut: false, editText: false, subtasks: false })
     expect(source.holdsOnlyOpenDone).toBe(true)
     expect(source.syncsTime).toBe(false)
     expect(source.archivesAsStatus()).toBe(false)
