@@ -98,7 +98,7 @@ describe('mergeTasks with sub tasks (#940)', () => {
     expect(store.task('l')!.subtasks).toEqual([row('a'), row('b', true)])
   })
 
-  describe('a list whose completed sub tasks may be incomplete (#952: Todoist\'s completed-today read failed)', () => {
+  describe('a list whose completed tasks and sub tasks may be incomplete (#952: Todoist\'s completed-today read failed)', () => {
     it('no row goes: an open row the list lacks stays open with its own id, a ticked one stays ticked', () => {
       store.setTasks([makeTask('p', 'todoist', { subtasks: held })])
       store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', false, 'c3', 'Neu')) })], { fetchStartedAt: T0, doneTasksPartial: true })

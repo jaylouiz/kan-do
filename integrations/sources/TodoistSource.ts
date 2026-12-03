@@ -75,7 +75,7 @@ export class TodoistSource implements TaskSourceAdapter {
     return (await this.load(this.token())).fetchActiveBoardTasks()
   }
 
-  /** The same list, with whether its completed sub tasks may be incomplete (#952: the completed-today read failed). */
+  /** The same list, with whether its completed tasks and sub tasks may be incomplete (#952, #994: the completed-today read failed). */
   async fetchActiveList(): Promise<FetchedTasks> {
     const { tasks, doneTasksPartial } = await (await this.load(this.token())).fetchActiveBoardList()
     return { tasks, partialNotPlanned: [], doneTasksPartial }

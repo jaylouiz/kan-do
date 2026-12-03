@@ -341,7 +341,7 @@ describe('TodoistSource', () => {
 
   const todoistTask = (overrides: Partial<Task> = {}) => task({ source: 'todoist', externalId: 'td-1', ...overrides })
 
-  it('fetchActiveList (#952) passes on whether the completed sub tasks may be incomplete; nothing is partial otherwise', async () => {
+  it('fetchActiveList (#952) passes on whether the completed tasks and sub tasks may be incomplete; nothing is partial otherwise', async () => {
     todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [todoistTask()], doneTasksPartial: true })
     await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [todoistTask()], partialNotPlanned: [], doneTasksPartial: true })
     todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [], doneTasksPartial: false })

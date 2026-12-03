@@ -527,7 +527,7 @@ describe('TodoistIntegration timeouts (#159)', () => {
       expect(handleErrorMock).not.toHaveBeenCalled() // the caller marks health, nothing is reported
     })
 
-    it('the list says when the completed-today read failed (#952): its completed sub tasks may be incomplete', async () => {
+    it('the list says when the completed-today read failed (#952): its completed tasks and sub tasks may be incomplete', async () => {
       healthySdk()
       const full = await new TodoistIntegration('token').fetchActiveBoardList()
       expect(full.doneTasksPartial).toBe(false)
