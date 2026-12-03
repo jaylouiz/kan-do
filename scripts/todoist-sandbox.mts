@@ -70,7 +70,6 @@ export function readCredentials(security: Security = realSecurity): { token: str
 /** Shape of a Todoist API token for a 401 hint (length and hex only, never the value): a mis-stored token is usually not 40 hex characters. */
 export const tokenShape = (token: string) => `${token.length} characters, ${/^[0-9a-f]+$/i.test(token) ? 'hex' : 'not all hex'}; a Todoist API token is 40 hex characters`
 
-
 /** Replaces every occurrence of the token, so no output or error can carry it. */
 export function scrub(text: string, token: string): string {
   return token ? text.split(token).join('***') : text
@@ -126,7 +125,7 @@ const isSandboxProject = (p: Project) => p.name.startsWith(`${PROJECT_PREFIX} ·
 const isInbox = (p: Project) => p.inbox_project === true || p.is_inbox_project === true
 
 /** Refuses (exit 1) unless the token is the test account's and the account holds nothing but the Inbox and sandbox projects. Returns the sandbox projects. */
-export async function assertSandbox(client: Client, account: string, token = ''): Promise<Project[]> {
+export async function assertSandbox(client: Client, account: string, token: string): Promise<Project[]> {
   const me = await client.request('GET', '/user')
   if (me.status === 401 || me.status === 403) throw new SandboxError(`The stored token was refused by Todoist (${me.status}; stored token: ${tokenShape(token)}); create a new one and store it again (docs/testing/todoist-sandbox.md).`, 2)
   if (me.status !== 200) throw new SandboxError(`Todoist answered ${me.status} to GET /user (not a token problem, e.g. rate limit or outage); try again later. Nothing was changed.`)

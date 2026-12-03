@@ -4,6 +4,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   assertSandbox,
+  tokenShape,
   createClient,
   KEYCHAIN_SERVICE,
   readCredentials,
@@ -98,19 +99,19 @@ describe('scrub and shapeOf', () => {
 describe('assertSandbox', () => {
   it('passes for the Inbox plus sandbox projects and returns the sandbox ones', async () => {
     const todoist = fakeTodoist({ projects: [{ id: 'i', name: 'Inbox', inbox_project: true }, { id: 's', name: 'kan-do sandbox · default' }] })
-    const found = await assertSandbox(createClient(TOKEN, todoist.fetchImpl), ACCOUNT)
+    const found = await assertSandbox(createClient(TOKEN, todoist.fetchImpl), ACCOUNT, TOKEN)
     expect(found.map(p => p.id)).toEqual(['s'])
   })
 
   it('refuses an account with a foreign project, before any write', async () => {
     const todoist = fakeTodoist({ projects: [{ id: 'i', name: 'Inbox', inbox_project: true }, { id: 'w', name: 'Work' }] })
-    await expect(assertSandbox(createClient(TOKEN, todoist.fetchImpl), ACCOUNT)).rejects.toThrow(/not sandbox projects/)
+    await expect(assertSandbox(createClient(TOKEN, todoist.fetchImpl), ACCOUNT, TOKEN)).rejects.toThrow(/not sandbox projects/)
     expect(todoist.calls.every(c => c.method === 'GET')).toBe(true)
   })
 
   it('refuses a token that belongs to another email', async () => {
     const todoist = fakeTodoist({ email: 'me@real.example' })
-    await expect(assertSandbox(createClient(TOKEN, todoist.fetchImpl), ACCOUNT)).rejects.toThrow(/different account/)
+    await expect(assertSandbox(createClient(TOKEN, todoist.fetchImpl), ACCOUNT, TOKEN)).rejects.toThrow(/different account/)
   })
 })
 
@@ -188,8 +189,20 @@ describe('the script file', () => {
 describe('assertSandbox answers', () => {
   const answering = (status: number): Fetch => async () => ({ status, text: async () => '' })
   it('a 401 means the token was refused (exit 2); a 429 or 500 is a retry later (exit 1)', async () => {
-    await expect(assertSandbox(createClient(TOKEN, answering(401)), ACCOUNT)).rejects.toMatchObject({ exitCode: 2 })
-    await expect(assertSandbox(createClient(TOKEN, answering(429)), ACCOUNT)).rejects.toMatchObject({ exitCode: 1, message: expect.stringContaining('try again later') })
+    await expect(assertSandbox(createClient(TOKEN, answering(401)), ACCOUNT, TOKEN)).rejects.toMatchObject({ exitCode: 2 })
+    await expect(assertSandbox(createClient(TOKEN, answering(429)), ACCOUNT, TOKEN)).rejects.toMatchObject({ exitCode: 1, message: expect.stringContaining('try again later') })
+  })
+  it('a 401 names the stored token shape (length, hex) and never its value', async () => {
+    await expect(assertSandbox(createClient(TOKEN, answering(401)), ACCOUNT, TOKEN)).rejects.toThrow(/stored token: 28 characters, not all hex; a Todoist API token is 40 hex characters/)
+    await expect(assertSandbox(createClient(TOKEN, answering(401)), ACCOUNT, TOKEN)).rejects.not.toThrow(TOKEN)
+  })
+})
+
+describe('tokenShape', () => {
+  it('counts characters and tells hex from not hex, without the value', () => {
+    expect(tokenShape('a'.repeat(40))).toBe('40 characters, hex; a Todoist API token is 40 hex characters')
+    expect(tokenShape('xyz')).toContain('3 characters, not all hex')
+    expect(tokenShape('xyz')).not.toContain('xyz')
   })
 })
 

@@ -27,7 +27,7 @@ Helpers carry their own docs (`tests/e2e/helpers/`: `seed.ts`, `clock.ts`, `appN
 
 - **Gate failure that passes solo** is a load race: reproduce with `--repeat-each=12 --workers=6` before changing anything. A frame-sampler flake needs dropped frames: `MOTION_GUARD_THROTTLE=8` (#672).
 - **CI-only (Linux)**: reproduce in Linux Chromium first (kd#100): `colima start`, the spec in `mcr.microsoft.com/playwright:v<the repo's @playwright/test version>-noble` against a host server (`BASE_URL=http://host.docker.internal:<port>`), the worktree mounted from under `$HOME`; `--cpus 1` exposes CI's races. A sideways-scroll flake: probe with `window.scrollTo(15, 0)` and assert `scrollX` stays 0 (kd#269). Never size layout in `100vw` (a classic scroll bar makes it wider).
-- **Toast text**: Nuxt UI keeps a hidden live-region copy of every toast, so `page.getByText(...)` matches twice; assert through `[data-slot=viewport] [data-slot=title]`.
+- **Toast text**: Nuxt UI keeps a hidden live-region copy of every toast, so `page.getByText(...)` matches twice; scope to the list: `page.locator('[data-slot="viewport"]').getByText(...)` (the message sits in the title or the description slot, so not a slot selector).
 - After a layout change that hides elements, run the dependent spec once with `--timeout=8000` to list every break.
 
 ## A new spec
