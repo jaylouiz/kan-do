@@ -26,11 +26,15 @@ async function openSheet(page: Page, baseURL: string | undefined, id: string) {
   await settleAnimations(page)
 }
 
-/** Opens the calendar on the month that holds `key` (yesterday is in the previous month on the 1st). */
+/**
+ * Opens the calendar on the month that holds `key` (yesterday is in the previous month on the 1st). The header's first button
+ * steps a whole year back and is disabled while the minimum day (the creation day) is within that year, so a click on it times
+ * out (#961, main CI on 2026-12-01); the second one steps a month back.
+ */
 async function showDay(page: Page, key: string) {
   await trigger(page).click()
   await expect(page.getByTestId('date-picker-calendar')).toBeVisible()
-  if (!(await day(page, key).isVisible())) await page.getByTestId('date-picker-calendar').getByRole('button').first().click()
+  if (!(await day(page, key).isVisible())) await page.getByTestId('date-picker-calendar').getByRole('button').nth(1).click()
   await expect(day(page, key)).toBeVisible()
 }
 
