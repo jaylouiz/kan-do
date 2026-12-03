@@ -222,12 +222,24 @@ export class TodoistIntegration {
 
   /**
    * Creates a sub task (#940): an open child task of `parentId` with `title` at the 1-based position `order`.
-   * `requestId` goes out as the request's id, so a repeat after an unknown outcome is the same request (whether
-   * Todoist drops the repeat is unverified against a live account). Resolves to the new task's id; throws on failure.
+   * One Sync API `item_add` whose `uuid` and `temp_id` are `requestId` (#1028): Todoist runs a command `uuid` once and
+   * answers a repeat of the same command with the id it created first (`temp_id_mapping`, keyed by the `temp_id`), so a
+   * repeat after an unknown outcome makes no second child (verified live 2026-12-03, `npm run todoist:sandbox -- probe`,
+   * check 4; a REST create ignores `X-Request-Id`, check 2). Resolves to the new task's id. Throws on failure; a
+   * command Todoist answered without creating anything (an error in `sync_status`, or `ok` without a mapping) throws
+   * with `createRefused: true`, so the caller can make the next attempt a new one.
    */
   async addSubtask(parentId: string, row: { title: string; order: number; requestId: string }): Promise<string> {
-    const created = await this.written(() => this.todoistApi.addTask({ content: row.title || 'Untitled', parentId, order: row.order }, row.requestId));
-    return created.id.toString();
+    const { requestId } = row;
+    const answer = await this.written(
+      () => this.todoistApi.sync({
+        commands: [{ type: 'item_add', uuid: requestId, tempId: requestId, args: { content: row.title || 'Untitled', parentId, childOrder: row.order } }],
+      }),
+      { refused: (error) => typeof error === 'object' && error !== null && 'syncStatus' in error },
+    );
+    const id = answer.tempIdMapping?.[requestId];
+    if (!id) throw Object.assign(new Error(`Todoist did not map sub task create ${requestId} to a task`), { createRefused: true });
+    return String(id);
   }
 
   /** Writes the title or the 1-based position of a sub task (#940). Throws on failure. */
@@ -455,14 +467,18 @@ export class TodoistIntegration {
     }
   }
 
-  /** Runs a write that resolves to a value; failures are turned into rejections like `confirmed` does. */
-  private async written<T>(write: () => Promise<T>): Promise<T> {
+  /**
+   * Runs a write that resolves to a value; failures are turned into rejections like `confirmed` does. An error
+   * `options.refused` accepts (Todoist answered and wrote nothing) is rethrown with `createRefused: true`.
+   */
+  private async written<T>(write: () => Promise<T>, options: { refused?: (error: unknown) => boolean } = {}): Promise<T> {
     try {
       return await write();
     } catch (error) {
       if (isTodoistTimeoutError(error)) throw error;
       const original = error instanceof Error ? error.message : String(error);
-      throw new Error(`Todoist: ${original}`, { cause: error });
+      const wrapped = new Error(`Todoist: ${original}`, { cause: error });
+      throw options.refused?.(error) ? Object.assign(wrapped, { createRefused: true }) : wrapped;
     }
   }
 

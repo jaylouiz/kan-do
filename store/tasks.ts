@@ -555,7 +555,8 @@ export const useTasksStore = defineStore("tasks", () => {
   /**
    * The request id of the create of sub task row `rowId` of a task (#952): the one stored on the task's marker
    * (`pendingSync.subtaskRequests`) while an earlier attempt of the create has not resolved, else a new one, stored before
-   * the create goes out, so a retry after a lost answer (also after a restart) sends the same id. A task without a marker
+   * the create goes out, so a retry after a lost answer (also after a restart) sends the same id, which the source runs
+   * once (Todoist: the Sync command's `uuid`, #1028). A task without a marker
    * gets a new id that is not stored (a push always runs under a marker; nothing to keep otherwise).
    */
   function subtaskRequestId(taskId: string, rowId: string): string {
@@ -565,6 +566,20 @@ export const useTasksStore = defineStore("tasks", () => {
     const requestId = generateSubtaskId();
     if (marker) marker.subtaskRequests = { ...marker.subtaskRequests, [rowId]: requestId };
     return requestId;
+  }
+
+  /**
+   * The create of sub task row `rowId` resolved (#952) or the source refused it without creating anything (#1028): its
+   * stored request id goes (`pendingSync.subtaskRequests`), so the next create of that row is a new attempt. Nothing
+   * happens for a row without one, a task without a marker or an unknown task. Not a change of the task: the revision stays.
+   */
+  function dropSubtaskRequest(taskId: string, rowId: string): void {
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    const requests = marker?.subtaskRequests;
+    if (!marker || !requests || !(rowId in requests)) return;
+    const { [rowId]: _resolved, ...rest } = requests;
+    if (Object.keys(rest).length > 0) marker.subtaskRequests = rest;
+    else delete marker.subtaskRequests;
   }
 
   /**
@@ -582,12 +597,7 @@ export const useTasksStore = defineStore("tasks", () => {
     if (write.kind === 'add' && result.externalId !== undefined) {
       const row = target.subtasks?.find((entry) => entry.id === write.row.id);
       if (row) row.externalId = result.externalId;
-      const requests = target.pendingSync?.subtaskRequests;
-      if (requests && write.row.id in requests) {
-        const { [write.row.id]: _resolved, ...rest } = requests;
-        if (Object.keys(rest).length > 0) target.pendingSync!.subtaskRequests = rest;
-        else delete target.pendingSync!.subtaskRequests;
-      }
+      dropSubtaskRequest(taskId, write.row.id);
     }
     const marker = target.pendingSync;
     if (!marker || marker.subtasksHeld === undefined) return;
@@ -2230,6 +2240,7 @@ export const useTasksStore = defineStore("tasks", () => {
     markDateWrite,
     holdSubtasks,
     subtaskRequestId,
+    dropSubtaskRequest,
     noteSubtaskWrite,
     noteStatusWritten,
     dropDateWrite,

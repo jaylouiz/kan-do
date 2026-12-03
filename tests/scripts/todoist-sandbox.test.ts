@@ -31,6 +31,7 @@ function fakeTodoist(opts: { email?: string; projects?: { id: string; name: stri
   const calls: Call[] = []
   const projects = opts.projects ?? [{ id: 'p-inbox', name: 'Inbox', inbox_project: true }]
   const tasks: Record<string, unknown>[] = []
+  const synced = new Map<string, { tempId: string; id: string }>()
   let n = 0
   const fetchImpl: Fetch = async (url, init) => {
     const path = url.replace('https://api.todoist.com/api/v1', '')
@@ -42,6 +43,13 @@ function fakeTodoist(opts: { email?: string; projects?: { id: string; name: stri
     if (path === '/projects' && init.method === 'POST') { const p = { id: `p${++n}`, name: body.name }; projects.push(p); return reply(200, p) }
     if (path.startsWith('/projects/') && init.method === 'DELETE') { projects.splice(projects.findIndex(p => path.endsWith(p.id)), 1); return reply(204) }
     if (path === '/tasks' && init.method === 'POST') { const t = { id: `t${++n}`, ...body }; tasks.push(t); return reply(200, t) }
+    if (path === '/sync' && init.method === 'POST') {
+      // Todoist runs a command uuid once (#1028): a repeat answers with the first mapping when its temp_id is the same
+      const [command] = body.commands as { uuid: string; temp_id: string; args: Record<string, unknown> }[]
+      let run = synced.get(command!.uuid)
+      if (!run) { run = { tempId: command!.temp_id, id: `t${++n}` }; synced.set(command!.uuid, run); tasks.push({ id: run.id, ...command!.args }) }
+      return reply(200, { sync_status: { [command!.uuid]: 'ok' }, temp_id_mapping: run.tempId === command!.temp_id ? { [run.tempId]: run.id } : {} })
+    }
     if (path.startsWith('/tasks?')) return reply(200, { results: tasks, next_cursor: null })
     if (/\/tasks\/\w+/.test(path)) return reply(200, { id: 'x', checked: true })
     return reply(404, { error: 'unexpected' })
@@ -186,6 +194,20 @@ describe('assertSandbox answers', () => {
 })
 
 describe('probe', () => {
+  it('check 4 sends one item_add twice with the same uuid and temp_id and notes one child and the same mapping (#1028)', async () => {
+    const todoist = fakeTodoist()
+    const out: string[] = []
+    await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: line => out.push(line) })
+    const syncs = todoist.calls.filter(c => c.path === '/sync')
+    expect(syncs).toHaveLength(2)
+    const [first, repeat] = syncs.map(c => (c.body as { commands: Record<string, unknown>[] }).commands[0]!)
+    expect(first).toMatchObject({ type: 'item_add', args: { content: 'probe sync uuid', child_order: 1 } })
+    expect(first!.uuid).toBe(first!.temp_id)
+    expect(repeat).toEqual(first)
+    expect(out.join('\n')).toContain('"4 repeated item_add, same uuid"')
+    expect(out.join('\n')).toContain('check 4: answers 200 and 200; same id mapped: true; children with that content under the parent: 1')
+  })
+
   it('reorders with child_order, as the SDK sends it', async () => {
     const todoist = fakeTodoist()
     await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: () => {} })

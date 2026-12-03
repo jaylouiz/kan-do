@@ -26,8 +26,11 @@ let unreachable = false
 let created = 0
 const failing = new Set<string>()
 const gone = new Set<string>()
-// `lost` makes one create reach Todoist (its request id is recorded) and the answer get lost
+// `lost` makes one create reach Todoist (it creates the child) and the answer get lost; `refused` makes Todoist refuse
+// one create (an error in `sync_status`, nothing created). `commandsRun`: the Sync command uuids Todoist has run
 const lost = new Set<string>()
+const refused = new Set<string>()
+const commandsRun = new Map<string, { tempId: string; id: string }>()
 // What Todoist holds of the tasks a test registers (`todoistHolds`): a close closes the task and every open child (a
 // recurring task stays open with its next date and its children are reset), a reopen reopens the task and its
 // ancestors. Ids not registered are not modelled
@@ -69,13 +72,26 @@ vi.mock('@todoist/sdk', () => ({
         return { id }
       },
       getProjects: async () => ({ results: [] }),
-      addTask: async (args: { content: string; parentId?: string; order?: number }, requestId?: string) => {
-        guard(`add:${args.content}:parent=${args.parentId}:order=${args.order}`)
-        if (requestId) requestIds.push(requestId)
-        if (lost.delete(`add:${args.content}`)) throw new Error('Failed to fetch')
+      // A sub task create is one Sync API `item_add` (#1028). Todoist runs a command `uuid` once: a repeat answers with
+      // the id it created first (keyed by the same `tempId`) and creates nothing
+      sync: async (request: { commands: { type: string; uuid: string; tempId: string; args: { content: string; parentId?: string; childOrder?: number } }[] }) => {
+        const [command] = request.commands
+        if (request.commands.length !== 1 || command?.type !== 'item_add') throw new Error('unexpected sync request')
+        const { args, uuid, tempId } = command
+        guard(`add:${args.content}:parent=${args.parentId}:order=${args.childOrder}`)
+        requestIds.push(uuid)
+        if (refused.delete(`add:${args.content}`)) {
+          const status = { error: 'Item not found', error_code: 22, http_code: 404 }
+          throw Object.assign(new Error('Item not found'), { httpStatusCode: 404, syncStatus: { [uuid]: status }, tempIdMapping: {} })
+        }
+        const seen = commandsRun.get(uuid)
+        if (seen) return { syncStatus: { [uuid]: 'ok' }, tempIdMapping: seen.tempId === tempId ? { [tempId]: seen.id } : {} }
         const id = `td-${++created}`
+        commandsRun.set(uuid, { tempId, id })
         if (args.parentId !== undefined && todoistState.has(args.parentId)) todoistState.set(id, { parentId: args.parentId, checked: false })
-        return { id }
+        // The create went through; only its answer is lost
+        if (lost.delete(`add:${args.content}`)) throw new Error('Failed to fetch')
+        return { syncStatus: { [uuid]: 'ok' }, tempIdMapping: { [tempId]: id } }
       },
     }
   }),
@@ -116,6 +132,8 @@ describe('sub tasks through useTaskSync (#940)', () => {
     failing.clear()
     gone.clear()
     lost.clear()
+    refused.clear()
+    commandsRun.clear()
     todoistState.clear()
     vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -330,6 +348,8 @@ describe('sub tasks through useTaskSync (#940)', () => {
       await settled('p1')
       expect(requestIds).toHaveLength(2)
       expect(requestIds[1]).toBe(requestIds[0])
+      // #1028: one child in Todoist, not two
+      expect(created).toBe(1)
       expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
 
       // After the create resolved, deleting and undoing is a new attempt
@@ -362,8 +382,39 @@ describe('sub tasks through useTaskSync (#940)', () => {
         await settled('p1')
         expect(requestIds).toHaveLength(2)
         expect(requestIds[1]).toBe(requestIds[0])
+        // #1028: the retry is the same Sync command, so Todoist holds one child and the row takes its id
+        expect(created).toBe(1)
         expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
         expect(stored('p1').pendingSync).toBeUndefined()
+      })
+
+      it('a create Todoist refused drops its request id: the push fails, the next one is a new attempt (#1028)', async () => {
+        addParent()
+        refused.add('add:Eins')
+        expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])).toBe(false)
+        expect(stored('p1').pendingSync?.subtaskRequests).toBeUndefined()
+        expect(rowsOf('p1')).toEqual([['Eins', false, undefined]])
+
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        expect(requestIds).toHaveLength(2)
+        expect(requestIds[1]).not.toBe(requestIds[0])
+        expect(created).toBe(1)
+        expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
+        expect(stored('p1').pendingSync).toBeUndefined()
+      })
+
+      it('a create that failed without an answer keeps its request id (the outcome is unknown)', async () => {
+        addParent()
+        unreachable = true
+        expect(await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])).toBe(false)
+        unreachable = false
+        failing.add('add:Eins:parent=p1:order=1')
+        await useTaskSync().syncPendingChanges()
+        await settled('p1')
+        const kept = stored('p1').pendingSync?.subtaskRequests?.s1
+        expect(kept).toMatch(/^sub_/)
+        expect(requestIds).toEqual([])
       })
 
       it('a failed create keeps its entry while a later row resolves; each row has its own id', async () => {
@@ -397,6 +448,11 @@ describe('sub tasks through useTaskSync (#940)', () => {
         await useTaskSync().syncPendingChanges()
         await settled('p1')
         expect(requestIds).toEqual([first, first])
+        // #1028: Todoist ran the create once and answered the retry with that child; the next fetch lists it once
+        expect(created).toBe(1)
+        expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
+        useTasksStore().mergeTasks('todoist', [task('p1', 'todoist', { subtasks: [row('td-1', 'Eins', false, 'td-1')] })])
+        expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
       })
 
       it('a restored task (new marker) creates its rows under new request ids', async () => {

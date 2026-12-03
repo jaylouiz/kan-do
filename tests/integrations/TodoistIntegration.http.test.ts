@@ -160,17 +160,51 @@ describe('TodoistIntegration over the real @todoist/sdk: the requests it sends (
       expect(created).toMatchObject({ id: 'new-1', externalId: 'new-1', source: 'todoist', status: TaskStatus.Done })
     })
 
-    it('addSubtask posts a child task with its order and the request id; updateSubtask posts title and order', async () => {
-      const { sent } = stubTodoist((request) => (call(request) === 'POST /api/v1/tasks' ? apiTask('row-1', { parent_id: 'p-1' }) : apiTask('row-1')))
+    // #1028: Todoist ignores `X-Request-Id` on a REST create, so the create is a Sync API `item_add` whose `uuid` and
+    // `temp_id` are the request id: a repeat of the same command is dropped and answers with the first create's id
+    const syncAnswer = (uuid: string, status: unknown = 'ok', mapping: Record<string, string> = { [uuid]: 'row-1' }) => ({
+      full_sync: true, sync_token: 'tok', sync_status: { [uuid]: status }, temp_id_mapping: mapping,
+    })
+
+    it('addSubtask sends one item_add with the request id as uuid and temp_id and resolves to the mapped id; updateSubtask posts title and order', async () => {
+      const { sent } = stubTodoist((request) => (call(request) === 'POST /api/v1/sync' ? syncAnswer('req-1') : apiTask('row-1')))
       const todoist = new TodoistIntegration('token-1')
       await expect(todoist.addSubtask('p-1', { title: 'Schritt', order: 2, requestId: 'req-1' })).resolves.toBe('row-1')
       await todoist.updateSubtask('row-1', { title: 'Schritt 1', order: 3 })
 
-      expect(sent.map(call)).toEqual(['POST /api/v1/tasks', 'POST /api/v1/tasks/row-1'])
-      expect(sent[0]!.body).toEqual({ content: 'Schritt', parent_id: 'p-1', order: 2 })
-      expect(sent[0]!.headers.get('X-Request-Id')).toBe('req-1')
-      // the SDK maps an update's `order` to `child_order` (as the SDK did before 24), an add's stays `order`
+      expect(sent.map(call)).toEqual(['POST /api/v1/sync', 'POST /api/v1/tasks/row-1'])
+      expect(sent[0]!.body).toEqual({
+        commands: [{ type: 'item_add', uuid: 'req-1', temp_id: 'req-1', args: { content: 'Schritt', parent_id: 'p-1', child_order: 2 } }],
+      })
+      // the SDK maps an update's `order` to `child_order` (as the SDK did before 24)
       expect(sent[1]!.body).toEqual({ content: 'Schritt 1', child_order: 3 })
+    })
+
+    it('addSubtask keeps a request id with a mixed-case uuid intact in the mapping lookup', async () => {
+      const uuid = 'sub_AbC-9f'
+      stubTodoist(() => syncAnswer(uuid))
+      await expect(new TodoistIntegration('token-1').addSubtask('p-1', { title: 'Schritt', order: 1, requestId: uuid })).resolves.toBe('row-1')
+    })
+
+    it('addSubtask rejects a command Todoist refused, marked as refused (nothing was created)', async () => {
+      stubTodoist(() => syncAnswer('req-1', { error: 'Item not found', error_code: 22, error_extra: {}, error_tag: 'ITEM_NOT_FOUND', http_code: 404 }, {}))
+      const error = await new TodoistIntegration('token-1').addSubtask('p-1', { title: 'Schritt', order: 1, requestId: 'req-1' }).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as { createRefused?: unknown }).createRefused).toBe(true)
+    })
+
+    it('addSubtask rejects an ok answer without a mapping for its temp_id, marked as refused, never resolving to an empty id', async () => {
+      stubTodoist(() => syncAnswer('req-1', 'ok', {}))
+      const error = await new TodoistIntegration('token-1').addSubtask('p-1', { title: 'Schritt', order: 1, requestId: 'req-1' }).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as { createRefused?: unknown }).createRefused).toBe(true)
+    })
+
+    it('addSubtask rejects an HTTP failure without the refused mark (the outcome is unknown)', async () => {
+      stubTodoist(() => new Response('bad gateway', { status: 502 }))
+      const error = await new TodoistIntegration('token-1').addSubtask('p-1', { title: 'Schritt', order: 1, requestId: 'req-1' }).catch((e: unknown) => e)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as { createRefused?: unknown }).createRefused).toBeUndefined()
     })
   })
 
