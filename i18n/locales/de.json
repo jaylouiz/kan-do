@@ -480,6 +480,7 @@
       "question": "Seit {n} Tag eingeplant. Ist sie wirklich wichtig? | Seit {n} Tagen eingeplant. Ist sie wirklich wichtig?",
       "keepYes": "Ja, behalten",
       "deleteNo": "Nein, löschen",
+      "split": "Unterteilen",
       "kept": "Die Aufgabe bleibt auf deinem Board.",
       "keptTip": "Tipp: Plane zunächst den kleinstmöglichen, ersten Schritt."
     },
@@ -790,6 +791,7 @@
     "clipboardFailed": "Die Zusammenfassung konnte nicht kopiert werden.",
     "copyTitleFailed": "Der Titel konnte nicht kopiert werden.",
     "copyIdFailed": "Die ID konnte nicht kopiert werden.",
+    "subtaskSuggestFailed": "Gerade konnten keine Teilaufgaben vorgeschlagen werden.",
     "secretsFailed": "Der macOS-Schlüsselbund hat die Änderung nicht angenommen.",
     "secretsResetFailed": "Der macOS-Schlüsselbund ist nicht erreichbar, die Einrichtung wurde nicht zurückgesetzt. Entsperre den Schlüsselbund und versuche es erneut.",
     "externalLinkFailed": "Der Link konnte nicht geöffnet werden.",

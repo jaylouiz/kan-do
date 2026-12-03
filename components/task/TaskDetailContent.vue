@@ -106,6 +106,7 @@
           class="mx-6 mb-3"
           @kept="onTriageKept"
           @delete="emit('delete')"
+          @split="onTriageSplit"
         />
       </template>
     </UCollapsible>
@@ -567,6 +568,14 @@ watch(() => task.value?.id, () => { triageKept.value = false; });
 function onTriageKept() {
   triageKept.value = true;
   focusTitle();
+}
+/**
+ * "Unterteilen" (#948) added the suggested steps: show them in their tab. The question folds away with the button that
+ * had the focus, so the focus goes to the Teilaufgaben tab (the user hears where the steps are).
+ */
+function onTriageSplit() {
+  tab.value = 'subtasks';
+  void nextTick(() => tabsRoot.value?.$el?.querySelector<HTMLElement>('[data-slot="list"] [data-state="active"]')?.focus());
 }
 const smallerHintId = useId();
 

@@ -5,7 +5,7 @@
 @description Triage block for a card carried over CARRY_OVER_NUDGE_DAYS or more board days (#99). Task sheet (#247; under the title, #846): one line, the sentence
 with the day count and beside it two soft buttons ("Ja, behalten" / "Nein, löschen"); after Keep it becomes a confirmation (check icon, status
 role, tip). `compact` (day-close rows): Keep, Make smaller and Delete as quiet ghost buttons.
-@usage <TaskCarryOverTriage :task-id="id" @smaller="focusTitle" @delete="deleteTask" />
+@usage <TaskCarryOverTriage :task-id="id" @smaller="focusTitle" @delete="deleteTask" @split="showSubtasks" />
 `compact` for list rows that already show the dots (#98): actions only, no wash, no heading, and a quiet look (all three
 ghost, #551) so the block never outweighs the primary of the surface that lists it.
 Standalone so the closing step (#98) can list it under "still open". Renders nothing when no nudge is due
@@ -14,6 +14,7 @@ Standalone so the closing step (#98) can list it under "still open". Renders not
 @responsibility
 - Keep: silences the nudge for CARRY_OVER_NUDGE_DAYS further days (store), the dots keep counting
 - Make smaller (compact only, the day-close route to the sheet's smaller-step title edit) / Delete: emitted, the host owns the title field and the sheet lifecycle
+- Unterteilen (#948, sheet only): in the Mac app with Apple Intelligence available, for a task whose source has sub tasks and that has none yet (`useSubtaskSuggestion`), a third answer between Keep and Delete. It shows its loading state while the model works (no second request), adds the suggested steps as sub tasks, counts as Keep (the nudge is silenced, no kept confirmation: the question folds away) and emits `split`, so the host opens the Teilaufgaben tab. A failure shows one toast, changes nothing and gives the button its focus back
 - Sheet Delete ("Nein, löschen") and the compact Delete are not offered for a task whose source cannot be deleted from (`sourceCan(…, 'remove')`); both run the host's one confirmed delete; the compact label names the upstream consequence (Notion, Todoist)
 - The kept confirmation lives in the component (`kept`), so it outlasts `isNudgeDue` turning false while the sheet is open; `hold` keeps the block drawn while the sheet's collapsible folds it away after a status change (#610)
 -->
@@ -50,6 +51,18 @@ Standalone so the closing step (#98) can list it under "still open". Renders not
             @click="handleKeep"
           >
             {{ t('task.carryOver.keepYes') }}
+          </UButton>
+          <UButton
+            v-if="canSplit || splitPending"
+            ref="splitButton"
+            color="neutral"
+            variant="soft"
+            icon="i-ph-sparkle"
+            :loading="splitPending"
+            data-testid="carry-over-split"
+            @click="handleSplit"
+          >
+            {{ t('task.carryOver.split') }}
           </UButton>
           <UButton
             v-if="canDelete"
@@ -101,11 +114,12 @@ Standalone so the closing step (#98) can list it under "still open". Renders not
 
 <script setup lang="ts">
 import { ICONS } from '~/lib/icons'
-import { computed, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useTasksStore } from '~/store/tasks'
 import { deleteLabelKey, sourceCan } from '~/lib/taskSources'
 import { useTaskCarryOver } from '~/composables/useCarryOver'
+import { useSubtaskSuggestion } from '~/composables/useSubtaskSuggestion'
 
 defineOptions({ name: 'TaskCarryOverTriage' })
 
@@ -130,6 +144,8 @@ const emit = defineEmits<{
   smaller: []
   /** The user chose Delete: the host runs the shared upstream-aware delete. */
   delete: []
+  /** "Unterteilen" added suggested sub tasks (#948): the host shows them. */
+  split: []
 }>()
 
 const { t } = useI18n()
@@ -147,6 +163,24 @@ const deleteLabel = computed(() => t(deleteLabelKey(tasksStore.task(props.taskId
 
 /** The sheet's box turns into the confirmation after Keep and stays while the sheet is open (not persisted) */
 const kept = ref(false)
+
+/** "Unterteilen" (#948): only in the sheet's question, never in the compact day-close rows (D2) */
+const { canSplit: canSplitTask, pending: splitPending, split } = useSubtaskSuggestion(() => props.taskId)
+const canSplit = computed(() => !props.compact && canSplitTask.value)
+
+/** The button is disabled while the model works, which drops its focus: a failure gives it back (the toast says why) */
+const splitButton = ref<{ $el?: HTMLElement } | null>(null)
+
+const handleSplit = async () => {
+  if (!(await split())) {
+    await nextTick()
+    splitButton.value?.$el?.focus?.()
+    return
+  }
+  // Counts as Keep (D3): the nudge is silenced and the question folds away, without the kept confirmation
+  keep()
+  emit('split')
+}
 
 const handleKeep = () => {
   keep()
