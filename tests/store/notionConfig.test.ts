@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useNotionConfigStore } from '~/store/notionConfig'
 import type { NotionConfig } from '~/types/notion'
+import { sourceCan } from '~/lib/taskSources'
 
 // Mock useStatisticsBackfill before importing the store
 const runConfigChangeBackfillMock = vi.fn().mockResolvedValue(undefined)
@@ -244,6 +245,43 @@ describe('useNotionConfigStore', () => {
 
       store.fixUnplannedPropertyType('multi_select')
       expect(store.config?.propertyMapping.unplanned?.propertyType).toBe('multi_select')
+    })
+  })
+
+  describe('sub-items (#949)', () => {
+    beforeEach(() => setActivePinia(createPinia()))
+
+    it('a mapping without the field is open; the capability follows the choice', () => {
+      const store = useNotionConfigStore()
+      store.setConfig(makeConfig())
+      expect(store.subItems).toEqual({ kind: 'open' })
+      expect(sourceCan('notion', 'subtasks')).toBe(false)
+      store.setSubItemsChoice('Sub-item')
+      expect(store.subItems).toEqual({ kind: 'yes', relation: 'Sub-item' })
+      expect(sourceCan('notion', 'subtasks')).toBe(true)
+      store.setSubItemsChoice(null)
+      expect(store.subItems).toEqual({ kind: 'no' })
+      expect(sourceCan('notion', 'subtasks')).toBe(false)
+    })
+
+    it('a stored mapping with a malformed value reads as open, a hydrated yes turns the capability on', () => {
+      const store = useNotionConfigStore()
+      store.$patch({ config: makeConfig({ propertyMapping: { title: 'Name', status: 'Status', subtasks: 7 as unknown as string } }) })
+      expect(store.subItems).toEqual({ kind: 'open' })
+      store.$patch({ config: makeConfig({ propertyMapping: { title: 'Name', status: 'Status', subtasks: 'Sub-item' } }) })
+      expect(sourceCan('notion', 'subtasks')).toBe(true)
+      store.setSubItemsChoice(null)
+    })
+
+    it('the relation found reads tolerantly: anything but a non-empty string is none', () => {
+      const store = useNotionConfigStore()
+      expect(store.foundSubItemRelation).toBeNull()
+      store.$patch({ subItemRelation: 5 as unknown as string })
+      expect(store.foundSubItemRelation).toBeNull()
+      store.setSubItemRelation('Sub-item')
+      expect(store.foundSubItemRelation).toBe('Sub-item')
+      store.setSubItemRelation('')
+      expect(store.foundSubItemRelation).toBeNull()
     })
   })
 })

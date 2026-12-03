@@ -42,6 +42,7 @@
         ref="mappingStep"
         :database-schema="databaseSchema"
         :default-mapping="notionConfig.config?.propertyMapping"
+        :source-ids="{ dataSourceId: selectedDataSource, databaseId: selectedDatabase }"
         @saved="handlePropertyMappingSaved"
       />
 

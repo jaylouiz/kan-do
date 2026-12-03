@@ -1,4 +1,4 @@
-import type { PendingClear, Task, TaskCustomEntry, TaskCustomValue } from "~/types/task";
+import type { PendingClear, Task, TaskCustomEntry, TaskCustomValue, Subtask } from "~/types/task";
 import { NOT_PLANNED_PAGE_LIMIT } from '~/lib/notionLimits';
 import { TaskStatus } from "~/types/task";
 import type {
@@ -18,6 +18,8 @@ import { DEFAULT_PRIORITY, normalizePriority, normalizePriorityMapping, notionNa
 import { useErrorHandler } from '~/composables/useErrorHandler';
 import { landedPageFrom, isLandedCandidate } from '~/lib/createLookup';
 import { NotionClientAPI } from './NotionClientAPI';
+import { SourceNotConfiguredError } from './sources/types';
+import { findSubItemRelation, relationIds, splitSubItems, subItemChoice, subItemRelationFor, type SubItemRelation } from '~/utils/notionSubItems';
 
 
 // Define a type for Notion page results
@@ -38,6 +40,10 @@ interface NotionPage {
     url?: string | null;
     email?: string | null;
     phone_number?: string | null;
+    /** A relation property (#949: Notion's sub-items); Notion returns at most 25 of it on the page. */
+    relation?: Array<{ id: string }>;
+    /** The property's type as the page object names it (`relation`, `select`, …). */
+    type?: string;
   }>;
 }
 
@@ -79,10 +85,19 @@ type LabelPropertyType = 'select' | 'multi_select' | 'rich_text';
  */
 const schemaTypeCache = new Map<string, Promise<Record<string, string | undefined>>>();
 
+/**
+ * The schema a fetch and a sub-item write read Notion's sub-item relation from (#949), per data source, for
+ * `SUB_ITEM_SCHEMA_TTL_MS`: the relation can be renamed or removed in Notion, so it is read again after a while (a
+ * removed relation then puts the connection into its repair state), but not on every sync. A failed read is removed.
+ */
+const subItemSchemaCache = new Map<string, { at: number; pending: Promise<NotionDatabaseSchema | undefined> }>();
+const SUB_ITEM_SCHEMA_TTL_MS = 5 * 60_000;
+
 /** Forgets every detected property type (unit tests). */
 export const resetStatusTypeCache = (): void => {
   statusTypeCache.clear();
   schemaTypeCache.clear();
+  subItemSchemaCache.clear();
 };
 
 export class NotionIntegration {
@@ -246,6 +261,13 @@ export class NotionIntegration {
    * when two lists in a row lack it (`FetchedTasks.readInParts`, #392).
    */
   listReadInParts = false;
+
+  /**
+   * The sub-item relation the last fetch found while the connection's choice is open (#949), `null` when it found
+   * none, `undefined` when the fetch did not look (choice made, or the schema read failed). The board's question
+   * stores it as the answer.
+   */
+  subItemRelationFound: string | null | undefined = undefined;
 
   /** Whether the last `fetchActiveBoardTasks` left "not planned" pages out because Notion has more than the limit. */
   get notPlannedLimited(): boolean {
@@ -1187,7 +1209,143 @@ export class NotionIntegration {
       }
     }
 
-    return pages.map((page) => this.parseNotionPageToTask(page));
+    return this.withSubItems(pages, pages.map((page) => this.parseNotionPageToTask(page)));
+  }
+
+  /**
+   * Notion sub-items (#949): the parents' sub-items on the fetched tasks, by the connection's choice (D4). Open or no: a
+   * parent with sub-items gets them as its read-only preview (`Task.sourceSubItems`; the board asks only while the
+   * choice is open, the settings list the cards a later yes takes off), every page stays a task. Yes: a parent gets them as its `subtasks`, and a sub-item page on the board is a row, not a task (D2,
+   * `splitSubItems`). Sub-items outside the board's statuses (a done one, one not planned past the cap) are read with
+   * one more query on the parent relation. The mapped relation gone from the schema rejects as not configured (the
+   * connection's repair state), so no card or row changes until it is repaired; while the choice is open a schema read
+   * that fails only leaves the preview out.
+   */
+  private async withSubItems(pages: NotionPage[], tasks: Task[]): Promise<Task[]> {
+    const choice = subItemChoice(this.propertyMapping);
+    this.subItemRelationFound = undefined;
+    if (!this.dataSourceId) return tasks;
+    // While nobody chose, a list without any relation property has no sub-items to show: no schema read
+    const hasRelation = pages.some((page) => Object.values(page.properties ?? {}).some((value) => (value as { type?: string } | undefined)?.type === 'relation'));
+    if (choice.kind !== 'yes' && !hasRelation) return tasks;
+    const own = { dataSourceId: this.dataSourceId, databaseId: this.databaseId };
+    let relation: SubItemRelation | null;
+    try {
+      const schema = await this.subItemSchema();
+      relation = choice.kind === 'yes' ? subItemRelationFor(schema, choice.relation, own) : findSubItemRelation(schema, own);
+    } catch (error) {
+      if (choice.kind !== 'yes') return tasks;
+      throw error;
+    }
+    if (choice.kind !== 'yes') this.subItemRelationFound = relation?.subItems ?? null;
+    if (relation === null) {
+      if (choice.kind !== 'yes') return tasks;
+      throw new SourceNotConfiguredError('notion', `The sub-item relation "${choice.relation}" is not in the Notion data source`);
+    }
+
+    const board = new Map(pages.map((page) => [page.id, relationIds(page.properties?.[relation.subItems])]));
+    const split = splitSubItems(board);
+    if (split.rowsOf.size === 0) return tasks;
+
+    const pageById = new Map(pages.map((page) => [page.id, page]));
+    const missing = new Set([...split.rowsOf.values()].flat().filter((id) => !pageById.has(id)));
+    if (missing.size > 0 && relation.parent) {
+      const parents = [...split.rowsOf.entries()].filter(([, rows]) => rows.some((id) => missing.has(id))).map(([id]) => id);
+      for (let start = 0; start < parents.length; start += 100) {
+        const chunk = parents.slice(start, start + 100);
+        const response = await this.api.queryDataSource(this.dataSourceId, {
+          filter: { or: chunk.map((id) => ({ property: relation.parent, relation: { contains: id } })) },
+        });
+        // Only what the filter asked for: a transport that ignores it (the stub) must not add pages
+        for (const page of response.results as NotionPage[]) if (missing.has(page.id)) pageById.set(page.id, page);
+      }
+    }
+
+    const doneStatuses = [this.statusMapping.done, this.statusMapping.archive].filter((name): name is string => !!name);
+    const rowOf = (pageId: string): Subtask | null => {
+      const page = pageById.get(pageId);
+      if (!page) return null;
+      const title = this.extractPlainText((page.properties?.[this.propertyMapping.title] as { title?: Array<{ plain_text?: string }> } | undefined)?.title) || 'Untitled';
+      return { id: `notion_${pageId}`, title, done: doneStatuses.includes(this.statusNameOf(page)), externalId: pageId };
+    };
+
+    const result: Task[] = [];
+    for (const task of tasks) {
+      const pageId = task.externalId ?? task.id;
+      if (choice.kind === 'yes' && split.rowPages.has(pageId)) continue;
+      const rows = (split.rowsOf.get(pageId) ?? []).flatMap((id) => rowOf(id) ?? []);
+      if (rows.length === 0) result.push(task);
+      else result.push(choice.kind === 'yes' ? { ...task, subtasks: rows } : { ...task, sourceSubItems: rows });
+    }
+    return result;
+  }
+
+  /** The data source's schema for the sub-item relation (#949), memoized for a while (`subItemSchemaCache`). */
+  private async subItemSchema(): Promise<NotionDatabaseSchema | undefined> {
+    const dataSourceId = this.dataSourceId;
+    if (!dataSourceId) return undefined;
+    const cached = subItemSchemaCache.get(dataSourceId);
+    if (cached && Date.now() - cached.at < SUB_ITEM_SCHEMA_TTL_MS) return cached.pending;
+    const pending = this.api.getDataSource(dataSourceId).then((dataSource) => dataSource.properties as NotionDatabaseSchema | undefined);
+    subItemSchemaCache.set(dataSourceId, { at: Date.now(), pending });
+    try {
+      return await pending;
+    } catch (error) {
+      if (subItemSchemaCache.get(dataSourceId)?.pending === pending) subItemSchemaCache.delete(dataSourceId);
+      throw error;
+    }
+  }
+
+  /**
+   * The mapped sub-item relation (#949) as the schema holds it now. Rejects as not configured when the connection has
+   * no yes or the relation is gone (the connection's repair state).
+   */
+  private async mappedSubItemRelation(): Promise<SubItemRelation> {
+    const choice = subItemChoice(this.propertyMapping);
+    if (choice.kind !== 'yes' || !this.dataSourceId) throw new SourceNotConfiguredError('notion', 'Notion sub-items are not turned on');
+    const schema = await this.subItemSchema();
+    const relation = subItemRelationFor(schema, choice.relation, { dataSourceId: this.dataSourceId, databaseId: this.databaseId });
+    if (relation === null) throw new SourceNotConfiguredError('notion', `The sub-item relation "${choice.relation}" is not in the Notion data source`);
+    return relation;
+  }
+
+  /**
+   * Creates a sub-item of `parentId` (#949): a page with the title, the mapped Offen status and the parent relation
+   * set (Notion adds it to the end of the parent's sub-items). Resolves to the new page's id.
+   */
+  async createSubItem(parentId: string, title: string): Promise<string> {
+    const relation = await this.mappedSubItemRelation();
+    if (relation.parent === null) throw new SourceNotConfiguredError('notion', 'The sub-item relation has no parent side');
+    const statusType = await this.statusPropertyType();
+    const result = await this.api.createPage(this.databaseId, {
+      [this.propertyMapping.title]: { title: [{ text: { content: title || 'Untitled' } }] },
+      [this.propertyMapping.status]: this.statusValue(statusType, this.statusMapping.today),
+      [relation.parent]: { relation: [{ id: parentId }] },
+    });
+    return result.id;
+  }
+
+  /** Writes a sub-item's title and/or done state (#949): done = the mapped Erledigt status, open = the mapped Offen status. */
+  async updateSubItem(pageId: string, change: { title?: string; done?: boolean }): Promise<void> {
+    const properties: Record<string, unknown> = {};
+    if (change.title !== undefined) properties[this.propertyMapping.title] = { title: [{ text: { content: change.title || 'Untitled' } }] };
+    if (change.done !== undefined) {
+      const statusType = await this.statusPropertyType();
+      properties[this.propertyMapping.status] = this.statusValue(statusType, change.done ? this.statusMapping.done : this.statusMapping.today);
+    }
+    if (Object.keys(properties).length === 0) return;
+    await this.api.updatePage(pageId, properties);
+  }
+
+  /**
+   * Writes the order of a parent's sub-items (#949, D6): the parent's sub-item relation as `pageIds`. A list of 25 or
+   * more is not written (D8: Notion returns at most 25 of a relation on the page, so kan-do may not hold them all and
+   * the write would unlink the rest).
+   */
+  async orderSubItems(parentId: string, pageIds: readonly string[]): Promise<void> {
+    if (pageIds.length >= 25) return;
+    const relation = await this.mappedSubItemRelation();
+    await this.api.updatePage(parentId, { [relation.subItems]: { relation: pageIds.map((id) => ({ id })) } });
   }
 
   /** The page's status name as Notion holds it (select or native Status); empty when it has none. */

@@ -3,10 +3,11 @@
  * @description Thin adapter over `NotionIntegration`. The class is created per call from the current
  * Notion config (`useNotionIntegration`), so a changed config is picked up without a new adapter.
  */
-import type { CreateUncertain, PendingClear, Task } from '~/types/task'
+import type { CreateUncertain, PendingClear, Subtask, Task } from '~/types/task'
 import type { IntegrationHealth } from '~/types/integration'
 import type { NotionIntegration } from '~/integrations/NotionIntegration'
-import { SOURCE_CAPABILITIES, externalIdOf, sourceSyncsTime } from '~/lib/taskSources'
+import { SOURCE_CAPABILITIES, externalIdOf, sourceCan, sourceSyncsTime } from '~/lib/taskSources'
+import type { SourceCapabilities } from '~/types/taskSource'
 import { CreateLookupError, CreateWaitingError } from '~/lib/integrationHealth'
 import { createMayLandUntil } from '~/lib/createLookup'
 import { SourceNotConfiguredError, type CreateContext, type FetchedTasks, type RestoreContext, type TaskSourceAdapter } from './types'
@@ -22,6 +23,8 @@ export interface NotionSourceDeps {
   notPlannedStatus: () => string | null
   /** Told after every fetch whether Notion holds more "not planned" pages than were loaded. */
   onNotPlannedLimit?: (limited: boolean) => void
+  /** Told after a fetch that looked for Notion's sub-item relation (#949, choice open): its name, or `null` for none. */
+  onSubItemRelation?: (name: string | null) => void
   health: () => IntegrationHealth
 }
 
@@ -30,8 +33,10 @@ const NOT_CONFIGURED = 'Notion integration is not properly configured'
 export class NotionSource implements TaskSourceAdapter {
   readonly id = 'notion' as const
   readonly syncsTime = sourceSyncsTime('notion')
-  /** Everything but sub tasks (#940: Notion sub-items are #949). */
-  readonly capabilities = SOURCE_CAPABILITIES.notion!
+  /** Everything; sub tasks only once the user turned the connection's sub-items on (#949, `sourceCan`). */
+  get capabilities(): SourceCapabilities {
+    return { ...SOURCE_CAPABILITIES.notion!, subtasks: sourceCan('notion', 'subtasks') }
+  }
 
   constructor(private readonly deps: NotionSourceDeps) {}
 
@@ -58,6 +63,7 @@ export class NotionSource implements TaskSourceAdapter {
     const notion = this.deps.createInstance()
     const tasks = await notion.fetchActiveBoardTasks()
     this.deps.onNotPlannedLimit?.(notion.notPlannedLimited)
+    if (notion.subItemRelationFound !== undefined) this.deps.onSubItemRelation?.(notion.subItemRelationFound)
     return { tasks, partialNotPlanned: notion.notPlannedPartial, readInParts: notion.listReadInParts }
   }
 
@@ -181,6 +187,31 @@ export class NotionSource implements TaskSourceAdapter {
     }
     const created = await this.create(draft, ctx)
     return { ...task, ...created, id: task.id, source: 'notion', externalId: created.externalId ?? created.id }
+  }
+
+  /**
+   * Sub task writes (#949): a row is a sub-item page of the task's page. An add creates the page with the parent
+   * relation (Notion appends it; a following order write puts it in place), a title or done write changes the page
+   * (done = the mapped Erledigt status, open = the mapped Offen status), a remove moves it to Notion's trash. Notion
+   * takes no request id, so `requestId` is not sent.
+   */
+  async addSubtask(parent: Task, row: Subtask, _order: number, _requestId: string): Promise<string> {
+    return this.instance().createSubItem(externalIdOf(parent), row.title)
+  }
+
+  async updateSubtask(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void> {
+    const { title, done } = change
+    if (title === undefined && done === undefined) return
+    await this.instance().updateSubItem(externalId, { ...(title !== undefined ? { title } : {}), ...(done !== undefined ? { done } : {}) })
+  }
+
+  async removeSubtask(externalId: string): Promise<void> {
+    await this.instance().archiveTask(externalId)
+  }
+
+  /** The order is the parent's sub-item relation (D6): one write. */
+  async orderSubtasks(parent: Task, externalIds: readonly string[]): Promise<void> {
+    await this.instance().orderSubItems(externalIdOf(parent), externalIds)
   }
 
   /** Without a configuration the mapping is unknown: answer yes, so the write fails once as not configured. */

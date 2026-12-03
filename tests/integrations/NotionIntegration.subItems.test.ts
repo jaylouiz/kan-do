@@ -1,0 +1,199 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+/**
+ * #949: Notion sub-items as sub tasks. The fetch reads the database's sub-item relation and splits the list by D2;
+ * the choice on the mapping (open, no, yes) decides whether the parents get a read-only preview or their checklist,
+ * and whether a sub-item page is a task or a row. The sub-item writes go to the page (title, status), to a new page
+ * with the parent relation, and to the parent's relation for the order.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+
+vi.mock('~/composables/useErrorHandler', () => ({
+  useErrorHandler: () => ({ handleError: vi.fn() }),
+}))
+
+// eslint-disable-next-line import/first -- order-sensitive: mocks must be defined before importing SUT
+import { NotionIntegration, resetStatusTypeCache } from '~/integrations/NotionIntegration'
+// eslint-disable-next-line import/first -- order-sensitive: mocks must be defined before importing SUT
+import { splitSubItems, subItemChoice, subItemRelationNames } from '~/utils/notionSubItems'
+
+const statusMapping = { today: 'Heute', doing: 'Jetzt', waiting: 'Wartet', done: 'Erledigt' }
+const makeSut = (subtasks?: string | null) =>
+  new NotionIntegration('tkn', 'db1', { title: 'Name', status: 'Status', ...(subtasks === undefined ? {} : { subtasks }) } as any, statusMapping as any, undefined, 'ds-1')
+
+const SCHEMA = {
+  Name: { id: 'n', name: 'Name', type: 'title' },
+  Status: { id: 's', name: 'Status', type: 'select' },
+  'Sub-item': { id: 'si', name: 'Sub-item', type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: 'Parent item' } } },
+  'Parent item': { id: 'pi', name: 'Parent item', type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: 'Sub-item' } } },
+  Projekt: { id: 'pr', name: 'Projekt', type: 'relation', relation: { data_source_id: 'ds-other', type: 'single_property' } },
+}
+
+const page = (id: string, status: string, children: string[] = [], parent: string[] = []) => ({
+  id,
+  last_edited_time: '2026-11-01T10:00:00.000Z',
+  properties: {
+    Name: { title: [{ plain_text: `T ${id}` }] },
+    Status: { select: { name: status } },
+    'Sub-item': { type: 'relation', relation: children.map((c) => ({ id: c })) },
+    'Parent item': { type: 'relation', relation: parent.map((p) => ({ id: p })) },
+  },
+})
+
+/** Answers the proxy: the board query, the sub-item query (filtered on the parent relation), the schema, writes. */
+const mockProxy = (board: any[], extra: any[] = [], schema: any = SCHEMA) => {
+  const queries: any[] = []
+  const writes: Array<{ url: string; body: any }> = []
+  vi.stubGlobal('fetch', vi.fn((url: string, init?: { method?: string; body?: string }) => {
+    const body = init?.body ? JSON.parse(init.body) : {}
+    if (url === '/api/notion/query-data-source') {
+      queries.push(body)
+      const isSubItemQuery = JSON.stringify(body.filter ?? {}).includes('"relation"')
+      return Promise.resolve({ ok: true, json: () => Promise.resolve({ results: isSubItemQuery ? extra : board }) })
+    }
+    if (url.startsWith('/api/notion/data-sources')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'ds-1', properties: schema }) })
+    if (url.startsWith('/api/notion/database')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'db1', properties: schema }) })
+    writes.push({ url, body })
+    return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, pageId: 'new-page', page: { id: 'new-page' } }) })
+  }))
+  return { queries, writes }
+}
+
+beforeEach(() => resetStatusTypeCache())
+afterEach(() => vi.unstubAllGlobals())
+
+// A parent on the board with three sub-items: one on the board, one done outside the board's statuses, one whose own
+// sub-item (a grandchild) is on the board too. Another board page has a parent outside the board.
+const BOARD = [
+  page('parent', 'Heute', ['c1', 'c2', 'c3']),
+  page('c1', 'Jetzt', ['g1'], ['parent']),
+  page('g1', 'Heute', [], ['c1']),
+  page('orphan', 'Heute', [], ['outside']),
+]
+const EXTRA = [page('c2', 'Erledigt', [], ['parent']), page('c3', 'Backlog', [], ['parent']), page('stray', 'Heute', [], ['parent-x'])]
+
+describe('subItemChoice / subItemRelationNames / splitSubItems', () => {
+  it('reads absent as open, null as no, a name as yes, anything else as open', () => {
+    expect(subItemChoice({})).toEqual({ kind: 'open' })
+    expect(subItemChoice({ subtasks: null })).toEqual({ kind: 'no' })
+    expect(subItemChoice({ subtasks: 'Sub-item' })).toEqual({ kind: 'yes', relation: 'Sub-item' })
+    expect(subItemChoice({ subtasks: '' })).toEqual({ kind: 'open' })
+    expect(subItemChoice({ subtasks: 3 as any })).toEqual({ kind: 'open' })
+    expect(subItemChoice(null)).toEqual({ kind: 'open' })
+  })
+
+  it('offers the sub-item side of a self relation only, never a relation to another database', () => {
+    expect(subItemRelationNames(SCHEMA as any, { dataSourceId: 'ds-1', databaseId: 'db1' })).toEqual(['Sub-item'])
+    expect(subItemRelationNames(SCHEMA as any, { dataSourceId: 'ds-9', databaseId: 'db9' })).toEqual([])
+    expect(subItemRelationNames({ Name: SCHEMA.Name } as any, { dataSourceId: 'ds-1' })).toEqual([])
+  })
+
+  it('D2: only a top task is a parent; a sub-item of a sub-item and a page with a parent outside stay tasks', () => {
+    const split = splitSubItems(new Map([['parent', ['c1', 'c2']], ['c1', ['g1']], ['g1', []], ['orphan', []]]))
+    expect([...split.rowsOf.entries()]).toEqual([['parent', ['c1', 'c2']]])
+    expect([...split.rowPages]).toEqual(['c1'])
+  })
+})
+
+describe('fetch', () => {
+  it('choice open: the parent gets a preview in the relation order, every page stays a task, the relation is reported', async () => {
+    const { queries } = mockProxy(BOARD, EXTRA)
+    const sut = makeSut()
+    const tasks = await sut.fetchActiveBoardTasks()
+    expect(tasks.map((t) => t.id)).toEqual(['parent', 'c1', 'g1', 'orphan'])
+    const parent = tasks.find((t) => t.id === 'parent')!
+    expect(parent.subtasks).toBeUndefined()
+    expect(parent.sourceSubItems).toEqual([
+      { id: 'notion_c1', title: 'T c1', done: false, externalId: 'c1' },
+      { id: 'notion_c2', title: 'T c2', done: true, externalId: 'c2' },
+      { id: 'notion_c3', title: 'T c3', done: false, externalId: 'c3' },
+    ])
+    // c1's own sub-item stays a task (D2): c1 carries no preview
+    expect(tasks.find((t) => t.id === 'c1')!.sourceSubItems).toBeUndefined()
+    // The sub-items outside the board come from one query on the parent relation; a page it was not asked for is left out
+    expect(queries[1].filter).toEqual({ or: [{ property: 'Parent item', relation: { contains: 'parent' } }] })
+    expect(parent.sourceSubItems!.map((r) => r.externalId)).not.toContain('stray')
+    expect(sut.subItemRelationFound).toBe('Sub-item')
+  })
+
+  it('choice yes: the parent gets its rows, a sub-item page on the board is no task, a grandchild stays one', async () => {
+    mockProxy(BOARD, EXTRA)
+    const tasks = await makeSut('Sub-item').fetchActiveBoardTasks()
+    expect(tasks.map((t) => t.id)).toEqual(['parent', 'g1', 'orphan'])
+    expect(tasks[0]!.subtasks!.map((r) => [r.externalId, r.done])).toEqual([['c1', false], ['c2', true], ['c3', false]])
+    expect(tasks[0]!.sourceSubItems).toBeUndefined()
+  })
+
+  it('choice no: the preview is still read (the settings list the cards a later yes takes off), no rows', async () => {
+    mockProxy(BOARD, EXTRA)
+    const tasks = await makeSut(null).fetchActiveBoardTasks()
+    expect(tasks).toHaveLength(4)
+    expect(tasks[0]!.subtasks).toBeUndefined()
+    expect(tasks[0]!.sourceSubItems).toHaveLength(3)
+  })
+
+  it('a list without any relation property reads no schema while the choice is open', async () => {
+    mockProxy([{ id: 'a', properties: { Name: { title: [{ plain_text: 'a' }] }, Status: { select: { name: 'Heute' } } } }])
+    const sut = makeSut()
+    await sut.fetchActiveBoardTasks()
+    const reads = (fetch as any).mock.calls.filter(([url]: [string]) => url.startsWith('/api/notion/data-sources'))
+    // the status type detection reads it once; the sub-items add none
+    expect(reads.length).toBeLessThanOrEqual(1)
+    expect(sut.subItemRelationFound).toBeUndefined()
+  })
+
+  it('a database without the relation: no preview, no extra query, nothing found', async () => {
+    const { queries } = mockProxy(BOARD, EXTRA, { Name: SCHEMA.Name, Status: SCHEMA.Status })
+    const sut = makeSut()
+    const tasks = await sut.fetchActiveBoardTasks()
+    expect(tasks.every((t) => t.sourceSubItems === undefined)).toBe(true)
+    expect(queries).toHaveLength(1)
+    expect(sut.subItemRelationFound).toBeNull()
+  })
+
+  it('the mapped relation gone from Notion rejects as not configured (repair state), nothing merges', async () => {
+    mockProxy(BOARD, EXTRA, { Name: SCHEMA.Name, Status: SCHEMA.Status })
+    await expect(makeSut('Sub-item').fetchActiveBoardTasks()).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
+  })
+})
+
+describe('sub-item writes', () => {
+  it('an add creates a page with title, the mapped Offen status and the parent relation', async () => {
+    const { writes } = mockProxy([])
+    const id = await makeSut('Sub-item').createSubItem('parent', 'Neu')
+    expect(id).toBe('new-page')
+    const create = writes.find((w) => w.url === '/api/notion/create-task')!
+    expect(create.body.properties).toEqual({
+      Name: { title: [{ text: { content: 'Neu' } }] },
+      Status: { select: { name: 'Heute' } },
+      'Parent item': { relation: [{ id: 'parent' }] },
+    })
+  })
+
+  it('a tick writes the mapped Erledigt status, an untick the mapped Offen status, a rename the title', async () => {
+    const { writes } = mockProxy([])
+    const sut = makeSut('Sub-item')
+    await sut.updateSubItem('c1', { done: true })
+    await sut.updateSubItem('c1', { done: false })
+    await sut.updateSubItem('c1', { title: 'Anders' })
+    expect(writes.map((w) => w.body.properties)).toEqual([
+      { Status: { select: { name: 'Erledigt' } } },
+      { Status: { select: { name: 'Heute' } } },
+      { Name: { title: [{ text: { content: 'Anders' } }] } },
+    ])
+  })
+
+  it('the order is one write of the parent relation; 25 or more rows are not written (D8)', async () => {
+    const { writes } = mockProxy([])
+    const sut = makeSut('Sub-item')
+    await sut.orderSubItems('parent', ['c3', 'c1'])
+    expect(writes).toHaveLength(1)
+    expect(writes[0]!.body).toMatchObject({ pageId: 'parent', properties: { 'Sub-item': { relation: [{ id: 'c3' }, { id: 'c1' }] } } })
+    await sut.orderSubItems('parent', Array.from({ length: 25 }, (_, i) => `p${i}`))
+    expect(writes).toHaveLength(1)
+  })
+
+  it('a write without a yes rejects as not configured', async () => {
+    mockProxy([])
+    await expect(makeSut().createSubItem('parent', 'Neu')).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
+  })
+})

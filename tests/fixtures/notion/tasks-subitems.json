@@ -1,0 +1,47 @@
+[
+  {
+    "id": "sub-parent-1",
+    "properties": {
+      "Name": { "title": [{ "plain_text": "Präsentation vorbereiten" }] },
+      "Status": { "select": { "name": "Today", "color": "blue" } },
+      "Sub-item": { "type": "relation", "relation": [{ "id": "sub-child-1" }, { "id": "sub-child-2" }, { "id": "sub-child-3" }], "has_more": false },
+      "Parent item": { "type": "relation", "relation": [], "has_more": false }
+    }
+  },
+  {
+    "id": "sub-child-1",
+    "properties": {
+      "Name": { "title": [{ "plain_text": "Folien gliedern" }] },
+      "Status": { "select": { "name": "Today", "color": "blue" } },
+      "Sub-item": { "type": "relation", "relation": [{ "id": "sub-grandchild-1" }], "has_more": false },
+      "Parent item": { "type": "relation", "relation": [{ "id": "sub-parent-1" }], "has_more": false }
+    }
+  },
+  {
+    "id": "sub-child-2",
+    "properties": {
+      "Name": { "title": [{ "plain_text": "Zahlen prüfen" }] },
+      "Status": { "select": { "name": "Done", "color": "green" } },
+      "Sub-item": { "type": "relation", "relation": [], "has_more": false },
+      "Parent item": { "type": "relation", "relation": [{ "id": "sub-parent-1" }], "has_more": false }
+    }
+  },
+  {
+    "id": "sub-child-3",
+    "properties": {
+      "Name": { "title": [{ "plain_text": "Probelauf" }] },
+      "Status": { "select": { "name": "Backlog", "color": "gray" } },
+      "Sub-item": { "type": "relation", "relation": [], "has_more": false },
+      "Parent item": { "type": "relation", "relation": [{ "id": "sub-parent-1" }], "has_more": false }
+    }
+  },
+  {
+    "id": "sub-grandchild-1",
+    "properties": {
+      "Name": { "title": [{ "plain_text": "Gliederung abstimmen" }] },
+      "Status": { "select": { "name": "Today", "color": "blue" } },
+      "Sub-item": { "type": "relation", "relation": [], "has_more": false },
+      "Parent item": { "type": "relation", "relation": [{ "id": "sub-child-1" }], "has_more": false }
+    }
+  }
+]

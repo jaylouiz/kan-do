@@ -1,10 +1,12 @@
 import { defineStore, acceptHMRUpdate  } from "pinia";
-import { ref, computed, nextTick  } from "vue";
+import { ref, computed, nextTick, watch } from "vue";
 import type { NotionConfig } from "@/types/notion";
 import { useStatisticsBackfill } from '@/composables/useStatisticsBackfill';
 import { persistOmitFor } from '~/lib/secrets';
 import { useSecrets } from '~/composables/useSecrets';
 import { useErrorHandler } from '~/composables/useErrorHandler';
+import { setSourceSubtasks } from '~/lib/taskSources';
+import { subItemChoice, type SubItemChoice } from '~/utils/notionSubItems';
 
 export const useNotionConfigStore = defineStore("notionConfig", () => {
   // State
@@ -14,6 +16,12 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
    * `NOT_PLANNED_PAGE_LIMIT`): "Alle Aufgaben" then says so. Additive: older data has none and reads as `false`.
    */
   const notPlannedLimited = ref(false);
+  /**
+   * Notion's sub-item relation as the last fetch found it while the choice was open (#949): the board's question
+   * stores it as the answer, also offline. `null`: none found or not looked yet. Additive: older data has none; a
+   * value that is not a non-empty string reads as `null` (`setSubItemRelation`, and the getter below).
+   */
+  const subItemRelation = ref<string | null>(null);
 
   // Getters
   const isConfigured = computed(() => {
@@ -120,6 +128,32 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
     console.log(`[NotionConfig] Updated unplanned mapping propertyType to: ${propertyType}`);
   }
 
+  /**
+   * Where the connection stands on sub-items (#949, D4): open, no, or yes with the mapped sub-item relation. Notion's
+   * `subtasks` capability follows it (`setSourceSubtasks`), so the sheet's tab, the card's next step and the sync of
+   * rows switch with the choice; hydration only reads it.
+   */
+  const subItems = computed<SubItemChoice>(() => subItemChoice(config.value?.propertyMapping));
+  watch(() => subItems.value.kind === 'yes', (on) => setSourceSubtasks('notion', on), { immediate: true, flush: 'sync' });
+
+  /**
+   * Stores the sub-item choice (#949): the relation's name (yes) or `null` (no, "Kein Feld"). The board's answer and the
+   * settings' "Speichern" write it here; what it does to the tasks is `useNotionSubItems`'s.
+   */
+  function setSubItemsChoice(value: string | null) {
+    if (!config.value) return;
+    config.value = { ...config.value, propertyMapping: { ...config.value.propertyMapping, subtasks: value } };
+  }
+
+  function setSubItemRelation(name: string | null) {
+    const next = typeof name === 'string' && name.trim() !== '' ? name : null;
+    if (subItemRelation.value !== next) subItemRelation.value = next;
+  }
+
+  /** The relation the board's question offers: the one found, when it is a string (old or malformed data reads as none). */
+  const foundSubItemRelation = computed<string | null>(() =>
+    typeof subItemRelation.value === 'string' && subItemRelation.value !== '' ? subItemRelation.value : null);
+
   function setNotPlannedLimited(limited: boolean) {
     if (notPlannedLimited.value !== limited) notPlannedLimited.value = limited;
   }
@@ -129,6 +163,11 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
     config,
     notPlannedLimited,
     setNotPlannedLimited,
+    subItems,
+    setSubItemsChoice,
+    subItemRelation,
+    foundSubItemRelation,
+    setSubItemRelation,
     
     // Getters
     isConfigured,

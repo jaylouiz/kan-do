@@ -29,7 +29,8 @@
  *                   Erledigt tasks done today and yesterday; topics come with colours and symbols. Writes the statistics
  *                   records of the done tasks too (the onboarding button does not: the backfill skips demo ids). Not an
  *                   E2E fixture: use `?seed=local` for specs. `&backlog=1` adds ten not-planned tasks under "Alle Aufgaben" ("Alle")
- *   ?seed=notion  — Notion stub mode (token = 'notion_test_stub'), pre-populated tasks
+ *   ?seed=notion  — Notion stub mode (token = 'notion_test_stub'), pre-populated tasks; `&subitems=1` adds Notion's
+ *                   sub-item relation and a parent with sub-items (#949)
  *   ?seed=mixed   — Local and Notion tasks side by side (Notion stub, default source Notion; `&default=local`
  *                   makes Local the default source); the Notion tasks are the stub's own pages
  *   ?seed=notion-sandbox[&label=<label>] — real Notion sandbox database (dev server only,
@@ -235,9 +236,15 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     url.searchParams.delete('nomarker')
     localStorage.setItem('day-recap-store', JSON.stringify({ lastShownDay: dayKey(lastShown), ...(noMarker ? {} : { lastNewDay: dayKey(lastShown) }) }))
   } else if (seed === 'notion') {
+    // `&subitems=1` (#949): the stub's database has Notion's sub-item relation and a parent with sub-items (a session of its
+    // own, so the stub's writes stay apart); the board asks on the parent's "Teilaufgaben" tab after the first fetch
+    const subItems = url.searchParams.get('subitems') === '1'
+    url.searchParams.delete('subitems')
     localStorage.setItem('board-store', JSON.stringify(buildBoardStore('notion')))
     localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('notion')))
-    localStorage.setItem('notionConfig', JSON.stringify(stubNotionConfig))
+    localStorage.setItem('notionConfig', JSON.stringify(subItems
+      ? { config: { ...stubNotionConfig.config, token: `notion_test_stub:subitems:${Date.now().toString(36)}` } }
+      : stubNotionConfig))
   } else if (seed === 'mixed') {
     // Local + Notion side by side (#326): the Notion tasks are the stub's pages (tests/fixtures/notion/tasks.json),
     // so the Notion fetch keeps them; the Local tasks must survive that fetch.

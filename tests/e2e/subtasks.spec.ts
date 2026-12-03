@@ -394,3 +394,71 @@ test.describe('at 390px', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0)
   })
 })
+
+/**
+ * Notion sub-items (#949): the stub's `subitems` session has Notion's sub-item relation and a parent ("Präsentation
+ * vorbereiten") with three sub-items, one of them with a sub-item of its own. While the choice is open the parent's card
+ * says so and its tab asks; the yes turns them into its checklist (the cards leave), a tick writes the page's status,
+ * and the next fetch brings the same list back; the no keeps the cards and the question does not come back.
+ */
+test.describe('Notion sub-items as sub tasks (#949)', () => {
+  const subItemsToken = () => `notion_test_stub:subitems:${crypto.randomUUID()}`
+  const card = (page: Page, id: string) => page.locator(`[data-task-id="${id}"]`).first()
+
+  /** The status the stub holds for a page now. */
+  const stubStatus = (page: Page, pageId: string) => page.evaluate(async (id) => {
+    const token = JSON.parse(localStorage.getItem('notionConfig') ?? '{}').config.token as string
+    const response = await fetch('/api/notion/query-data-source', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ dataSourceId: 'ds-123' }) })
+    const { results } = await response.json() as { results: { id: string, properties: { Status?: { select?: { name?: string } } } }[] }
+    return results.find((entry) => entry.id === id)?.properties.Status?.select?.name
+  }, pageId)
+
+  test('yes: the sub-items become the checklist, their cards leave, a tick reaches Notion, a fetch keeps the list', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toHaveText('3 Unterelemente in Notion')
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+
+    await page.goto('/tasks/sub-parent-1')
+    await expect(page.getByTestId('notion-sub-items-dot')).toBeAttached()
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    const question = page.getByTestId('notion-sub-items-question')
+    await expect(question.getByTestId('notion-sub-items-leaving')).toContainText('Folien gliedern (Offen)')
+    await expect(question.getByTestId('notion-sub-items-preview')).toContainText('erledigt')
+    await question.getByTestId('notion-sub-items-yes').click()
+
+    const rows = page.getByTestId('subtask-rows')
+    await expect(rows.getByRole('listitem')).toHaveText([/Folien gliedern/, /Zahlen prüfen/, /Probelauf/])
+    await expect(page.getByText('Unterelemente sind jetzt Teilaufgaben.')).toBeVisible()
+    await rows.getByRole('checkbox').first().click()
+    await expect.poll(() => stubStatus(page, 'sub-child-1')).toBe('Done')
+
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'sub-child-1')).toHaveCount(0)
+    // The sub-item of a sub-item stays a task of its own (D2)
+    await expect(card(page, 'sub-grandchild-1')).toBeVisible()
+
+    await page.reload()
+    await expect(card(page, 'sub-parent-1').getByTestId('task-next-step')).toBeVisible()
+    await expect(card(page, 'sub-child-1')).toHaveCount(0)
+    await page.goto('/tasks/sub-parent-1')
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect(page.getByTestId('subtask-rows').getByRole('listitem')).toHaveCount(3)
+  })
+
+  test('no: the cards stay, the line, the dot and the tab go, and the question does not come back', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toBeVisible()
+    await page.goto('/tasks/sub-parent-1')
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await page.getByTestId('notion-sub-items-no').click()
+    await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toHaveCount(0)
+    await expect(page.getByText('Unterelemente bleiben Karten.')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+    await page.reload()
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+    await expect(page.getByTestId('task-sub-item-hint')).toHaveCount(0)
+  })
+})

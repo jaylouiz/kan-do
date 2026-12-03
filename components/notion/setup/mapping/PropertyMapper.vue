@@ -9,6 +9,13 @@
 - Allows selection of title, status, and optional fields (due date, priority, timebox, time spent)
 - Validates mapping configuration
 - Provides save functionality for completing setup
+- "Teilaufgaben" (#949): the database's sub-item relation or "Kein Feld", only when the database has one (a self relation
+  of Notion's sub-items); full grid width under the other property fields. A new connection's setup preselects the relation
+  (D3: that is the answer, the board asks nothing). In the settings (`showConsequence`) a value that differs from the saved
+  one opens "Nach dem Speichern" under the field: switching on names the cards that leave the board (title and column), the
+  Jetzt line when one is in Jetzt, and the Notion line; switching off says the rows become tasks under "Alle", not planned.
+  Nothing changes before "Speichern"
+- Emits `change` with every edit, so the settings page knows there is something to save
 -->
 <template>
   <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -159,6 +166,44 @@
       />
     </UFormField>
 
+    <!-- Sub tasks (#949): Notion's sub-item relation, only when the database has one -->
+    <UFormField
+      v-if="subItemRelations.length > 0"
+      class="md:col-span-2"
+      :label="t('notionSubItems.settings.label')"
+      :help="t('notionSubItems.settings.help')"
+      data-testid="notion-mapping-subtasks"
+    >
+      <USelect
+        :model-value="mapping.subtasks ?? null"
+        :items="[{ label: t('notion.mapping.noField'), value: null }, ...subItemRelations]"
+        :placeholder="t('notion.mapping.noField')"
+        class="w-full"
+        @update:model-value="mapping.subtasks = $event ?? null"
+      />
+      <UCollapsible :open="consequence !== null">
+        <template #content>
+          <div class="mt-3 rounded-lg bg-muted/50 px-4 py-3 text-body text-toned" data-testid="notion-mapping-subtasks-consequence">
+            <p class="font-medium text-highlighted">{{ t('notionSubItems.settings.consequenceTitle') }}</p>
+            <template v-if="consequence === 'on'">
+              <p class="mt-1">{{ t('notionSubItems.settings.on') }}</p>
+              <template v-if="leavingCards.length > 0">
+                <p class="mt-2">{{ t('notionSubItems.question.leavingHeading', { n: leavingCards.length }, leavingCards.length) }}</p>
+                <ul class="mt-1 list-disc ps-5">
+                  <li v-for="card in leavingCards" :key="card.taskId" data-private>
+                    {{ t('notionSubItems.question.leavingRow', { title: card.title, column: columnName(card.status) }) }}
+                  </li>
+                </ul>
+              </template>
+              <p v-if="leavesJetzt" class="mt-2">{{ t('notionSubItems.question.jetztLine') }}</p>
+            </template>
+            <p v-else class="mt-1">{{ t('notionSubItems.settings.off') }}</p>
+            <p class="mt-2">{{ t('notionSubItems.question.notionLine') }}</p>
+          </div>
+        </template>
+      </UCollapsible>
+    </UFormField>
+
     <!-- Unplanned (optional) -->
     <UFormField 
       class="md:col-span-2"
@@ -229,6 +274,8 @@
 import { ref, computed, watch, toRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { NotionDatabaseSchema, NotionPropertyMapping, CustomPropertyType } from "~/types/notion";
+import { subItemChoice, subItemRelationNames } from "~/utils/notionSubItems";
+import { useNotionSubItems } from "~/composables/useNotionSubItems";
 // Import removed as it's currently unused
 
 defineOptions({ name: 'NotionPropertyMapper' });
@@ -246,6 +293,10 @@ const props = defineProps<{
   databaseSchema: NotionDatabaseSchema;
   /** Optional initial mapping configuration */
   defaultMapping?: NotionPropertyMapping;
+  /** The database and data source the schema belongs to: tells Notion's sub-item relation (a relation on itself) apart (#949) */
+  sourceIds?: { dataSourceId?: string | null; databaseId?: string | null };
+  /** The settings page (#949): a changed "Teilaufgaben" field says what saving does */
+  showConsequence?: boolean;
 }>();
 
 // Store import removed as it's currently unused
@@ -254,7 +305,9 @@ const { t } = useI18n();
 
 const emit = defineEmits<{
   /** Emitted when mapping is saved and validated */
-  (e: "saved", mapping: NotionPropertyMapping): void;
+  saved: [mapping: NotionPropertyMapping];
+  /** Every edit, with the mapping as it is now (#949: the settings page enables "Speichern") */
+  change: [mapping: NotionPropertyMapping];
 }>();
 
 const mapping = ref<NotionPropertyMapping>({
@@ -294,6 +347,8 @@ const initializeMapping = () => {
       completedDate: props.defaultMapping.completedDate || null,
       customProperties: props.defaultMapping.customProperties || [],
       unplanned: props.defaultMapping.unplanned || null,
+      // #949: absent (open) stays absent until the user picks a value
+      subtasks: props.defaultMapping.subtasks,
     };
   }
 };
@@ -953,6 +1008,32 @@ watch(
   },
   { immediate: true }
 )
+
+/** Notion's sub-item relations of the database (#949): the "Teilaufgaben" field's options; none, no field */
+const subItemRelations = computed(() =>
+  subItemRelationNames(props.databaseSchema, props.sourceIds ?? {}).map((name) => ({ label: name, value: name })));
+/** A new connection's setup preselects the relation (D3); an existing mapping keeps its answer */
+watch(subItemRelations, (relations) => {
+  if (!props.defaultMapping && mapping.value.subtasks === undefined && relations[0]) mapping.value.subtasks = relations[0].value;
+}, { immediate: true });
+
+/** What saving the field does (#949, settings only): `on`, `off`, or `null` while it equals the saved answer */
+// Only the settings page says what saving does: the setup runs before the board (and its stores) exist
+const subItemsOnBoard = props.showConsequence ? useNotionSubItems() : null;
+const leavingCards = computed(() => subItemsOnBoard?.leavingCards.value ?? []);
+const leavesJetzt = computed(() => subItemsOnBoard?.leavesJetzt.value ?? false);
+function columnName(status: Parameters<ReturnType<typeof useNotionSubItems>['columnName']>[0]): string {
+  return subItemsOnBoard === null ? '' : subItemsOnBoard.columnName(status);
+}
+const consequence = computed<'on' | 'off' | null>(() => {
+  if (!props.showConsequence || mapping.value.subtasks === undefined) return null;
+  const saved = subItemChoice(props.defaultMapping);
+  const next = subItemChoice(mapping.value);
+  if (next.kind === 'yes') return saved.kind === 'yes' ? null : 'on';
+  return saved.kind === 'yes' ? 'off' : null;
+});
+
+watch(mapping, (value) => emit('change', value), { deep: true });
 
 defineExpose({
   save,
