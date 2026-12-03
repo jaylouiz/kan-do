@@ -25,7 +25,7 @@ export const NEXT_SCENARIOS: readonly NextScenario[] = [
   { id: 'newDayBack', mode: 'newday-back', icon: 'i-ph-sun-dim' },
   { id: 'newDayNotice', mode: 'newday-notice', icon: 'i-ph-info' },
   { id: 'demo', mode: 'demo', icon: 'i-ph-plant' },
-  { id: 'notion', mode: 'notion', icon: 'i-ph-notion-logo' },
+  { id: 'notion', mode: 'notion', icon: 'i-kdsource-notion' },
   { id: 'mixed', mode: 'mixed', icon: 'i-ph-stack' },
 ]
 
