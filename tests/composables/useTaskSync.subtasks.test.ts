@@ -52,7 +52,7 @@ function modelReopen(id: string): void {
     current = current.parentId !== undefined ? todoistState.get(current.parentId) : undefined
   }
 }
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     const guard = (call: string, id?: string) => {
       if (unreachable) throw new Error('Failed to fetch')

@@ -16,7 +16,7 @@ const getTasksMock = vi.fn()
 const getCompletedMock = vi.fn()
 const getTaskMock = vi.fn()
 const todoistApiCtor = vi.fn()
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function (...args: unknown[]) {
     todoistApiCtor(...args)
     return {

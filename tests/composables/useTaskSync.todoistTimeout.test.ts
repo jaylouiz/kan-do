@@ -14,7 +14,7 @@ vi.mock('~/store/taskStatistics', () => ({
 // Only the SDK is replaced: TodoistIntegration, its timeout fetch and useTaskSync are the real ones.
 // Like the real SDK, a failed request is rewrapped as a plain Error that keeps only the message.
 const sdkCalls: string[] = []
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function (_token: string, options: { customFetch: (url: string, init?: RequestInit & { timeout?: number }) => Promise<unknown> }) {
     const request = (name: string) => async (id: string) => {
       sdkCalls.push(`${name}:${id}`)

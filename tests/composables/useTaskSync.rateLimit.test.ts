@@ -22,7 +22,7 @@ vi.mock('~/composables/useNotionDataSource', () => ({
 }))
 
 const todoistClosed: string[] = []
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     return { closeTask: async (id: string) => { todoistClosed.push(id); return true } }
   }),

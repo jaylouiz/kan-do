@@ -358,7 +358,7 @@ export default defineNuxtConfig({
       include: [
         'pinia',
         'pinia-plugin-persistedstate',
-        '@doist/todoist-api-typescript',
+        '@todoist/sdk',
         '@tauri-apps/api/app',
         '@tauri-apps/api/core',
         '@tauri-apps/api/event',
