@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { SecretError, toSecretError, useSecrets } from '~/composables/useSecrets'
 import { useKeychainStatus } from '~/composables/useKeychainStatus'
+import { setKandoNext } from '../helpers/kandoNext'
 
 const invokeMock = vi.fn()
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args: unknown[]) => invokeMock(...args) }))
@@ -21,6 +22,27 @@ describe('useSecrets', () => {
     await expect(secrets.get('notion-token')).rejects.toMatchObject({ kind: 'unsupported' })
     await expect(secrets.set('github-updates', 'x')).rejects.toBeInstanceOf(SecretError)
     expect(invokeMock).not.toHaveBeenCalled()
+  })
+
+  describe('a Notion stub scenario in Kan-do Next (#1036)', () => {
+    afterEach(() => setKandoNext(false))
+
+    it('never writes the stub token into the Keychain, so the sandbox token stays', async () => {
+      setKandoNext(true)
+      const secrets = useSecrets()
+      await secrets.set('notion-token', 'notion_test_stub:kando-next')
+      await secrets.set('notion-token', 'notion_test_stub')
+      expect(invokeMock).not.toHaveBeenCalled()
+      invokeMock.mockResolvedValueOnce(undefined)
+      await secrets.set('notion-token', 'ntn_real')
+      expect(invokeMock).toHaveBeenLastCalledWith('secret_set', { entry: 'notion-token', value: 'ntn_real' })
+    })
+
+    it('writes whatever it is given outside Kan-do Next (no stub there)', async () => {
+      invokeMock.mockResolvedValueOnce(undefined)
+      await useSecrets().set('notion-token', 'notion_test_stub')
+      expect(invokeMock).toHaveBeenCalledTimes(1)
+    })
   })
 
   it('wraps the secret commands', async () => {

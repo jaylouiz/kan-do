@@ -10,6 +10,7 @@ The row that would navigate to the page the user is already on is left out (`bui
 @responsibility
 - Toasts (#991): a `ToastLayer` inside the modal content takes the app's toaster while the palette is open
 - Render UCommandPalette inside UModal; Esc closes and focus returns to the card
+- A row with `children` opens them in place (Kan-do Next's scenario confirm, #1036): the back arrow and Backspace return
 - Show the shortcut hints of the commands (`kbds`) and the palette's own keys in the footer
 - The "focus a task with Tab" hint only on the board, the one place a card can have focus
 - One height (#601): the panel is `h-144` (capped by the window) with and without a result, so typing never resizes it; the list scrolls and the empty line shows inside it
@@ -31,7 +32,6 @@ The row that would navigate to the page the user is already on is left out (`bui
         :groups="groups"
         :loading="tasksStore.isLoading"
         :placeholder="t('commandPalette.placeholder')"
-        :back="false"
         :fuse="fuseOptions"
         class="h-144 max-h-[calc(100dvh-6rem)]"
         @update:open="isOpen = $event"

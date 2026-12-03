@@ -653,7 +653,10 @@ export default defineAppConfig({
             item: 'min-h-9 max-md:min-h-11 max-md:items-center px-3 py-2 text-sm before:rounded-lg data-disabled:opacity-100 data-highlighted:not-data-disabled:before:bg-(--fill-on-canvas-hover)',
             itemLabelBase: 'group-data-disabled:text-dimmed',
             itemLeadingIcon: 'group-data-disabled:text-dimmed',
-            itemLabelSuffix: 'text-muted'
+            itemLabelSuffix: 'text-muted',
+            // The back arrow of a nested list (Kan-do Next's scenario confirm, #1036): the phone button floor centres its icon
+            // on 44 px, over the input's first letters; keep the icon at the start like on desktop
+            back: 'p-0 max-md:justify-start'
           }
         }
       ]

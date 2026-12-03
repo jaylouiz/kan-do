@@ -60,16 +60,15 @@
  * NOTION_STUB_ENABLED=true). Tree-shaken out of fully deployed production builds, hook included.
  */
 
-import { LOCALE_STORAGE_KEY } from '~/utils/localeResolution'
-import { dayKey } from '~/utils/recapDay'
-import { buildDemoBoard } from '~/lib/demo-board'
-import { buildDemoDayEndHistory, buildDemoStatisticsHistory, buildDemoWorkSessions } from '~/lib/demo-statistics-history'
 import { seedDesktopStores } from '~/lib/dataStorage'
 import { useSourceConnections } from '~/composables/useSourceConnections'
 import type { IntegrationSourceId } from '~/types/taskSource'
 import { isOverlayWindow } from '~/lib/overlayWindow'
-import { freshIntroHints } from '~/lib/introHints'
-import { carriedFor, localSeedTasks, seedBoardStore, seedTasksStore } from '~/lib/seedBoard'
+import { seedBoardStore, seedTasksStore } from '~/lib/seedBoard'
+import { buildSeedPlan, isSeedMode, type SeedOptions } from '~/lib/seedScenarios'
+
+/** The query options of every mode, removed from the URL before the reload. */
+const OPTION_PARAMS = ['focus', 'hints', 'subtasks', 'alldone', 'daysago', 'nomarker', 'backlog', 'default']
 
 export default defineNuxtPlugin(async (nuxtApp) => {
   if (!__NOTION_STUB_ALLOWED__) return
@@ -85,192 +84,40 @@ export default defineNuxtPlugin(async (nuxtApp) => {
 
   if (!seed) return
 
-  // Dates shared by the seeds below; the Local board itself lives in lib/seedBoard.ts (also Kan-do Next, #953)
-  const now = new Date().toISOString()
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString()
-
-  const seedTasks = localSeedTasks()
-
-  // Day-close review board (#98). "Fertig" moves the Jetzt card back to Offen (and stops its timer if you started one).
-  // "Done today" at h hours ago, but never before this local midnight: shortly after 00:00 `now - 4 h` is yesterday and the
-  // Done column would show only the "Gestern erledigt" note (no cards, no sorting control; #449). The clamp keeps the order
-  // (h=1 newest) and stays at or before `now` from 00:00:40 on.
-  const hoursAgo = (h: number) => {
-    const startOfToday = new Date().setHours(0, 0, 0, 0)
-    return new Date(Math.max(Date.now() - h * 3_600_000, startOfToday + (5 - h) * 10_000)).toISOString()
-  }
-  const dayCloseTasks = [
-    { id: 'dc-done-1', title: 'Angebot an Kunden schicken', status: 3, priority: 2, activity: 'Planung', topic: 'Angebote', topicColorCode: null, timeSpentSeconds: 4500, timeBoxSeconds: 3600, completedAt: hoursAgo(1), custom: {}, createdAt: yesterday, updatedAt: now },
-    { id: 'dc-done-2', title: 'Steuerunterlagen sortieren', status: 3, priority: 3, activity: null, topic: 'Steuern', topicColorCode: null, timeSpentSeconds: 2700, timeBoxSeconds: 3600, completedAt: hoursAgo(2), custom: {}, createdAt: yesterday, updatedAt: now },
-    { id: 'dc-done-3', title: 'Kurze Rückfrage beantwortet (ohne erfasste Zeit)', status: 3, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, completedAt: hoursAgo(3), custom: {}, createdAt: now, updatedAt: now },
-    { id: 'dc-done-4', title: 'Sehr langer Aufgabentitel, der in der Zusammenfassung sauber umbrechen muss, ohne die Zeile zu sprengen oder die Zeit zu verdrängen', status: 3, priority: 3, activity: null, topic: 'Angebote', topicColorCode: null, timeSpentSeconds: 1200, timeBoxSeconds: 1200, completedAt: hoursAgo(4), custom: {}, createdAt: yesterday, updatedAt: now },
-    { id: 'dc-done-old', title: 'Gestern erledigt (darf im Dialog nicht erscheinen)', status: 3, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 900, timeBoxSeconds: null, completedAt: yesterday, custom: {}, createdAt: yesterday, updatedAt: yesterday },
-    { id: 'dc-progress-1', title: 'Präsentation vorbereiten', status: 1, priority: 1, activity: 'Entwicklung', topic: 'Backend', topicColorCode: '#10b981', timeSpentSeconds: 1800, timeBoxSeconds: 3600, custom: {}, createdAt: now, updatedAt: now },
-    { id: 'dc-open-stale', title: 'Steuerberater anrufen', status: 0, priority: 2, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: yesterday, updatedAt: yesterday },
-    { id: 'dc-open-oldest', title: 'Altes Thema endlich klären', status: 0, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: yesterday, updatedAt: yesterday },
-    { id: 'dc-open-fresh', title: 'Neue Idee notieren', status: 0, priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: now, updatedAt: now },
-    { id: 'dc-waiting-stale', title: 'Rückmeldung vom Vermieter', status: 2, priority: 2, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: yesterday, updatedAt: yesterday },
-  ]
-  const dayCloseCarryOver = {
-    'dc-open-stale': carriedFor(5), // past threshold: triage block
-    'dc-open-oldest': carriedFor(9), // dots at cap + triage block
-    'dc-waiting-stale': carriedFor(6), // Wartet: never gets the block
+  // Every mode but the sandbox comes from the shared builder (lib/seedScenarios.ts, also Kan-do Next's scenarios, #1036)
+  const param = (name: string) => url.searchParams.get(name)
+  const hints = param('hints')
+  const options: SeedOptions = {
+    focus: param('focus') === '1',
+    hints: hints === '1' ? 'welcome' : hints === 'steps' ? 'steps' : null,
+    subtasks: param('subtasks') === '1',
+    allDone: param('alldone') === '1',
+    daysAgo: Number(param('daysago')) || undefined,
+    noMarker: param('nomarker') === '1',
+    backlog: param('backlog') === '1',
+    defaultLocal: param('default') === 'local',
   }
 
-  // New-day recap board (#385): tasks done `daysago` days back, not archived; the open work carries over
-  const daysAgo = Math.max(1, Math.floor(Number(url.searchParams.get('daysago'))) || 1)
-  url.searchParams.delete('daysago')
-  const doneAt = (hour: number, minute = 0) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(hour, minute, 0, 0); return d.toISOString() }
-  const newDayTask = (t: { id: string, status: number } & Record<string, unknown>) => ({ priority: 3, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: yesterday, updatedAt: yesterday, ...t })
-  const newDayDone = [
-    newDayTask({ id: 'nd-done-1', title: 'Angebot an Kunden schicken', status: 3, priority: 2, activity: 'Planung', timeSpentSeconds: 4500, timeBoxSeconds: 3600, completedAt: doneAt(11, 15) }),
-    newDayTask({ id: 'nd-done-2', title: 'Kurze Rückfrage beantwortet', status: 3, priority: 3, completedAt: doneAt(13) }),
-    newDayTask({ id: 'nd-done-3', title: 'Steuerunterlagen sortieren', status: 3, timeSpentSeconds: 2700, completedAt: doneAt(14, 30) }),
-    newDayTask({ id: 'nd-done-4', title: 'Sehr langer Aufgabentitel, der sauber umbrechen muss, ohne die Zeile zu sprengen', status: 3, timeSpentSeconds: 1200, completedAt: doneAt(15, 45) }),
-  ]
-  const newDayUndone = [
-    newDayTask({ id: 'nd-open-1', title: 'Konzept ausarbeiten', status: 0, priority: 2, activity: 'Planung', topic: 'Design', topicColorCode: '#6366f1', timeBoxSeconds: 2700 }),
-    newDayTask({ id: 'nd-waiting-1', title: 'Rückmeldung vom Vermieter', status: 2, priority: 2 }),
-  ]
-  const newDayAllDone = [...newDayDone, newDayTask({ id: 'nd-done-5', title: 'Retrospektive nachbereiten', status: 3, activity: 'Planung', timeSpentSeconds: 3600, timeBoxSeconds: 3600, completedAt: doneAt(17, 10) })]
-  const newDayCarryOver = { 'nd-open-1': carriedFor(2), 'nd-waiting-1': carriedFor(3) }
-  // #356: what the new day finds on a full board, and one task that was put aside before
-  const newDayBack = [
-    newDayTask({ id: 'nd-now-1', title: 'Präsentation vorbereiten', status: 1, priority: 1, activity: 'Entwicklung', topic: 'Backend', topicColorCode: '#10b981', timeSpentSeconds: 1800, timeBoxSeconds: 3600 }),
-    newDayTask({ id: 'nd-open-2', title: 'Steuerberater anrufen', status: 0 }),
-    newDayTask({ id: 'nd-held-1', title: 'Regal für den Keller aussuchen', status: 0, notPlanned: true }),
-  ]
-
-  const tasksStoreFor = (source: 'local' | 'notion', list: { id: string, status: number }[] = seedTasks, overrides: Record<string, unknown> = {}) =>
-    seedTasksStore(source, list, overrides)
-  // The store fields without tasks; the mixed seed brings its own, already stamped
-  const tasksStoreBase = seedTasksStore('local', [])
-  const buildBoardStore = (source: 'local' | 'notion', list: { id: string, status: number }[] = seedTasks) => seedBoardStore(source, list)
-
-  const stubNotionConfig = {
-    config: {
-      token: 'notion_test_stub',
-      databaseId: 'db-123',
-      dataSourceId: 'ds-123',
-      propertyMapping: {
-        title: 'Name',
-        status: 'Status',
-        dueDate: null,
-        priority: null,
-        timeBox: 'Timebox',
-        timeSpent: 'Aufwand',
-        timeSpentUnit: 'minutes',
-        customProperties: [],
-      },
-      statusMapping: { today: 'Today', doing: 'Doing', done: 'Done', waiting: 'Waiting' },
-    },
-  }
-
-  // Seeds keep the Fokus overlay off unless asked for (`&focus=1`); the app default is on
-  // (the new-day seeds too since #387: their Jetzt card stays on the board until the user starts the day fresh)
-  if (['local', 'demo', 'dayclose', 'newday', 'newday-all', 'newday-back', 'newday-notice', 'notion', 'mixed', 'notion-sandbox'].includes(seed)) {
-    // `&hints=1` (#800): the intro hints as the welcome setup starts them, the welcome first (#853); `&hints=steps`: the step
-    // hints of a user past the welcome who used Jetzt before; without it a seeded board shows none
-    const hintsParam = url.searchParams.get('hints')
-    const introHints = hintsParam === '1'
-      ? { introHints: freshIntroHints() }
-      : hintsParam === 'steps' ? { introHints: { on: true, quietDay: null, hints: {}, ownJetzt: true } } : {}
-    localStorage.setItem('settings-store', JSON.stringify({ focusEnabled: url.searchParams.get('focus') === '1', ...introHints }))
+  if (isSeedMode(seed)) {
+    for (const name of OPTION_PARAMS) url.searchParams.delete(name)
+    const plan = buildSeedPlan(seed, options)
+    for (const key of plan.remove) localStorage.removeItem(key)
+    for (const [key, value] of Object.entries(plan.set)) localStorage.setItem(key, JSON.stringify(value))
+  } else if (seed === 'notion-sandbox') {
+    // The sandbox seed keeps the seeds' settings (Fokus overlay off unless `&focus=1`, hints on request) and clean trash
+    const sandboxPlan = buildSeedPlan('local', options)
+    for (const key of sandboxPlan.remove) localStorage.removeItem(key)
+    localStorage.setItem('settings-store', JSON.stringify(sandboxPlan.set['settings-store']))
     url.searchParams.delete('focus')
     url.searchParams.delete('hints')
-  }
-
-  // A seeded board starts with an empty trash (#422), so the dock shows no trash icon until a task is deleted
-  if (['local', 'demo', 'dayclose', 'newday', 'newday-all', 'newday-back', 'newday-notice', 'notion', 'mixed', 'notion-sandbox'].includes(seed)) {
-    localStorage.removeItem('trash-store')
-    // ... and no topic colours or symbols left over from a previous seed (#431)
-    localStorage.removeItem('topic-styles')
-  }
-
-  if (seed === 'local') {
-    localStorage.setItem('board-store', JSON.stringify(buildBoardStore('local')))
-    // `&subtasks=1` (#940): checklists on three cards: two of five done (Offen, with a topic), one of three (Jetzt),
-    // four of twelve (Wartet, no topic; the tab body scrolls)
-    const withSubtasks = url.searchParams.get('subtasks') === '1'
-    url.searchParams.delete('subtasks')
-    const rows = (prefix: string, titles: string[], done: number) => titles.map((title, index) => ({ id: `${prefix}-${index + 1}`, title, done: index < done }))
-    const seedSubtasks: Record<string, { id: string, title: string, done: boolean }[]> = {
-      'seed-open-1': rows('seed-sub-a', ['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben', 'Feedback von Jana einholen', 'Überarbeiten'], 2),
-      'seed-progress-1': rows('seed-sub-b', ['Änderungen durchlesen', 'Offene Fragen notieren', 'Kommentar abschicken'], 1),
-      'seed-waiting-1': rows('seed-sub-c', ['Angebote einholen', 'Budget abstimmen', 'Termin mit Jana finden', 'Raum buchen', 'Agenda schreiben', 'Einladung verschicken',
-        'Folien vorbereiten', 'Technik testen', 'Catering bestellen', 'Teilnehmerliste prüfen', 'Protokoll anlegen', 'Nachfassen'], 4),
-    }
-    const localTasks = withSubtasks ? seedTasks.map(task => (seedSubtasks[task.id] ? { ...task, subtasks: seedSubtasks[task.id] } : task)) : seedTasks
-    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('local', localTasks)))
-  } else if (seed === 'demo') {
-    // `&backlog=1` adds sample tasks under "Alle Aufgaben" ("Alle", README screenshots); they are not on today's board
-    const backlog = url.searchParams.get('backlog') === '1'
-    url.searchParams.delete('backlog')
-    const demo = buildDemoBoard(new Date(), undefined, { backlog })
-    localStorage.setItem('board-store', JSON.stringify(buildBoardStore('local', demo.tasks.filter(task => !task.notPlanned))))
-    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('local', demo.tasks, { carryOverByTaskId: demo.carryOverByTaskId })))
-    localStorage.setItem('topic-styles', JSON.stringify({ styles: demo.topicStyles }))
-    // The statistics backfill skips demo tasks (the onboarding button must not fill permanent statistics), so the dev seed writes its records itself
-    // plus eight weeks of history, so the Statistik page shows a verdict and trends (#469)
-    localStorage.setItem('taskStatistics', JSON.stringify({ completionRecords: [...buildDemoStatisticsHistory(), ...demo.completionRecords], dayEndInFlight: buildDemoDayEndHistory(), workSessions: buildDemoWorkSessions() }))
-  } else if (seed === 'dayclose') {
-    // `&alldone=1`: nothing left open (the trophy headline, the shorter consequence line)
-    const allDone = url.searchParams.get('alldone') === '1'
-    url.searchParams.delete('alldone')
-    const list = allDone ? dayCloseTasks.filter(task => task.status === 3) : dayCloseTasks
-    localStorage.setItem('board-store', JSON.stringify(buildBoardStore('local', list)))
-    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('local', list, { carryOverByTaskId: allDone ? {} : dayCloseCarryOver })))
-  } else if (seed === 'newday' || seed === 'newday-all' || seed === 'newday-back' || seed === 'newday-notice') {
-    const list = seed === 'newday-all'
-      ? newDayAllDone
-      : seed === 'newday'
-        ? [...newDayDone, ...newDayUndone]
-        : [...(seed === 'newday-notice' ? [] : newDayDone), ...newDayBack, ...newDayUndone]
-    const lastShown = new Date(); lastShown.setDate(lastShown.getDate() - daysAgo - 1)
-    // The day was last started fresh on the day of the marker: today is a day the user has not planned yet (#387)
-    localStorage.setItem('board-store', JSON.stringify(buildBoardStore('local', list.filter(task => !('notPlanned' in task)))))
-    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('local', list, { carryOverByTaskId: seed === 'newday-all' ? {} : newDayCarryOver })))
-    // `&nomarker=1`: no `lastNewDay` at all, the stored state of a version before the fresh start (the update from v0.16.0)
-    const noMarker = url.searchParams.get('nomarker') === '1'
-    url.searchParams.delete('nomarker')
-    localStorage.setItem('day-recap-store', JSON.stringify({ lastShownDay: dayKey(lastShown), ...(noMarker ? {} : { lastNewDay: dayKey(lastShown) }) }))
-  } else if (seed === 'notion') {
-    localStorage.setItem('board-store', JSON.stringify(buildBoardStore('notion')))
-    localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('notion')))
-    localStorage.setItem('notionConfig', JSON.stringify(stubNotionConfig))
-  } else if (seed === 'mixed') {
-    // Local + Notion side by side (#326): the Notion tasks are the stub's pages (tests/fixtures/notion/tasks.json),
-    // so the Notion fetch keeps them; the Local tasks must survive that fetch.
-    const mixedTasks = [
-      ...[
-        { id: 'page-1', title: 'Fokusaufgabe vorbereiten', status: 0 },
-        { id: 'page-2', title: 'Review Team Updates', status: 1 },
-        { id: 'page-3', title: 'Blocker klären', status: 2 },
-        { id: 'page-4', title: 'Retrospektive nachbereiten', status: 3 },
-      ].map((t) => ({ priority: 2, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: now, updatedAt: now, ...t, source: 'notion', externalId: t.id })),
-      ...[
-        { id: 'local-open-1', title: 'Lokal: Einkauf planen', status: 0 },
-        { id: 'local-waiting-1', title: 'Lokal: Antwort abwarten', status: 2 },
-        { id: 'local-done-1', title: 'Lokal: Wäsche erledigt', status: 3 },
-      ].map((t) => ({ priority: 2, activity: null, topic: null, topicColorCode: null, timeSpentSeconds: 0, timeBoxSeconds: null, custom: {}, createdAt: now, updatedAt: now, ...t, source: 'local', externalId: null })),
-    ]
-    const defaultSource = url.searchParams.get('default') === 'local' ? 'local' : 'notion'
-    url.searchParams.delete('default')
-    localStorage.setItem('board-store', JSON.stringify({
-      ...buildBoardStore('notion', mixedTasks),
-      boardConfig: { sources: { connected: ['notion'], default: defaultSource } },
-    }))
-    localStorage.setItem('tasks-store', JSON.stringify({ ...tasksStoreBase, tasks: mixedTasks, carryOverByTaskId: {} }))
-    localStorage.setItem('notionConfig', JSON.stringify(stubNotionConfig))
-  } else if (seed === 'notion-sandbox') {
     // The config (with the sandbox token) comes from the dev server, so it never appears in a URL or command
     const label = url.searchParams.get('label') ?? 'default'
     void fetch(`/api/dev/notion-sandbox-config?label=${encodeURIComponent(label)}`)
       .then(async (response) => {
         const body = await response.json()
         if (!response.ok) throw new Error(body?.data?.message ?? `HTTP ${response.status}`)
-        localStorage.setItem('board-store', JSON.stringify(buildBoardStore('notion', [])))
-        localStorage.setItem('tasks-store', JSON.stringify(tasksStoreFor('notion', [], { carryOverByTaskId: {} })))
+        localStorage.setItem('board-store', JSON.stringify(seedBoardStore('notion', [])))
+        localStorage.setItem('tasks-store', JSON.stringify(seedTasksStore('notion', [], { carryOverByTaskId: {} })))
         localStorage.setItem('notionConfig', JSON.stringify({ config: body }))
         url.searchParams.delete('seed')
         url.searchParams.delete('label')
@@ -280,16 +127,6 @@ export default defineNuxtPlugin(async (nuxtApp) => {
         window.alert(`Notion sandbox seed failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     return
-  } else if (seed === 'clear') {
-    localStorage.removeItem('board-store')
-    localStorage.removeItem('tasks-store')
-    localStorage.removeItem('notionConfig')
-    localStorage.removeItem('settings-store')
-    localStorage.removeItem('linearConfig')
-    localStorage.removeItem('day-recap-store')
-    localStorage.removeItem('trash-store')
-    localStorage.removeItem('topic-styles')
-    localStorage.removeItem(LOCALE_STORAGE_KEY)
   } else {
     // Unknown seed mode — skip reload to avoid infinite loop
     return

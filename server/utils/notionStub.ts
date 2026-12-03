@@ -2,6 +2,20 @@ import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { RecordingVariant } from './notionRecording'
 import {
+  clone,
+  initialStubPages,
+  isStubToken,
+  mergeStubPage,
+  newStubPage,
+  queryPageSlice,
+  stubDataSourceObject,
+  stubFailureError,
+  stubNativeStatus,
+  stubPageCount,
+  type StubDatabase,
+  type StubPage,
+} from '~/lib/notionStubCore'
+import {
   RECORDED_FAILURES,
   recordedDataSource,
   recordedDatabases,
@@ -18,15 +32,9 @@ const FIXTURE_ROOT = join(process.cwd(), 'tests', 'fixtures', 'notion')
 
 const fixtureCache = new Map<string, unknown>()
 
-/** Sentinel API token that activates the Notion stub in dev/preview */
-export const NOTION_STUB_API_KEY = 'notion_test_stub'
-
-/**
- * True for the sentinel token and its session variants (`notion_test_stub:<session>`).
- * The session suffix only scopes the in-memory page state (see below).
- */
-const isStubToken = (token?: string): boolean =>
-  token === NOTION_STUB_API_KEY || (token?.startsWith(`${NOTION_STUB_API_KEY}:`) ?? false)
+// The platform-free half (token flags, page shapes, paging, writes) is shared with Kan-do Next's in-app stub (#1036)
+export { NOTION_STUB_API_KEY, stubNativeStatus, stubFailureStatus, stubCreateFailureStatus, stubFailureError } from '~/lib/notionStubCore'
+export type { StubPage } from '~/lib/notionStubCore'
 
 /**
  * Returns true when the Notion stub should be used instead of the real API.
@@ -44,13 +52,6 @@ export const isNotionStubEnabled = (token?: string): boolean => {
   return tokenStubAllowed && isStubToken(token)
 }
 
-/**
- * True for a stub token carrying `status=native` (`notion_test_stub:status=native:<session>`):
- * the stub then behaves like a database whose `Status` property is Notion's native Status type
- * (#312) instead of a `select`.
- */
-export const stubNativeStatus = (token?: string | null): boolean =>
-  !!token && isStubToken(token) && /(?:^|:)status=native(?::|$)/.test(token)
 
 /**
  * The recording a stub token replays (#995): `notion_test_stub:data=recorded:<session>` serves real Notion responses
@@ -71,7 +72,6 @@ const loadFixture = (name: string): unknown => {
   return fixtureCache.get(name)!
 }
 
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
 /** The databases the setup flow lists: `databases.json`, or the recorded database for a `data=recorded` token. */
 export const getStubbedDatabases = <T>(token?: string | null): T => {
@@ -140,19 +140,9 @@ export const getStubbedDataSource = <T = StubDataSource>(id: string, token?: str
     if (source.id !== id) throw stubFailureError(404)
     return source as unknown as T
   }
-  const databases = getStubbedDatabases<Array<{ id: string; dataSources: Array<{ id: string; name: string | null; databaseId?: string }> }>>()
-  for (const database of databases) {
-    const source = database.dataSources.find((candidate) => candidate.id === id)
-    if (!source) continue
-    return {
-      object: 'data_source',
-      id: source.id,
-      title: [{ plain_text: source.name ?? '' }],
-      parent: { type: 'database_id', database_id: source.databaseId ?? database.id },
-      properties: getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined),
-    } as T
-  }
-  throw stubFailureError(404)
+  const source = stubDataSourceObject(getStubbedDatabases<StubDatabase[]>(), id, getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined))
+  if (!source) throw stubFailureError(404)
+  return source as T
 }
 
 // ---------------------------------------------------------------------------
@@ -165,47 +155,10 @@ export const getStubbedDataSource = <T = StubDataSource>(id: string, token?: str
 // helpers use a unique `notion_test_stub:<session>` token per test, so parallel
 // specs never share state. The first access for a token starts from the fixture.
 
-export interface StubPage {
-  id: string
-  object?: string
-  properties: Record<string, unknown>
-  [key: string]: unknown
-}
-
 /** Upper bound on remembered sessions; the oldest is dropped beyond it. */
 const MAX_STUB_SESSIONS = 200
 
 const stubSessions = new Map<string, Map<string, StubPage>>()
-
-/** Upper bound for the `pages=<n>` flag, so a typo cannot allocate an endless session. */
-const MAX_STUB_PAGES = 2000
-
-/** The total page count a stub token asks for (`notion_test_stub:pages=250:<session>`), or null. */
-const stubPageCount = (token?: string): number | null => {
-  if (!token || !isStubToken(token)) return null
-  const match = /(?:^|:)pages=(\d+)(?::|$)/.exec(token)
-  return match ? Math.min(Number(match[1]), MAX_STUB_PAGES) : null
-}
-
-/** Synthetic Today task `stub-filler-NNN` that pads a session past the fixture pages. */
-const fillerPage = (index: number): StubPage => {
-  const number = String(index).padStart(3, '0')
-  return {
-    object: 'page',
-    id: `stub-filler-${number}`,
-    properties: {
-      Name: { title: [{ plain_text: `Füllaufgabe ${number}` }] },
-      Status: { select: { name: 'Today', color: 'blue' } },
-    },
-  }
-}
-
-/** Rewrites a page's `Status` from the fixture's select shape to Notion's native Status shape. */
-const toNativeStatus = (page: StubPage): void => {
-  const current = page.properties['Status'] as { select?: { name?: string; color?: string } | null } | undefined
-  if (!current || !('select' in current)) return
-  page.properties['Status'] = { type: 'status', status: current.select ?? null }
-}
 
 /** A filler page in a recorded session: a recorded page's keys, every property empty but the title and Status Today. */
 const recordedFillerPage = (variant: RecordingVariant, index: number): StubPage => {
@@ -221,15 +174,15 @@ const sessionFor = (token?: string): Map<string, StubPage> => {
   let session = stubSessions.get(key)
   if (!session) {
     const variant = stubRecordedVariant(token)
-    const pages = variant ? (recordedPages(variant) as StubPage[]) : getStubbedTasks<StubPage[]>()
-    session = new Map(pages.map((page) => [page.id, page]))
-    const total = stubPageCount(token) ?? 0
-    for (let index = 1; session.size < total; index++) {
-      const page = variant ? recordedFillerPage(variant, index) : fillerPage(index)
-      session.set(page.id, page)
-    }
-    if (!variant && stubNativeStatus(token)) {
-      for (const page of session.values()) toNativeStatus(page)
+    if (variant) {
+      session = new Map((recordedPages(variant) as StubPage[]).map((page) => [page.id, page]))
+      const total = stubPageCount(token) ?? 0
+      for (let index = 1; session.size < total; index++) {
+        const page = recordedFillerPage(variant, index)
+        session.set(page.id, page)
+      }
+    } else {
+      session = new Map(initialStubPages(token, getStubbedTasks<StubPage[]>()).map((page) => [page.id, page]))
     }
     stubSessions.set(key, session)
     if (stubSessions.size > MAX_STUB_SESSIONS) {
@@ -273,10 +226,6 @@ export const unarchiveStubPage = (token: string | undefined, pageId: string): bo
   return true
 }
 
-/** Notion's maximum (and default) `page_size` for a data-source query. */
-const STUB_MAX_PAGE_SIZE = 100
-const STUB_CURSOR_PREFIX = 'stub-cursor:'
-
 /**
  * One page of a data-source query, shaped like Notion's response: `page_size` (default and
  * maximum 100) rows from the offset in `startCursor`, plus `has_more` / `next_cursor`.
@@ -288,24 +237,10 @@ export const queryStubPages = (
   options: { pageSize?: number; startCursor?: string } = {},
 ): { results: StubPage[]; has_more: boolean; next_cursor: string | null; [key: string]: unknown } => {
   const variant = stubRecordedVariant(token)
-  const pageSize = Math.min(Math.max(Math.trunc(options.pageSize ?? STUB_MAX_PAGE_SIZE) || STUB_MAX_PAGE_SIZE, 1), STUB_MAX_PAGE_SIZE)
-  const pages = getStubPages(token)
-
-  let offset = 0
-  if (options.startCursor !== undefined) {
-    const raw = options.startCursor.startsWith(STUB_CURSOR_PREFIX) ? options.startCursor.slice(STUB_CURSOR_PREFIX.length) : ''
-    offset = /^\d+$/.test(raw) ? Number(raw) : -1
-    if (offset < 0 || offset > pages.length) throw stubFailureError(400)
-  }
-
-  const end = offset + pageSize
-  const hasMore = end < pages.length
   return {
     // A recorded session answers in the recorded envelope (`type`, `page_or_data_source`, `request_id`)
     ...(variant ? recordedQueryEnvelope(variant) : {}),
-    results: pages.slice(offset, end),
-    has_more: hasMore,
-    next_cursor: hasMore ? `${STUB_CURSOR_PREFIX}${end}` : null,
+    ...queryPageSlice(getStubPages(token), options),
   }
 }
 
@@ -314,25 +249,6 @@ export const getStubPage = (token: string | undefined, pageId: string): StubPage
   const page = sessionFor(token).get(pageId)
   assertRecordedPage(token, page, pageId)
   return clone(page ?? { object: 'page', id: pageId, properties: {} })
-}
-
-/**
- * Notion answers a written `title` / `rich_text` with `plain_text` on each part; the stub stores the write
- * shape, so a later read (a refresh) would see an empty title. Adds the `plain_text` Notion would return.
- */
-const withPlainText = (properties: Record<string, unknown>): Record<string, unknown> => {
-  const next = clone(properties)
-  for (const value of Object.values(next)) {
-    if (typeof value !== 'object' || value === null) continue
-    for (const key of ['title', 'rich_text'] as const) {
-      const parts = (value as Record<string, unknown>)[key]
-      if (!Array.isArray(parts)) continue
-      for (const part of parts as Array<{ text?: { content?: string }; plain_text?: string }>) {
-        if (part.plain_text === undefined && typeof part.text?.content === 'string') part.plain_text = part.text.content
-      }
-    }
-  }
-  return next
 }
 
 /** Merges written properties (Notion write shape) into the stored page and returns it. */
@@ -347,7 +263,7 @@ export const updateStubPage = (
   const variant = stubRecordedVariant(token)
   const next: StubPage = variant
     ? { ...current, last_edited_time: new Date().toISOString(), properties: { ...current.properties, ...recordedReadShape(variant, properties) } }
-    : { ...current, properties: { ...current.properties, ...withPlainText(properties) } }
+    : mergeStubPage(current, pageId, properties)
   session.set(pageId, next)
   return clone(next)
 }
@@ -363,13 +279,7 @@ export const createStubPage = (
     sessionFor(token).set(recorded.id, recorded)
     return clone(recorded)
   }
-  const page: StubPage = {
-    object: 'page',
-    id: `stub-page-${crypto.randomUUID()}`,
-    created_time: new Date().toISOString(),
-    last_edited_time: new Date().toISOString(),
-    properties: withPlainText(properties),
-  }
+  const page = newStubPage(`stub-page-${crypto.randomUUID()}`, properties)
   sessionFor(token).set(page.id, page)
   return clone(page)
 }
@@ -381,35 +291,6 @@ export const createStubPage = (
 // A stub token carrying `fail=<status>` (e.g. `notion_test_stub:fail=401:<session>`)
 // makes every Notion route answer as if Notion had returned that status, through
 // the same `handleNotionError` mapping real errors take.
-
-const FAILURE_CODES: Record<number, string> = {
-  400: 'validation_error',
-  401: 'unauthorized',
-  403: 'restricted_resource',
-  404: 'object_not_found',
-  409: 'conflict_error',
-  429: 'rate_limited',
-  500: 'internal_server_error',
-  502: 'bad_gateway',
-  503: 'service_unavailable',
-}
-
-/** The status a stub token asks to fail with, or null for a normal stub token. */
-export const stubFailureStatus = (token?: string | null): number | null => {
-  if (!token || !isStubToken(token)) return null
-  const match = /(?:^|:)fail=(\d{3})(?::|$)/.exec(token)
-  return match ? Number(match[1]) : null
-}
-
-/**
- * The status a stub token asks only `create-task` to fail with (`notion_test_stub:create-fail=400:<session>`),
- * or null. Reads and updates stay healthy, so a board loads and syncs while a create is refused (#321).
- */
-export const stubCreateFailureStatus = (token?: string | null): number | null => {
-  if (!token || !isStubToken(token)) return null
-  const match = /(?:^|:)create-fail=(\d{3})(?::|$)/.exec(token)
-  return match ? Number(match[1]) : null
-}
 
 /** Named latency presets of the stub (#982): `typical` is what real Notion answers in (0.3-0.5 s per call), `slow` a bad day. */
 export const STUB_LATENCY_PRESETS = { fast: 0, typical: 400, slow: 2500 } as const
@@ -433,14 +314,6 @@ export const stubLatencyMs = (token?: string | null): number => {
   const match = /(?:^|:)latency=([a-z0-9]+)(?::|$)/.exec(token)
   return parseLatency(match?.[1]) ?? parseLatency(process.env.NOTION_STUB_LATENCY) ?? 0
 }
-
-/** An error shaped like the client's `APIResponseError` for the given status. */
-export const stubFailureError = (status: number, message?: string, code?: string): Error =>
-  Object.assign(new Error(message ?? `Simulated Notion failure (${status})`), {
-    name: 'APIResponseError',
-    status,
-    code: code ?? FAILURE_CODES[status] ?? 'internal_server_error',
-  })
 
 /** A recorded Notion error (status, code, message) as the client's `APIResponseError`. */
 const recordedFailureError = (variant: RecordingVariant, name: Parameters<typeof recordedError>[1], subject?: string): Error => {

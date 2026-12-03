@@ -6,6 +6,7 @@
  * - Normalises Rust errors (`{ kind }`) into `SecretError`; token values never appear in messages
  * - GitHub entries can be set, removed and queried for status, never read back
  */
+import { isStubToken } from '~/lib/notionStubCore'
 import { useKeychainStatus } from '~/composables/useKeychainStatus'
 import {
   GITHUB_SECRET_ENTRIES,
@@ -79,6 +80,9 @@ export function useSecrets() {
   }
 
   async function set(entry: SecretEntryName, value: string): Promise<void> {
+    // Kan-do Next (#1036): a Notion scenario's stub token lives in memory only; it never replaces the token in the
+    // Keychain (e.g. the Notion sandbox's), so saving the Notion settings during a stub scenario writes nothing
+    if (__KANDO_NEXT__ && entry === 'notion-token' && isStubToken(value)) return
     await invokeSecret<undefined>('secret_set', { entry, value })
     // A Keychain call that succeeded proves the entry is reachable again (#245 L3).
     if (isReadable(entry)) useKeychainStatus().clearUnavailable(entry)

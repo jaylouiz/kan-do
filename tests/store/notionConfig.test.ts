@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useNotionConfigStore } from '~/store/notionConfig'
 import type { NotionConfig } from '~/types/notion'
+import { setKandoNext } from '../helpers/kandoNext'
+import { activeStubToken, startNotionStub } from '~/lib/kandoNextNotionStub'
 
 // Mock useStatisticsBackfill before importing the store
 const runConfigChangeBackfillMock = vi.fn().mockResolvedValue(undefined)
@@ -131,6 +133,36 @@ describe('useNotionConfigStore', () => {
       store.setConfig(makeConfig())
       expect(await store.clearConfig()).toBe(true)
       expect(store.config).toBeNull()
+    })
+
+    it('in Kan-do Next ends a Notion stub scenario without touching the Keychain (#1036)', async () => {
+      setKandoNext(true)
+      try {
+        secretsMock.available = true
+        startNotionStub('notion_test_stub:kando-next')
+        const store = useNotionConfigStore()
+        store.setConfig(makeConfig({ token: 'notion_test_stub:kando-next' }))
+        expect(await store.clearConfig()).toBe(true)
+        expect(store.config).toBeNull()
+        expect(secretsMock.remove).not.toHaveBeenCalled()
+        expect(activeStubToken()).toBeNull()
+      } finally {
+        setKandoNext(false)
+        localStorage.clear()
+      }
+    })
+
+    it('in Kan-do Next still deletes a real token from the Keychain', async () => {
+      setKandoNext(true)
+      try {
+        secretsMock.available = true
+        const store = useNotionConfigStore()
+        store.setConfig(makeConfig({ token: 'ntn_real' }))
+        expect(await store.clearConfig()).toBe(true)
+        expect(secretsMock.remove).toHaveBeenCalledWith('notion-token')
+      } finally {
+        setKandoNext(false)
+      }
     })
 
     it('on desktop awaits the Keychain delete before clearing the config (#223 M2)', async () => {

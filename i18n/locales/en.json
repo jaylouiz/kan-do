@@ -2037,6 +2037,66 @@
   },
   "kandoNext": {
     "reloadFailed": "The test data couldn't be reloaded. Try again.",
-    "reloadBlocked": "The test data can't be reloaded right now. Check Settings → Data & storage."
+    "reloadBlocked": "The test data can't be reloaded right now. Check Settings → Data & storage.",
+    "scenarioFailed": "The scenario couldn't be loaded. Try again.",
+    "scenarioBlocked": "The scenario can't be loaded right now. Check Settings → Data & storage.",
+    "scenarios": {
+      "group": "Load scenario",
+      "confirm": "Load",
+      "confirmDescription": "Replaces all data in this app",
+      "local": {
+        "label": "Local board",
+        "description": "Six tasks across all four columns"
+      },
+      "localSubtasks": {
+        "label": "Local board with subtasks",
+        "description": "Three cards with checklists"
+      },
+      "dayClose": {
+        "label": "Day close",
+        "description": "Done today, plus cards left over"
+      },
+      "dayCloseAllDone": {
+        "label": "Day close, all done",
+        "description": "Nothing left open"
+      },
+      "newDay": {
+        "label": "New day",
+        "description": "Done yesterday, the daily recap opens"
+      },
+      "newDayBack": {
+        "label": "New day with a full board",
+        "description": "Daily recap, a card in Now and a task not planned"
+      },
+      "newDayNotice": {
+        "label": "New day, notice only",
+        "description": "No daily recap, the new-day notice is on the board"
+      },
+      "demo": {
+        "label": "Demo board",
+        "description": "A landscaping business with topics, statistics and history"
+      },
+      "notion": {
+        "label": "Notion (stub)",
+        "description": "A Notion board without a token, nothing leaves the app"
+      },
+      "mixed": {
+        "label": "Local and Notion (stub)",
+        "description": "Local and Notion tasks side by side"
+      }
+    },
+    "notes": {
+      "title": "New in this build",
+      "description": "Build {build} from {date}",
+      "descriptionNoDate": "Build {build}",
+      "noInfo": "This build has no notes.",
+      "fresh": "New since last time",
+      "earlier": "Also in this build",
+      "empty": "No changes compared with main.",
+      "close": "Close",
+      "toast": "Build {build}: one new change | Build {build}: {count} new changes",
+      "open": "New in this build"
+    },
+    "group": "Kan-do Next"
   }
 }

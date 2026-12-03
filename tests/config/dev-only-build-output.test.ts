@@ -32,7 +32,12 @@ const MARKERS: { marker: string; source: string }[] = [
   { marker: 'newday-notice', source: 'plugins/e2e-seed.client.ts' }, // a seed mode name
   { marker: 'dayclose', source: 'plugins/e2e-seed.client.ts' }, // a seed mode name
   { marker: 'notion-sandbox', source: 'plugins/e2e-seed.client.ts' }, // the seed mode that reads real Notion credentials
-  { marker: 'notion_test_stub', source: 'server/utils/notionStub.ts' }, // the stub's sentinel token (also in TokenStep.vue)
+  { marker: 'notion_test_stub', source: 'lib/notionStubCore.ts' }, // the stub's sentinel token (also in TokenStep.vue)
+  // Kan-do Next's test tools (#1036, #1037): the palette groups, the in-app Notion stub and the build notes ship only in
+  // the Next build (`__KANDO_NEXT__`; the scenario group also under `nuxt dev`)
+  { marker: 'kando-next-scenarios', source: 'plugins/kando-next-tools.client.ts' }, // the scenario palette group
+  { marker: 'kando-next-notion-stub', source: 'lib/kandoNextNotionStub.ts' }, // the in-app stub's state key
+  { marker: 'kando-next-seen-prs', source: 'lib/kandoNextNotes.ts' }, // the build notes' seen state
 ]
 
 function files(dir: string): string[] {
