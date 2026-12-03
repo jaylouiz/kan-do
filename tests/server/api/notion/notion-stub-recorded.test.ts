@@ -126,6 +126,21 @@ describe.each(RECORDING_VARIANTS)('recorded %s database: the stub answers record
     expect(other.message).toContain('Could not find page with ID: not-a-page.')
   })
 
+  it('a write, archive or unarchive of a page the stub does not hold is the recorded 404 and stores nothing', () => {
+    const token = tokenFor(variant)
+    const before = queryStubPages(token).results.map((page) => page.id)
+    const notFound = recording(variant, 'error-page-not-found').response.body
+    for (const act of [
+      () => updateStubPage(token, 'gone-page', { Aufwand: { number: 5 } }),
+      () => archiveStubPage(token, 'gone-page'),
+      () => unarchiveStubPage(token, 'gone-page'),
+    ]) {
+      expect(errorOf(act)).toMatchObject({ status: 404, code: notFound.code, message: expect.stringContaining('Could not find page with ID: gone-page.') })
+    }
+    expect(queryStubPages(token).results.map((page) => page.id)).toEqual(before)
+    expect(() => getStubPage(token, 'gone-page')).toThrow(/Could not find page/)
+  })
+
   it('fail=401 answers with the recorded unauthorized code and message; an unrecorded status stays synthetic', () => {
     const exchange = recording(variant, 'error-unauthorized')
     expect(stubTokenFailureError(tokenFor(variant), 401)).toMatchObject({

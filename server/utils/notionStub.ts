@@ -249,10 +249,17 @@ const trashed = (token: string | undefined, page: StubPage, archived: boolean): 
     ? { ...page, archived, in_trash: archived, last_edited_time: new Date().toISOString() }
     : { ...page, archived }
 
-/** Archives a page like Notion's trash: a data-source query no longer returns it, a retrieve still does. */
+/** A recorded session answers a page it does not hold like Notion: the recorded 404 (#995). */
+const assertRecordedPage = (token: string | undefined, page: StubPage | undefined, pageId: string): void => {
+  const variant = stubRecordedVariant(token)
+  if (!page && variant) throw recordedFailureError(variant, 'error-page-not-found', pageId)
+}
+
+/** Archives a page like Notion's trash: a data-source query no longer returns it, a retrieve still does. A recorded session 404s an unknown page. */
 export const archiveStubPage = (token: string | undefined, pageId: string): void => {
   const session = sessionFor(token)
   const current = session.get(pageId)
+  assertRecordedPage(token, current, pageId)
   if (current) session.set(pageId, trashed(token, current, true))
 }
 
@@ -260,6 +267,7 @@ export const archiveStubPage = (token: string | undefined, pageId: string): void
 export const unarchiveStubPage = (token: string | undefined, pageId: string): boolean => {
   const session = sessionFor(token)
   const current = session.get(pageId)
+  assertRecordedPage(token, current, pageId)
   if (!current) return false
   session.set(pageId, trashed(token, current, false))
   return true
@@ -304,8 +312,7 @@ export const queryStubPages = (
 /** One stub page; an unknown id yields an empty page rather than an error, in a recorded session Notion's 404. */
 export const getStubPage = (token: string | undefined, pageId: string): StubPage => {
   const page = sessionFor(token).get(pageId)
-  const variant = stubRecordedVariant(token)
-  if (!page && variant) throw recordedFailureError(variant, 'error-page-not-found', pageId)
+  assertRecordedPage(token, page, pageId)
   return clone(page ?? { object: 'page', id: pageId, properties: {} })
 }
 
@@ -335,6 +342,7 @@ export const updateStubPage = (
   properties: Record<string, unknown>,
 ): StubPage => {
   const session = sessionFor(token)
+  assertRecordedPage(token, session.get(pageId), pageId)
   const current = session.get(pageId) ?? { object: 'page', id: pageId, properties: {} }
   const variant = stubRecordedVariant(token)
   const next: StubPage = variant
