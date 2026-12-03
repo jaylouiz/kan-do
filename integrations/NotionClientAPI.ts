@@ -71,6 +71,10 @@ const isArchiveBody = (body: unknown): boolean =>
 const isUnarchiveBody = (body: unknown): boolean =>
   typeof body === 'object' && body !== null && (body as { archived?: unknown }).archived === false;
 
+/** Kan-do Next only (#1036): the Notion stub's token (`notion_test_stub[:…]`, `lib/notionStubCore.ts`). */
+const isNextStubToken = (token: string): boolean =>
+  __KANDO_NEXT__ && (token === 'notion_test_stub' || token.startsWith('notion_test_stub:'));
+
 type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 
 interface RequestOptions {
@@ -136,7 +140,12 @@ export class NotionClientAPI {
         console.log(`[NotionClientAPI] ${method} ${endpoint} | apiVersion: ${apiVersion}`);
       }
 
-      if (useTauriMode) {
+      if (__KANDO_NEXT__ && useTauriMode && isNextStubToken(this.token)) {
+        // Kan-do Next (#1036): a Notion scenario's stub token is answered in the app; nothing goes to api.notion.com.
+        // A literal at build time, so every other build drops this branch and the stub module.
+        const { stubResponse } = await import('~/lib/kandoNextNotionStub');
+        response = stubResponse(this.token, method, endpoint, body);
+      } else if (useTauriMode) {
         // Tauri: Use Tauri HTTP plugin to bypass CORS
         // Dynamically import the plugin to avoid build errors in non-Tauri environments
         let tauriFetch: typeof fetch;

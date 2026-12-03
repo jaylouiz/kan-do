@@ -26,6 +26,12 @@ declare const __COPY_EDITOR__: boolean;
 declare const __KANDO_NEXT__: boolean;
 
 /**
+ * What a Kan-do Next build contains (#1037, `lib/kandoNextNotes.ts`): the sprint PRs `npm run next:install` wrote into its
+ * build info. `null` in every other build and in a Next build made without the file; Vitest defines it `null`.
+ */
+declare const __KANDO_NEXT_BUILD__: import('~/lib/kandoNextNotes').NextBuildInfo | null;
+
+/**
  * The /ui manifest rows (`buildManifest()`, scripts/ui-manifest.mjs), computed by nuxt.config.ts when the dev-only pages
  * ship (#65, lib/devPages.ts) and `[]` otherwise (#117: the manifest is derived, never committed).
  */

@@ -142,6 +142,14 @@ test.describe('Command palette', () => {
     await expect(palette(page).getByRole('option', { name: 'Heute öffnen' })).toHaveCount(0)
   })
 
+  test('a production build has none of the Kan-do Next tools: no scenarios, no build notes (#1036, #1037)', async ({ page }) => {
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page).getByRole('group', { name: 'Aktionen' })).toBeVisible()
+    await expect(palette(page).getByRole('group', { name: 'Szenario laden' })).toHaveCount(0)
+    await expect(palette(page).getByRole('group', { name: 'Kan-do Next' })).toHaveCount(0)
+    await expect(palette(page).getByRole('option', { name: /Lokales Board|Neu in diesem Build/ })).toHaveCount(0)
+  })
+
   test('Statistik öffnen goes to the statistics page', async ({ page }) => {
     await page.keyboard.press('ControlOrMeta+k')
     // keys typed before the search input has focus are lost and the list stays unfiltered (flaked 1 in 10 on main too, #345)
