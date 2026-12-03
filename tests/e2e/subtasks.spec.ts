@@ -359,6 +359,16 @@ test.describe('at 390px', () => {
     await expect(undo).toBeVisible()
     await settleAnimations(page)
     await expect(drawer.getByText('Teilaufgabe gelöscht')).toBeInViewport({ ratio: 1 })
+    // A downward drag on the toast does not drag the drawer (vaul): the drawer stays open
+    const box = (await drawer.getByText('Teilaufgabe gelöscht').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    for (let step = 1; step <= 10; step++) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + step * 30)
+    await page.mouse.up()
+    await settleAnimations(page)
+    await expect(drawer).toBeVisible()
+    await expect(page).toHaveURL(/\/tasks\/seed-open-1/)
+
     await undo.tap()
     await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben'])
     await expect(drawer).toBeVisible()

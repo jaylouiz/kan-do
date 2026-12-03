@@ -11,6 +11,8 @@ describe('ToastLayer', () => {
     const w = mount(ToastLayer, { attachTo: document.body })
     expect(toastTarget.value).toBe(w.element)
     expect(w.classes()).toContain('contents')
+    // A drag on a toast must not drag a vaul drawer around it
+    expect(w.attributes('data-vaul-no-drag')).toBeDefined()
     w.unmount()
   })
 

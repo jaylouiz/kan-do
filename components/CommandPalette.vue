@@ -25,6 +25,8 @@ The row that would navigate to the page the user is already on is left out (`bui
     @after:leave="restoreFocus"
   >
     <template #content>
+      <!-- Toasts render inside the open palette (#991); first, so the palette stays the last child of the content's divide-y -->
+      <ToastLayer :open="isOpen" />
       <UCommandPalette
         :groups="groups"
         :loading="tasksStore.isLoading"
@@ -63,8 +65,6 @@ The row that would navigate to the page the user is already on is left out (`bui
           </div>
         </template>
       </UCommandPalette>
-      <!-- Toasts render inside the open palette (#991) -->
-      <ToastLayer :open="isOpen" />
     </template>
   </UModal>
 </template>
@@ -91,7 +91,9 @@ const { isOpen, groups, hasCard, restoreFocus } = useCommandPalette()
 const modalUi = {
   // A click on the scrim in the desktop bar row must dismiss it, not start a window drag (#432, lib/windowDrag.ts)
   overlay: 'window-drag-exempt',
-  content: 'sm:top-20 sm:translate-y-0 sm:max-w-xl overflow-hidden',
+  // From sm up it hangs 80 px below the top (`bottom-auto` ends the centring of the modal theme); no translate, so a toast
+  // inside it stays placed against the window (#991, app.config.ts modal)
+  content: 'sm:top-20 sm:bottom-auto sm:max-w-xl overflow-hidden',
 }
 // Replaces Nuxt UI's defaults wholesale, so repeat them (strict threshold keeps "erledigt" off the Wartet row).
 const fuseOptions = {
