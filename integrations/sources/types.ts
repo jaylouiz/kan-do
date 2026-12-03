@@ -53,6 +53,12 @@ export interface FetchedTasks {
    * the next list lacks it too. Absent or false: one read, a task the list lacks is gone.
    */
   readInParts?: boolean
+  /**
+   * The list's completed sub tasks may be incomplete (#952: Todoist's best-effort read of today's completed items
+   * failed, the open ones arrived). `mergeTasks` then drops no sub task row the list lacks: it may only be completed at
+   * the source. Absent or false: the list holds every sub task the source lists.
+   */
+  doneSubtasksPartial?: boolean
 }
 
 /** What `create` may need to know about the board (#528). */

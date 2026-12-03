@@ -7,6 +7,7 @@ const todoist = {
   createTask: vi.fn(),
   getActiveBoardTasks: vi.fn(),
   fetchActiveBoardTasks: vi.fn(),
+  fetchActiveBoardList: vi.fn(),
   completeTask: vi.fn(),
   reopenTask: vi.fn(),
   deleteTask: vi.fn(),
@@ -339,6 +340,13 @@ describe('TodoistSource', () => {
   })
 
   const todoistTask = (overrides: Partial<Task> = {}) => task({ source: 'todoist', externalId: 'td-1', ...overrides })
+
+  it('fetchActiveList (#952) passes on whether the completed sub tasks may be incomplete; nothing is partial otherwise', async () => {
+    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [todoistTask()], doneSubtasksPartial: true })
+    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [todoistTask()], partialNotPlanned: [], doneSubtasksPartial: true })
+    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [], doneSubtasksPartial: false })
+    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [], partialNotPlanned: [], doneSubtasksPartial: false })
+  })
 
   it('restore (#422) creates a new Todoist task: new externalId, the app id stays', async () => {
     todoist.createTask.mockResolvedValue(todoistTask({ id: 'td-9', externalId: 'td-9' }))

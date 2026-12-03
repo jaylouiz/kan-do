@@ -189,6 +189,8 @@ describe('hydration writes nothing (#273)', () => {
         [local],
         [{ ...local, subtasks: rows }],
         [{ id: 'p', source: 'todoist', externalId: 'p', title: 'P', status: 0, priority: 2, subtasks: rows, pendingSync: { since: 1, attempts: 0, lastError: null, subtasksHeld: [] } }],
+        // #952: a marker with the request id of a create whose answer was lost
+        [{ id: 'p', source: 'todoist', externalId: 'p', title: 'P', status: 0, priority: 2, subtasks: rows, pendingSync: { since: 1, attempts: 1, lastError: 'x', subtasksHeld: [], subtaskRequests: { s1: 'sub_1_a' } } }],
       ]) {
         const backend = await desktopPinia({ 'board-store': board, 'tasks-store': { tasks, pendingDeletes: {} } })
         const created = await instantiateAll()

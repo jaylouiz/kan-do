@@ -98,6 +98,97 @@ describe('mergeTasks with sub tasks (#940)', () => {
     expect(store.task('l')!.subtasks).toEqual([row('a'), row('b', true)])
   })
 
+  describe('a list whose completed sub tasks may be incomplete (#952: Todoist\'s completed-today read failed)', () => {
+    it('no row goes: an open row the list lacks stays open with its own id, a ticked one stays ticked', () => {
+      store.setTasks([makeTask('p', 'todoist', { subtasks: held })])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', false, 'c3', 'Neu')) })], { fetchStartedAt: T0, doneSubtasksPartial: true })
+      expect(store.task('p')!.subtasks).toEqual([row('s1', false, 'c1'), row('s2', true, 'c2'), row('s3', false, 'c3', 'Neu')])
+    })
+
+    it('the next full list ticks a row completed at the source under the same row id', () => {
+      store.setTasks([makeTask('p', 'todoist', { subtasks: held })])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c2', 'Schritt s2'), row('x', false, 'c3', 'Schritt s3')) })], { fetchStartedAt: T0, doneSubtasksPartial: true })
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c1', 'Schritt s1'), row('x', true, 'c2', 'Schritt s2'), row('x', false, 'c3', 'Schritt s3')) })], { fetchStartedAt: T0 })
+      expect(store.task('p')!.subtasks).toEqual([row('s1', true, 'c1'), row('s2', true, 'c2'), row('s3', false, 'c3')])
+    })
+
+    it('a task with no list in the fetch keeps every row', () => {
+      store.setTasks([makeTask('p', 'todoist', { subtasks: [row('s1', false, 'c1')] })])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist')], { fetchStartedAt: T0, doneSubtasksPartial: true })
+      expect(store.task('p')!.subtasks).toEqual([row('s1', false, 'c1')])
+    })
+  })
+
+  describe('a reopen made at a source that closes the sub tasks with the task (#952)', () => {
+    const doneTask = () => makeTask('p', 'todoist', { status: TaskStatus.Done, subtasks: held })
+
+    it('the rows show as fetched (closed children ticked); a row the list lacks stays, ticked; nothing is marked', () => {
+      store.setTasks([doneTask()])
+      // Todoist lists `c1` closed (today), `c3` not at all (closed before today), `c2` not at all (ticked)
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c1', 'Schritt s1')) })], { fetchStartedAt: T0, closesSubtasksWithTask: true })
+      const merged = store.task('p')!
+      expect(merged.status).toBe(TaskStatus.Open)
+      expect(merged.subtasks).toEqual([row('s1', true, 'c1'), row('s2', true, 'c2'), row('s3', true, 'c3')])
+      expect(merged.pendingSync).toBeUndefined()
+    })
+
+    it('without the flag an open row the list lacks goes, as before', () => {
+      store.setTasks([doneTask()])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', true, 'c1', 'Schritt s1')) })], { fetchStartedAt: T0 })
+      expect(store.task('p')!.subtasks?.map((entry) => entry.id)).toEqual(['s1', 's2'])
+    })
+
+    it('a task the source still holds done keeps its list as it is', () => {
+      store.setTasks([doneTask()])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { status: TaskStatus.Done, subtasks: listed(row('x', true, 'c1')) })], { fetchStartedAt: T0, closesSubtasksWithTask: true })
+      expect(store.task('p')!.subtasks).toEqual(held)
+    })
+
+    it('an open task: an open row the list lacks goes, as before', () => {
+      store.setTasks([makeTask('p', 'todoist', { subtasks: held })])
+      store.mergeTasks('todoist', [makeTask('p', 'todoist', { subtasks: listed(row('x', false, 'c1', 'Schritt s1')) })], { fetchStartedAt: T0, closesSubtasksWithTask: true })
+      expect(store.task('p')!.subtasks?.map((entry) => entry.id)).toEqual(['s1', 's2'])
+    })
+  })
+
+  describe('the request id of a sub task create (#952)', () => {
+    it('is made once per row and kept on the marker until the create resolved', () => {
+      store.setTasks([makeTask('p', 'todoist')])
+      store.holdSubtasks('p')
+      const first = store.subtaskRequestId('p', 'a')
+      expect(first).toMatch(/^sub_/)
+      expect(store.subtaskRequestId('p', 'a')).toBe(first)
+      const other = store.subtaskRequestId('p', 'b')
+      expect(other).not.toBe(first)
+      expect(store.task('p')!.pendingSync?.subtaskRequests).toEqual({ a: first, b: other })
+
+      store.task('p')!.subtasks = [row('a'), row('b')]
+      store.noteSubtaskWrite('p', { kind: 'add', row: row('a'), order: 1 }, { externalId: 'c1' })
+      expect(store.task('p')!.pendingSync?.subtaskRequests).toEqual({ b: other })
+      store.noteSubtaskWrite('p', { kind: 'add', row: row('b'), order: 2 }, { externalId: 'c2' })
+      expect(store.task('p')!.pendingSync?.subtaskRequests).toBeUndefined()
+      // A later create of the same row is a new attempt
+      expect(store.subtaskRequestId('p', 'a')).not.toBe(first)
+    })
+
+    it('goes with the marker', () => {
+      store.setTasks([makeTask('p', 'todoist')])
+      const revision = store.holdSubtasks('p')
+      store.subtaskRequestId('p', 'a')
+      store.clearPendingSync('p', revision)
+      expect(store.task('p')!.pendingSync).toBeUndefined()
+      store.holdSubtasks('p')
+      expect(store.task('p')!.pendingSync?.subtaskRequests).toBeUndefined()
+    })
+
+    it('a task without a marker or an unknown task gets an id that is not stored', () => {
+      store.setTasks([makeTask('p', 'todoist')])
+      expect(store.subtaskRequestId('p', 'a')).toMatch(/^sub_/)
+      expect(store.task('p')!.pendingSync).toBeUndefined()
+      expect(store.subtaskRequestId('nope', 'a')).toMatch(/^sub_/)
+    })
+  })
+
   describe('the marker\'s record', () => {
     it('holdSubtasks notes the rows the source holds once; a later call keeps the first record', () => {
       store.setTasks([makeTask('p', 'todoist', { subtasks: [...held, row('typed')] })])
