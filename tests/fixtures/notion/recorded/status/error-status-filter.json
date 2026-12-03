@@ -1,0 +1,28 @@
+{
+  "name": "error-status-filter",
+  "variant": "status",
+  "notionVersion": "2025-09-03",
+  "request": {
+    "method": "post",
+    "path": "data_sources/00000000-0000-4000-8000-000000000001/query",
+    "body": {
+      "page_size": 5,
+      "filter": {
+        "property": "Status",
+        "select": {
+          "equals": "Today"
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "object": "error",
+      "status": 400,
+      "code": "validation_error",
+      "message": "The property type in the database does not match the property type of the filter provided: database property status does not match filter select",
+      "request_id": "00000000-0000-4000-8000-000000000000"
+    }
+  }
+}

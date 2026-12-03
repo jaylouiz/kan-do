@@ -1,0 +1,328 @@
+{
+  "name": "query-page-2",
+  "variant": "status",
+  "notionVersion": "2025-09-03",
+  "request": {
+    "method": "post",
+    "path": "data_sources/00000000-0000-4000-8000-000000000001/query",
+    "body": {
+      "page_size": 5,
+      "sorts": [
+        {
+          "property": "Name",
+          "direction": "ascending"
+        }
+      ],
+      "start_cursor": "s:00000000-0000-4000-8000-000000000026:00000000-0000-4000-8000-000000000027"
+    }
+  },
+  "response": {
+    "status": 200,
+    "body": {
+      "object": "list",
+      "results": [
+        {
+          "object": "page",
+          "id": "00000000-0000-4000-8000-000000000027",
+          "created_time": "2026-01-01T00:00:00.000Z",
+          "last_edited_time": "2026-01-01T00:00:00.000Z",
+          "created_by": {
+            "object": "user",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "last_edited_by": {
+            "object": "user",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "cover": null,
+          "icon": null,
+          "parent": {
+            "type": "data_source_id",
+            "data_source_id": "00000000-0000-4000-8000-000000000001",
+            "database_id": "00000000-0000-4000-8000-000000000019"
+          },
+          "in_trash": false,
+          "is_archived": false,
+          "is_locked": false,
+          "properties": {
+            "Thema": {
+              "id": "IaO~",
+              "type": "select",
+              "select": {
+                "id": "00000000-0000-4000-8000-000000000003",
+                "name": "Kunde A",
+                "color": "purple"
+              }
+            },
+            "Timebox": {
+              "id": "LNyK",
+              "type": "number",
+              "number": null
+            },
+            "Aktivität": {
+              "id": "TWUR",
+              "type": "multi_select",
+              "multi_select": []
+            },
+            "Status": {
+              "id": "X%3BGR",
+              "type": "status",
+              "status": {
+                "id": "00000000-0000-4000-8000-000000000009",
+                "name": "Waiting",
+                "color": "orange"
+              }
+            },
+            "Aufwand": {
+              "id": "%5C%3EWS",
+              "type": "number",
+              "number": null
+            },
+            "Erledigt am": {
+              "id": "%5EBg%5B",
+              "type": "date",
+              "date": null
+            },
+            "Priorität": {
+              "id": "tO%3EV",
+              "type": "select",
+              "select": null
+            },
+            "Ungeplant": {
+              "id": "xy%3Ee",
+              "type": "checkbox",
+              "checkbox": false
+            },
+            "Name": {
+              "id": "title",
+              "type": "title",
+              "title": [
+                {
+                  "type": "text",
+                  "text": {
+                    "content": "Rückmeldung von Legal abwarten",
+                    "link": null
+                  },
+                  "annotations": {
+                    "bold": false,
+                    "italic": false,
+                    "strikethrough": false,
+                    "underline": false,
+                    "code": false,
+                    "color": "default"
+                  },
+                  "plain_text": "Rückmeldung von Legal abwarten",
+                  "href": null
+                }
+              ]
+            }
+          },
+          "url": "https://www.notion.so/00000000000040008000000000000027",
+          "public_url": null,
+          "archived": false
+        },
+        {
+          "object": "page",
+          "id": "00000000-0000-4000-8000-000000000028",
+          "created_time": "2026-01-01T00:00:00.000Z",
+          "last_edited_time": "2026-01-01T00:00:00.000Z",
+          "created_by": {
+            "object": "user",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "last_edited_by": {
+            "object": "user",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "cover": null,
+          "icon": null,
+          "parent": {
+            "type": "data_source_id",
+            "data_source_id": "00000000-0000-4000-8000-000000000001",
+            "database_id": "00000000-0000-4000-8000-000000000019"
+          },
+          "in_trash": false,
+          "is_archived": false,
+          "is_locked": false,
+          "properties": {
+            "Thema": {
+              "id": "IaO~",
+              "type": "select",
+              "select": null
+            },
+            "Timebox": {
+              "id": "LNyK",
+              "type": "number",
+              "number": null
+            },
+            "Aktivität": {
+              "id": "TWUR",
+              "type": "multi_select",
+              "multi_select": []
+            },
+            "Status": {
+              "id": "X%3BGR",
+              "type": "status",
+              "status": {
+                "id": "00000000-0000-4000-8000-000000000010",
+                "name": "Done",
+                "color": "green"
+              }
+            },
+            "Aufwand": {
+              "id": "%5C%3EWS",
+              "type": "number",
+              "number": 25
+            },
+            "Erledigt am": {
+              "id": "%5EBg%5B",
+              "type": "date",
+              "date": {
+                "start": "2026-12-03",
+                "end": null,
+                "time_zone": null
+              }
+            },
+            "Priorität": {
+              "id": "tO%3EV",
+              "type": "select",
+              "select": null
+            },
+            "Ungeplant": {
+              "id": "xy%3Ee",
+              "type": "checkbox",
+              "checkbox": false
+            },
+            "Name": {
+              "id": "title",
+              "type": "title",
+              "title": [
+                {
+                  "type": "text",
+                  "text": {
+                    "content": "Wochenplanung",
+                    "link": null
+                  },
+                  "annotations": {
+                    "bold": false,
+                    "italic": false,
+                    "strikethrough": false,
+                    "underline": false,
+                    "code": false,
+                    "color": "default"
+                  },
+                  "plain_text": "Wochenplanung",
+                  "href": null
+                }
+              ]
+            }
+          },
+          "url": "https://www.notion.so/00000000000040008000000000000028",
+          "public_url": null,
+          "archived": false
+        },
+        {
+          "object": "page",
+          "id": "00000000-0000-4000-8000-000000000029",
+          "created_time": "2026-01-01T00:00:00.000Z",
+          "last_edited_time": "2026-01-01T00:00:00.000Z",
+          "created_by": {
+            "object": "user",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "last_edited_by": {
+            "object": "user",
+            "id": "00000000-0000-4000-8000-000000000002"
+          },
+          "cover": null,
+          "icon": null,
+          "parent": {
+            "type": "data_source_id",
+            "data_source_id": "00000000-0000-4000-8000-000000000001",
+            "database_id": "00000000-0000-4000-8000-000000000019"
+          },
+          "in_trash": false,
+          "is_archived": false,
+          "is_locked": false,
+          "properties": {
+            "Thema": {
+              "id": "IaO~",
+              "type": "select",
+              "select": null
+            },
+            "Timebox": {
+              "id": "LNyK",
+              "type": "number",
+              "number": null
+            },
+            "Aktivität": {
+              "id": "TWUR",
+              "type": "multi_select",
+              "multi_select": []
+            },
+            "Status": {
+              "id": "X%3BGR",
+              "type": "status",
+              "status": {
+                "id": "00000000-0000-4000-8000-000000000009",
+                "name": "Waiting",
+                "color": "orange"
+              }
+            },
+            "Aufwand": {
+              "id": "%5C%3EWS",
+              "type": "number",
+              "number": null
+            },
+            "Erledigt am": {
+              "id": "%5EBg%5B",
+              "type": "date",
+              "date": null
+            },
+            "Priorität": {
+              "id": "tO%3EV",
+              "type": "select",
+              "select": null
+            },
+            "Ungeplant": {
+              "id": "xy%3Ee",
+              "type": "checkbox",
+              "checkbox": true
+            },
+            "Name": {
+              "id": "title",
+              "type": "title",
+              "title": [
+                {
+                  "type": "text",
+                  "text": {
+                    "content": "Zugang zum Staging-Server",
+                    "link": null
+                  },
+                  "annotations": {
+                    "bold": false,
+                    "italic": false,
+                    "strikethrough": false,
+                    "underline": false,
+                    "code": false,
+                    "color": "default"
+                  },
+                  "plain_text": "Zugang zum Staging-Server",
+                  "href": null
+                }
+              ]
+            }
+          },
+          "url": "https://www.notion.so/00000000000040008000000000000029",
+          "public_url": null,
+          "archived": false
+        }
+      ],
+      "next_cursor": null,
+      "has_more": false,
+      "type": "page_or_data_source",
+      "page_or_data_source": {},
+      "request_id": "00000000-0000-4000-8000-000000000000"
+    }
+  }
+}

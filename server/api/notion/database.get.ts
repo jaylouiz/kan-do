@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
   const id = query.id as string;
 
   if (isNotionStubEnabled(token)) {
-    const databases = getStubbedDatabases<Array<{ id: string; title: string; dataSources?: Array<{ id: string; name: string | null }> }>>();
+    const databases = getStubbedDatabases<Array<{ id: string; title: string; dataSources?: Array<{ id: string; name: string | null }> }>>(token);
     if (id) {
       const database = databases.find((db) => db.id === id);
       if (!database) {

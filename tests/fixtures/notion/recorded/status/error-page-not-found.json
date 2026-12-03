@@ -1,0 +1,22 @@
+{
+  "name": "error-page-not-found",
+  "variant": "status",
+  "notionVersion": "2025-09-03",
+  "request": {
+    "method": "get",
+    "path": "pages/00000000-0000-4000-8000-000000000031"
+  },
+  "response": {
+    "status": 404,
+    "body": {
+      "object": "error",
+      "status": 404,
+      "code": "object_not_found",
+      "message": "Could not find page with ID: 00000000-0000-4000-8000-000000000031. Make sure the relevant pages and databases are shared with your integration \"kan-do Dev Sandbox\".",
+      "additional_data": {
+        "integration_id": "00000000-0000-4000-8000-000000000002"
+      },
+      "request_id": "00000000-0000-4000-8000-000000000000"
+    }
+  }
+}

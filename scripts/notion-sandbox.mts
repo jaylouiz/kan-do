@@ -7,12 +7,13 @@
  *   node scripts/notion-sandbox.mts reset [--scenario board] [--label default] [--status-type select]
  *   node scripts/notion-sandbox.mts seed <scenario> [--label default]
  *   node scripts/notion-sandbox.mts inspect [--label default]
- *   node scripts/notion-sandbox.mts record [--label default] [--out tests/fixtures/notion/recorded]
+ *   node scripts/notion-sandbox.mts record [--save] [--variant select|status] [--out tests/fixtures/notion/recorded]
  *   node scripts/notion-sandbox.mts teardown [--label default | --all]
  *
  * Scenarios: board (default), empty, edge, many, archive-ready.
+ * `record` (#995) writes scrubbed real responses for the stub's recorded mode from its own databases
+ * (`recorded-select`, `recorded-status`): only variants with a missing file, or all with `--save` (scripts/notion-recording.mts).
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
@@ -27,6 +28,9 @@ import {
   notionSandboxSchema,
 } from '../server/utils/notionSandbox.ts'
 import type { SandboxDatabase, SandboxStatusType } from '../server/utils/notionSandbox.ts'
+import { RECORDING_VARIANTS } from '../server/utils/notionRecording.ts'
+import type { RecordingVariant } from '../server/utils/notionRecording.ts'
+import { recordVariant, runRecord, sdkRequest, withVariantDatabase } from './notion-recording.mts'
 
 const NOTION_VERSION = '2025-09-03'
 const WRITE_CONCURRENCY = 3
@@ -214,6 +218,8 @@ async function main(): Promise<void> {
       'status-type': { type: 'string', default: 'select' },
       out: { type: 'string', default: join('tests', 'fixtures', 'notion', 'recorded') },
       all: { type: 'boolean', default: false },
+      save: { type: 'boolean', default: false },
+      variant: { type: 'string' },
     },
   })
   const [command, arg] = positionals
@@ -251,15 +257,30 @@ async function main(): Promise<void> {
       break
     }
     case 'record': {
-      const db = await requireDb()
-      mkdirSync(values.out, { recursive: true })
-      const files = {
-        'database.json': await notion.databases.retrieve({ database_id: db.databaseId }),
-        'data-source.json': await notion.dataSources.retrieve({ data_source_id: db.dataSourceId }),
-        'query.json': await notion.dataSources.query({ data_source_id: db.dataSourceId, page_size: 100 }),
+      const variant = values.variant
+      if (variant !== undefined && !RECORDING_VARIANTS.includes(variant as RecordingVariant)) {
+        throw new Error(`--variant must be one of ${RECORDING_VARIANTS.join(', ')}`)
       }
-      for (const [name, body] of Object.entries(files)) writeFileSync(join(values.out, name), `${JSON.stringify(body, null, 2)}\n`)
-      print({ ...db, written: Object.keys(files).map((name) => join(values.out, name)) })
+      const invalid = sandboxClient('invalid-recording-token')
+      const result = await runRecord({
+        outDir: values.out,
+        mode: values.save ? 'save' : 'reuse',
+        variants: variant ? [variant as RecordingVariant] : RECORDING_VARIANTS,
+        record: (target) => {
+          const recordLabel = `recorded-${target}`
+          return withVariantDatabase(
+            async () => {
+              await teardownSandbox(notion, creds.parentPageId, recordLabel)
+              const db = await createSandboxDatabase(notion, creds.parentPageId, recordLabel, target)
+              await seedSandbox(notion, db, 'board')
+              return { dataSourceId: db.dataSourceId, request: sdkRequest(notion), unauthorizedRequest: sdkRequest(invalid) }
+            },
+            () => teardownSandbox(notion, creds.parentPageId, recordLabel),
+            (session) => recordVariant(target, session),
+          )
+        },
+      })
+      print({ ...result, out: values.out })
       break
     }
     case 'teardown': {
