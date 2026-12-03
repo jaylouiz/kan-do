@@ -1,6 +1,6 @@
 ---
 name: todoist-sandbox
-description: Check kan-do's Todoist writes against the real Todoist API without touching real data - seed and reset projects in a separate test account, inspect what kan-do wrote, and run the live probe (tick a sub task while the parent is done, a repeated create with the same X-Request-Id, the sub task run-through). Use when a Todoist-touching change needs real API answers beyond the mocked SDK in unit tests.
+description: Check kan-do's Todoist writes against the real Todoist API without touching real data - seed and reset projects in a separate test account, inspect what kan-do wrote, and run the live probe (tick a sub task while the parent is done, a repeated create with the same X-Request-Id, the sub task run-through, a repeated Sync item_add with the same uuid). Use when a Todoist-touching change needs real API answers beyond the mocked SDK in unit tests.
 ---
 
 # Todoist sandbox

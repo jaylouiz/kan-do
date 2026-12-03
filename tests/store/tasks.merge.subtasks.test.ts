@@ -190,6 +190,26 @@ describe('mergeTasks with sub tasks (#940)', () => {
       expect(store.task('p')!.pendingSync?.subtaskRequests).toBeUndefined()
     })
 
+    it('a refused create drops only its own id, so the next attempt of that row is a new one (#1028)', () => {
+      store.setTasks([makeTask('p', 'todoist')])
+      store.holdSubtasks('p')
+      const first = store.subtaskRequestId('p', 'a')
+      const other = store.subtaskRequestId('p', 'b')
+      store.dropSubtaskRequest('p', 'a')
+      expect(store.task('p')!.pendingSync?.subtaskRequests).toEqual({ b: other })
+      expect(store.subtaskRequestId('p', 'a')).not.toBe(first)
+      store.dropSubtaskRequest('p', 'a')
+      store.dropSubtaskRequest('p', 'b')
+      expect(store.task('p')!.pendingSync?.subtaskRequests).toBeUndefined()
+      // Repeated, unknown row, unknown task, task without a marker: nothing happens
+      store.dropSubtaskRequest('p', 'b')
+      store.dropSubtaskRequest('p', 'zz')
+      store.dropSubtaskRequest('nope', 'a')
+      store.setTasks([makeTask('q', 'todoist')])
+      store.dropSubtaskRequest('q', 'a')
+      expect(store.task('q')!.pendingSync).toBeUndefined()
+    })
+
     it('a task without a marker or an unknown task gets an id that is not stored', () => {
       store.setTasks([makeTask('p', 'todoist')])
       expect(store.subtaskRequestId('p', 'a')).toMatch(/^sub_/)

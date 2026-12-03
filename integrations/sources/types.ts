@@ -230,8 +230,10 @@ export interface TaskSourceAdapter {
    *
    * `addSubtask` creates `row` (open, with its title) under `parent` at the 1-based position `order` and resolves to the
    * id the source gave it. `requestId` is sent as the request id: one per create attempt, the same for a retry of that
-   * attempt (a repeat after an unknown outcome is the same request to a source that honours it), a new one for a later
-   * create of the same row. Never `row.id`.
+   * attempt, a new one for a later create of the same row. Never `row.id`. The source must run one id once and answer a
+   * repeat after an unknown outcome with the item it created first (Todoist: the Sync command's `uuid`, #1028). A
+   * create the source answered without creating anything rejects with `createRefused: true`: `useTaskSync` then drops
+   * the id, so the next push is a new attempt.
    */
   addSubtask?(parent: Task, row: Subtask, order: number, requestId: string): Promise<string>
 

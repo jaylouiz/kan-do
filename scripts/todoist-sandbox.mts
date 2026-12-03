@@ -7,7 +7,7 @@
  *   node scripts/todoist-sandbox.mts reset [--scenario board] [--label default]
  *   node scripts/todoist-sandbox.mts seed <scenario> [--label default]
  *   node scripts/todoist-sandbox.mts inspect [--label default]
- *   node scripts/todoist-sandbox.mts probe          # the three live checks of #991, request shapes and answers
+ *   node scripts/todoist-sandbox.mts probe          # the live checks of #991 and #1028, request shapes and answers
  *   node scripts/todoist-sandbox.mts teardown [--label default | --all]
  *
  * The token lives only in the macOS Keychain (item `kan-do-todoist-sandbox`, account = the test account's email) and is
@@ -195,7 +195,7 @@ async function deleteProjects(client: Client, projects: Project[]): Promise<void
 }
 
 // ---------------------------------------------------------------------------
-// Probe: the three live checks of #991
+// Probe: the live checks of #991 (1-3) and #1028 (4)
 // ---------------------------------------------------------------------------
 
 export interface ProbeStep { check: string; request: string; requestKeys: string; status: number; responseShape: string }
@@ -238,6 +238,17 @@ export async function probe(client: Client, projectId: string): Promise<{ steps:
   await send('3 sub task run-through', 'POST', `/tasks/${run}/reopen`)
   await send('3 sub task run-through', 'POST', `/tasks/${sub}/close`) // a close of the deleted child
   notes.push('check 3: see the status column; the last row is a close of the deleted sub task (what a push after a delete meets)')
+
+  // 4. A repeated Sync API item_add with the same uuid and temp_id (#1028): how kan-do creates a sub task, so a retry after
+  // a lost answer is the same command. Todoist runs a uuid once and answers the repeat with the first create's id
+  const syncParent = idOf(await send('4 repeated item_add, same uuid', 'POST', '/tasks', { content: 'probe sync parent', project_id: projectId }))
+  const uuid = randomUUID()
+  const command = { commands: [{ type: 'item_add', uuid, temp_id: uuid, args: { content: 'probe sync uuid', parent_id: syncParent, child_order: 1 } }] }
+  const mapped = (answer: Answer) => ((answer.body as { temp_id_mapping?: Record<string, string> } | null)?.temp_id_mapping ?? {})[uuid]
+  const once = await send('4 repeated item_add, same uuid', 'POST', '/sync', command)
+  const again = await send('4 repeated item_add, same uuid', 'POST', '/sync', command)
+  const children = (await listAll<Task>(client, `/tasks?parent_id=${syncParent}`)).filter(t => t.content === 'probe sync uuid').length
+  notes.push(`check 4: answers ${once.status} and ${again.status}; same id mapped: ${mapped(once) !== undefined && mapped(once) === mapped(again)}; children with that content under the parent: ${children} (1 = Todoist ran the command once)`)
   return { steps, notes }
 }
 

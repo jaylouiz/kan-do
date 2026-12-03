@@ -590,11 +590,18 @@ export const useTaskSync = () => {
           tasksStore.noteSubtaskWrite(taskId, write);
         } else if (write.kind === 'add') {
           // One request id per create attempt, kept on the marker until the create resolved (#952), so a retry after a lost
-          // answer is the same request, also after a restart. Never the row's own id: a later create of the same row (undo
-          // after a pushed delete, the 404 path, a restore) is a new attempt, and a source that honours request ids would
-          // answer it with the item it created first
+          // answer is the same request, also after a restart: the source runs it once and answers the repeat with the item
+          // it created first (Todoist: the id is the Sync command's `uuid`, #1028). Never the row's own id: a later create
+          // of the same row (undo after a pushed delete, the 404 path, a restore) is a new attempt. A create the source
+          // refused made nothing (`createRefused`): its id goes too, so the next push does not repeat a refused request
           const requestId = tasksStore.subtaskRequestId(taskId, write.row.id);
-          const externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
+          let externalId: string;
+          try {
+            externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
+          } catch (error) {
+            if ((error as { createRefused?: unknown } | null)?.createRefused === true) tasksStore.dropSubtaskRequest(taskId, write.row.id);
+            throw error;
+          }
           tasksStore.noteSubtaskWrite(taskId, write, { externalId });
         } else {
           for (const [index, externalId] of write.externalIds.entries()) {
