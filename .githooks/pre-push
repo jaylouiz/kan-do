@@ -32,4 +32,4 @@ npm run typecheck
 npm run design:detect
 # base `next` implies origin/next exists (scripts/sprint-base.mjs)
 npx vitest run --changed origin/next --passWithNoTests
-exec npx vitest run tests/config
+exec npx vitest run tests/config tests/scripts/e2e-gate.test.ts

@@ -110,7 +110,7 @@ verify_root() {
     # `--changed origin/next` runs the tests that import a changed file (base `next` implies the ref exists, sprint-base.mjs);
     # the config and ratchet tests read files, not imports, so `--changed` misses them (#973: PR #964 went red in CI).
     run unit-tests npx vitest run --changed "origin/$base" --passWithNoTests
-    run config-tests npx vitest run tests/config
+    run config-tests npx vitest run tests/config tests/scripts/e2e-gate.test.ts
   else
     run unit-tests npx vitest run
   fi
