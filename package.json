@@ -1,6 +1,7 @@
 {
   "name": "kan-do",
   "private": true,
+  "type": "module",
   "version": "0.24.0",
   "description": "The focused today board — local, Todoist or Notion",
   "author": "Julius Wüstefeld",
@@ -10,6 +11,9 @@
     "url": "git+https://github.com/jaylouiz/kan-do.git"
   },
   "packageManager": "npm@11.19.0",
+  "engines": {
+    "node": "^24"
+  },
   "scripts": {
     "build": "nuxt build",
     "build:cloudflare": "node scripts/workers-preview.mjs build",
@@ -66,7 +70,7 @@
     "@nuxt/eslint": "^1.17.0",
     "@nuxt/schema": "^4.7.1",
     "@playwright/test": "^1.65.2",
-    "@types/node": "^25.9.12",
+    "@types/node": "^24.19.4",
     "@types/supertest": "^7.2.0",
     "@typescript-eslint/parser": "^8.74.0",
     "@vitejs/plugin-vue": "^6.1.1",
@@ -97,10 +101,10 @@
     "@nuxt/icon": "^2.6.4",
     "@nuxt/ui": "^4.13.1",
     "@nuxtjs/i18n": "10.8.0",
-    "@tauri-apps/api": "~2.12.4",
-    "@tauri-apps/plugin-dialog": "~2.8.3",
-    "@tauri-apps/plugin-http": "~2.8.3",
-    "@tauri-apps/plugin-opener": "~2.7.2",
+    "@tauri-apps/api": "~2.13.0",
+    "@tauri-apps/plugin-dialog": "~2.9.0",
+    "@tauri-apps/plugin-http": "~2.10.0",
+    "@tauri-apps/plugin-opener": "~2.7.3",
     "@todoist/sdk": "^24.2.1",
     "@vueuse/core": "^14.4.0",
     "dompurify": "^3.5.1",

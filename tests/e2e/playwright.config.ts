@@ -14,7 +14,7 @@ console.log(`[Playwright] Base URL: ${baseURL}`)
 console.log(`[Playwright] External server mode: ${useExternalServer}`)
 
 export default defineConfig({
-  testDir: __dirname,
+  testDir: import.meta.dirname,
   // Warms the cold dev server so the first specs do not time out on the lazy client compile (#219)
   globalSetup: './global-setup.ts',
   timeout: 30_000,
@@ -46,7 +46,7 @@ export default defineConfig({
   },
   webServer: useExternalServer ? undefined : {
     // Builds a Nitro node-server into .e2e-build/<port> and serves it (scripts/e2e-server.mjs, #541); the timeout covers a cold build.
-    command: `node ${JSON.stringify(resolve(__dirname, '../../scripts/e2e-server.mjs'))}`,
+    command: `node ${JSON.stringify(resolve(import.meta.dirname, '../../scripts/e2e-server.mjs'))}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     // Without this Playwright SIGKILLs the process group and the script's cleanup never runs (.e2e-build/<port> would pile up)
