@@ -192,7 +192,7 @@ One answer per state, on every control, whoever built it.
 | Pressable | the hand cursor |
 | Hover | the fill one step darker (a ghost control gains the fill); a text control darkens its text or rule |
 | Press | the control gives 3 % (`scale: 0.97`); a field holds still, a select's trigger included |
-| Focus | Nuxt UI's halo: 3 px at 25 % of the role colour, no offset (`focus-ring`, `--focus-ring-*`); a field keeps its 1 px inner ring. Accepted trade-off (owner, 2026-11-11): below the 3:1 of WCAG 1.4.11 on the page |
+| Focus | One ring on every control, whatever its role colour: 3 px, forest green at 70 %, no offset (`focus-ring`, `--focus-ring-*`, the unlayered `:where(:focus-visible)` rule in `main.css`); a field keeps its 1 px inner ring as well. At least 3:1 on the white sheet and on the paper (WCAG 2.2 1.4.11 / 2.4.13, `focus-ring-contrast.test.ts`). Owner, 2026-12-03 (#1019 D2): replaces the 25 % halo of 2026-11-11 |
 | Disabled | 50 % opacity, `not-allowed`, no hover answer. A group of disabled parts (the segments of `SegmentedChoice`) dims once, as a group, never 50 % of 50 % |
 | Loading | the disabled look plus a spinner; the control is locked |
 | Selected | a fill (chip, switch, checkbox, tab, place); never a shadow. A ticked checkbox is the primary fill, set once in `app.config.ts`: no call site sets a colour |
@@ -268,7 +268,7 @@ What a check already guarantees is not repeated above. `npm run verify` runs the
 | The motion tokens of the stylesheet, the script mirror and this table agree; reduced motion is the one global rule | `tests/config/motion-tokens.test.ts` |
 | The 4 px grid, in `.vue` files: no half-step spacing class but `-0.5` and `-1.5` (roots `p`, `m`, `gap`, `space`, `inset`, `top`/`left`/`right`/`bottom`, `size`, `w`, `h`, `min-`/`max-` and `translate` forms; not `start-`, `end-`, `basis-`, `indent-`), no padding, margin or gap off the grid in a style block, no icon-class width or height off 12, 16, 20, 24 px in a style block (Tailwind `size-N` on a `UIcon` and `.css` files are not checked) (a kept exception is on the file's allow list with its reason) | `scripts/lint/design-tokens.mjs` (`checkScaleLiterals`), `tests/config/token-literals.test.ts` |
 | Button vocabulary: the one size, the allowed variants, the phone floor, the 96 px minimum of a solid button, the list of smaller buttons with their reasons | `tests/config/button-ladder.test.ts` |
-| Text and control contrast, the focus halo on the main button, the receding-text exceptions | `tests/e2e/a11y.spec.ts`, `tests/config/button-contrast.test.ts`, `role-contrast.test.ts`, `error-soft-contrast.test.ts` |
+| Text and control contrast, the focus ring (3:1, on the main button and the undo toast), the receding-text exceptions | `tests/e2e/a11y.spec.ts`, `tests/config/button-contrast.test.ts`, `focus-ring-contrast.test.ts`, `role-contrast.test.ts`, `error-soft-contrast.test.ts` |
 | Warning text steps and notices on `UAlert` | `tests/config/warning-notices.test.ts` |
 | Topic hues keep 3:1 on the sheet | `tests/config/topic-tokens.test.ts` |
 | No bare `UModal`, no hand-rolled tabs, no uppercase | `tests/config/design-patterns.test.ts` |

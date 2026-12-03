@@ -129,9 +129,9 @@ describe('button colour contrast (#97)', () => {
     expect(failing).toEqual([])
   })
 
-  it('no button compound overrides the focus ring: every button shows Nuxt UI\'s halo (DESIGN.md "States")', () => {
-    // The owner chose the soft halo (3px, 25% of the role colour, no offset) over a solid 3:1 ring on 2026-11-11;
-    // the earlier contrast check on the ring colour went with that decision. One ring: no variant brings its own.
+  it('no button compound overrides the focus ring: every button shows the one ring (DESIGN.md "States")', () => {
+    // One ring on every control (owner, 2026-12-03, #1019): its colour comes from `--focus-ring-color` through one
+    // unlayered rule (main.css; its 3:1 is guarded by focus-ring-contrast.test.ts). No variant brings its own.
     const overriding = appCompounds
       .filter((c) => (c.class ?? '').split(/\s+/).some((name) => name.startsWith('focus-visible:outline-')))
       .map((c) => `${c.color}/${c.variant}`)
