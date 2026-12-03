@@ -89,6 +89,15 @@ export interface PendingSync {
    * reads as none (`normalizePendingSync`), which only means no sub task write is sent for this marker.
    */
   subtasksHeld?: Subtask[];
+  /**
+   * The request id of each sub task create that has not resolved yet (#952), by the row's kan-do `id`
+   * (`tasksStore.subtaskRequestId`): stored before the create goes out, so a retry after a lost answer sends the same id,
+   * also after a restart, and the source runs it once (Todoist: the Sync command's `uuid`, #1028); dropped when the
+   * create resolved (`noteSubtaskWrite`) or the source refused it (`dropSubtaskRequest`), and with the marker. A later create of
+   * the same row (an undo after a pushed delete, the 404 path, a restore with its new marker) is a new attempt with a new
+   * id. Additive and tolerant: a malformed value reads as none, a bad entry is dropped (`normalizePendingSync`).
+   */
+  subtaskRequests?: Record<string, string>;
 }
 
 /**

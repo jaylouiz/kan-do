@@ -37,6 +37,22 @@ const byName = `osascript -e 'tell application "System Events" to get name of fi
 const fullScreen = ['screen', 'capture'].join('')
 
 describe('guard-commands hook', () => {
+  it.each([
+    ['until ! pgrep -f probe.mjs; do sleep 2; done'],
+    ['while pgrep -f nuxt >/dev/null; do sleep 1; done'],
+    ['until ! pgrep --full probe.mjs; do sleep 2; done'],
+    ['while pgrep -af nuxt; do sleep 1; done'],
+  ])('blocks a pgrep -f wait loop: %s', (command) => {
+    const r = hook(command)
+    expect(r.status).toBe(2)
+    expect(r.stderr).toContain('never wait in a')
+  })
+
+  it('lets a file wait loop and pgrep -x pass', () => {
+    expect(hook('while pgrep -x node; do sleep 1; done').status).toBe(0)
+    expect(hook('until [ -f /tmp/done.txt ]; do sleep 2; done').status).toBe(0)
+  })
+
   it('the stop section kills the dev server by the recipe PORT, not a hard-coded port (#629)', () => {
     const stop = /## Stopping only your own process\s+```bash\n([\s\S]*?)```/.exec(sandboxDoc)?.[1] ?? ''
     expect(stop).toContain('tcp:$PORT')

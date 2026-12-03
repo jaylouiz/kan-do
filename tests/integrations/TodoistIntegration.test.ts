@@ -8,6 +8,7 @@ vi.mock('~/composables/useErrorHandler', () => ({
 // Capture the options the integration hands to the SDK, and let tests drive the SDK's requests.
 const closeTaskMock = vi.fn()
 const addTaskMock = vi.fn()
+const syncMock = vi.fn()
 const reopenTaskMock = vi.fn()
 const updateTaskMock = vi.fn()
 const getLabelsMock = vi.fn()
@@ -16,11 +17,11 @@ const getTasksMock = vi.fn()
 const getCompletedMock = vi.fn()
 const getTaskMock = vi.fn()
 const todoistApiCtor = vi.fn()
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function (...args: unknown[]) {
     todoistApiCtor(...args)
     return {
-      addTask: addTaskMock, closeTask: closeTaskMock, reopenTask: reopenTaskMock, updateTask: updateTaskMock,
+      addTask: addTaskMock, sync: syncMock, closeTask: closeTaskMock, reopenTask: reopenTaskMock, updateTask: updateTaskMock,
       getLabels: getLabelsMock, getProjects: getProjectsMock, getTasks: getTasksMock, getTask: getTaskMock,
       getCompletedTasksByCompletionDate: getCompletedMock,
     }
@@ -216,6 +217,7 @@ describe('TodoistIntegration timeouts (#159)', () => {
     handleErrorMock.mockReset()
     closeTaskMock.mockReset()
     addTaskMock.mockReset()
+    syncMock.mockReset()
     reopenTaskMock.mockReset()
     ;[getLabelsMock, getProjectsMock, getTasksMock, getTaskMock, getCompletedMock].forEach((mock) => mock.mockReset())
     todoistApiCtor.mockReset()
@@ -330,31 +332,97 @@ describe('TodoistIntegration timeouts (#159)', () => {
 
   describe('createTask for a restore (#422)', () => {
     const done = { id: 'old', source: 'todoist', externalId: 'old', title: 'Report', status: TaskStatus.Done, activity: null, topic: null, topicColorCode: null, priority: 1, notes: null, timeBoxSeconds: null, timeSpentSeconds: 0, timerId: null } as const
+    const mapped = (uuid: string, id: string) => ({ syncStatus: { [uuid]: 'ok' }, tempIdMapping: { [uuid]: id } })
 
-    it('a Done task is created, then completed', async () => {
+    it('a Done task is created as one Sync item_add keyed by the request id, then completed (#1029)', async () => {
       getProjectsMock.mockResolvedValue({ results: [] })
-      addTaskMock.mockResolvedValue({ id: 'new-1' })
+      syncMock.mockResolvedValue(mapped('req-1', 'new-1'))
       closeTaskMock.mockResolvedValue(true)
-      const created = await new TodoistIntegration('token').createTask({ ...done })
+      const created = await new TodoistIntegration('token').createTask({ ...done }, 'req-1')
       expect(created).toMatchObject({ id: 'new-1', externalId: 'new-1', source: 'todoist', status: TaskStatus.Done })
+      expect(syncMock).toHaveBeenCalledWith({
+        commands: [{ type: 'item_add', uuid: 'req-1', tempId: 'req-1', args: { content: 'Report', priority: 1, due: { string: 'today' } } }],
+      })
+      expect(addTaskMock).not.toHaveBeenCalled()
       expect(closeTaskMock).toHaveBeenCalledWith('new-1')
     })
 
     it('returns the created task when only the completion fails (a retry would create a second one)', async () => {
       getProjectsMock.mockResolvedValue({ results: [] })
-      addTaskMock.mockResolvedValue({ id: 'new-1' })
+      syncMock.mockResolvedValue(mapped('req-1', 'new-1'))
       closeTaskMock.mockRejectedValue(new Error('network'))
-      const created = await new TodoistIntegration('token').createTask({ ...done })
+      const created = await new TodoistIntegration('token').createTask({ ...done }, 'req-1')
       // The status Todoist holds (#781): the adapter turns it into a pending completion
       expect(created).toMatchObject({ externalId: 'new-1', source: 'todoist', status: TaskStatus.Open })
-      expect(addTaskMock).toHaveBeenCalledTimes(1)
+      expect(syncMock).toHaveBeenCalledTimes(1)
     })
 
-    it('still rejects when the task could not be created', async () => {
+    it('still rejects when the task could not be created, unmarked when the outcome is unknown', async () => {
       getProjectsMock.mockResolvedValue({ results: [] })
-      addTaskMock.mockRejectedValue(new Error('boom'))
-      await expect(new TodoistIntegration('token').createTask({ ...done })).rejects.toThrow('Todoist: boom')
+      syncMock.mockRejectedValue(new Error('boom'))
+      const error = await new TodoistIntegration('token').createTask({ ...done }, 'req-1').catch((e: unknown) => e)
+      expect(error).toMatchObject({ message: 'Todoist: boom' })
+      expect((error as { createRefused?: unknown }).createRefused).toBeUndefined()
       expect(closeTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('marks a refused command (a TodoistSyncError) and an ok answer without a mapping as createRefused, never resolving to an empty id', async () => {
+      getProjectsMock.mockResolvedValue({ results: [] })
+      const refusal = Object.assign(new Error('Invalid argument'), { httpStatusCode: 400, syncStatus: { 'req-1': { error: 'Invalid argument' } }, tempIdMapping: {} })
+      syncMock.mockRejectedValueOnce(refusal)
+      await expect(new TodoistIntegration('token').createTask({ ...done }, 'req-1')).rejects.toMatchObject({ createRefused: true, cause: refusal })
+      syncMock.mockResolvedValueOnce({ syncStatus: { 'req-1': 'ok' }, tempIdMapping: {} })
+      await expect(new TodoistIntegration('token').createTask({ ...done }, 'req-1')).rejects.toMatchObject({ createRefused: true })
+      expect(closeTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('confirmMapped (#1029): a mapped task Todoist still holds is kept; a deleted one is created again under the next id of the series, then completed', async () => {
+      getProjectsMock.mockResolvedValue({ results: [] })
+      closeTaskMock.mockResolvedValue(true)
+      syncMock.mockImplementation(async ({ commands: [command] }: { commands: { uuid: string }[] }) => mapped(command!.uuid, command!.uuid === 'req-1' ? 'gone-1' : 'new-2'))
+      getTaskMock.mockImplementation(async (id: string) => {
+        if (id === 'gone-1') throw Object.assign(new Error('Not found'), { httpStatusCode: 404 })
+        return { id, isDeleted: false }
+      })
+      const created = await new TodoistIntegration('token').createTask({ ...done }, 'req-1', { confirmMapped: true })
+      expect(syncMock.mock.calls.map(([request]) => request.commands[0].uuid)).toEqual(['req-1', 'req-1_2'])
+      expect(getTaskMock.mock.calls).toEqual([['gone-1'], ['new-2']])
+      expect(closeTaskMock.mock.calls).toEqual([['new-2']])
+      expect(created).toMatchObject({ externalId: 'new-2', status: TaskStatus.Done })
+
+      // Without the option nothing is read
+      syncMock.mockClear(); getTaskMock.mockClear()
+      await new TodoistIntegration('token').createTask({ ...done }, 'req-1')
+      expect(getTaskMock).not.toHaveBeenCalled()
+      expect(syncMock).toHaveBeenCalledTimes(1)
+    })
+
+    it('confirmMapped: a read that fails rejects (no close, the id is kept); every id of the series deleted gives up as refused', async () => {
+      getProjectsMock.mockResolvedValue({ results: [] })
+      syncMock.mockImplementation(async ({ commands: [command] }: { commands: { uuid: string }[] }) => mapped(command!.uuid, `id-${command!.uuid}`))
+      getTaskMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      const offline = await new TodoistIntegration('token').createTask({ ...done }, 'req-1', { confirmMapped: true }).catch((e: unknown) => e)
+      expect(offline).toMatchObject({ message: 'Todoist: Failed to fetch' })
+      expect((offline as { createRefused?: unknown }).createRefused).toBeUndefined()
+      expect(closeTaskMock).not.toHaveBeenCalled()
+
+      syncMock.mockClear()
+      getTaskMock.mockResolvedValue({ id: 'x', isDeleted: true })
+      await expect(new TodoistIntegration('token').createTask({ ...done }, 'req-1', { confirmMapped: true })).rejects.toMatchObject({ createRefused: true })
+      expect(syncMock.mock.calls.map(([request]) => request.commands[0].uuid)).toEqual(['req-1', 'req-1_2', 'req-1_3', 'req-1_4', 'req-1_5'])
+      expect(closeTaskMock).not.toHaveBeenCalled()
+    })
+
+    it('holdsTask: true for a task Todoist lists, false for a 404 or a deleted one; any other failure rejects (#1029)', async () => {
+      const todoist = new TodoistIntegration('token')
+      getTaskMock.mockResolvedValueOnce({ id: 't1', isDeleted: false })
+      await expect(todoist.holdsTask('t1')).resolves.toBe(true)
+      getTaskMock.mockResolvedValueOnce({ id: 't1', isDeleted: true })
+      await expect(todoist.holdsTask('t1')).resolves.toBe(false)
+      getTaskMock.mockRejectedValueOnce(Object.assign(new Error('Not found'), { httpStatusCode: 404 }))
+      await expect(todoist.holdsTask('t1')).resolves.toBe(false)
+      getTaskMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      await expect(todoist.holdsTask('t1')).rejects.toThrow('Todoist: Failed to fetch')
     })
   })
 
@@ -363,11 +431,11 @@ describe('TodoistIntegration timeouts (#159)', () => {
 
     it('createTask sends 1, 2 and 4 for low, regular and high; a stored 4 as high, no priority (0, invalid) as regular (#653)', async () => {
       getProjectsMock.mockResolvedValue({ results: [] })
-      addTaskMock.mockResolvedValue({ id: 'new-1' })
+      syncMock.mockResolvedValue({ syncStatus: { r: 'ok' }, tempIdMapping: { r: 'new-1' } })
       const sent: number[] = []
       for (const priority of [1, 2, 3, 4, 0, -1]) {
-        await new TodoistIntegration('token').createTask({ ...base, priority })
-        sent.push(addTaskMock.mock.calls.at(-1)![0].priority)
+        await new TodoistIntegration('token').createTask({ ...base, priority }, 'r')
+        sent.push(syncMock.mock.calls.at(-1)![0].commands[0].args.priority)
       }
       // no priority reads as Normal (#653), so it is written as Normal
       expect(sent).toEqual([1, 2, 4, 4, 2, 2])
@@ -527,6 +595,18 @@ describe('TodoistIntegration timeouts (#159)', () => {
       expect(handleErrorMock).not.toHaveBeenCalled() // the caller marks health, nothing is reported
     })
 
+    it('the list says when the completed-today read failed (#952): its completed tasks and sub tasks may be incomplete', async () => {
+      healthySdk()
+      const full = await new TodoistIntegration('token').fetchActiveBoardList()
+      expect(full.doneTasksPartial).toBe(false)
+      expect(full.tasks.map((task) => task.id)).toEqual(['t1'])
+
+      getCompletedMock.mockRejectedValue(new TypeError('Failed to fetch'))
+      const partial = await new TodoistIntegration('token').fetchActiveBoardList()
+      expect(partial.doneTasksPartial).toBe(true)
+      expect(partial.tasks.map((task) => task.id)).toEqual(['t1'])
+    })
+
     it('the completed-today request is optional: a hung request times out and still yields the open tasks', async () => {
       healthySdk()
       vi.useFakeTimers()
@@ -618,7 +698,7 @@ describe('every open task loads (#357)', () => {
 describe('sub tasks (#940): a task under another task is a row of its checklist', () => {
   const sdk = (id: string, extra: Record<string, unknown> = {}) => ({ id, content: `T ${id}`, description: '', checked: false, priority: 1, labels: [], projectId: 'p1', parentId: null, ...extra })
   beforeEach(() => {
-    ;[getLabelsMock, getProjectsMock, getTasksMock, getCompletedMock, addTaskMock, updateTaskMock].forEach((mock) => mock.mockReset())
+    ;[getLabelsMock, getProjectsMock, getTasksMock, getCompletedMock, addTaskMock, syncMock, updateTaskMock].forEach((mock) => mock.mockReset())
     getLabelsMock.mockResolvedValue({ results: [] })
     getProjectsMock.mockResolvedValue({ results: [] })
     getCompletedMock.mockResolvedValue({ items: [], nextCursor: null })
@@ -660,10 +740,20 @@ describe('sub tasks (#940): a task under another task is a row of its checklist'
     expect([...rowsByTask.entries()].map(([id, rows]) => [id, rows.map((row) => row.id)])).toEqual([['x', ['y']]])
   })
 
-  it('addSubtask creates an open child at its position with the request id and resolves to its id', async () => {
-    addTaskMock.mockResolvedValue({ id: 'new-1' })
+  it('addSubtask creates an open child at its position as one Sync item_add keyed by the request id and resolves to the mapped id (#1028)', async () => {
+    syncMock.mockResolvedValue({ syncStatus: { sub_1: 'ok' }, tempIdMapping: { sub_1: 'new-1' } })
     await expect(new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 2, requestId: 'sub_1' })).resolves.toBe('new-1')
-    expect(addTaskMock).toHaveBeenCalledWith({ content: 'Eins', parentId: 'p', order: 2 }, 'sub_1')
+    expect(syncMock).toHaveBeenCalledWith({ commands: [{ type: 'item_add', uuid: 'sub_1', tempId: 'sub_1', args: { content: 'Eins', parentId: 'p', childOrder: 2 } }] })
+    expect(addTaskMock).not.toHaveBeenCalled()
+  })
+
+  it('addSubtask marks a refused command (a TodoistSyncError) as createRefused; a network failure is not marked', async () => {
+    const refusal = Object.assign(new Error('Item not found'), { httpStatusCode: 404, syncStatus: { sub_1: { error: 'Item not found' } }, tempIdMapping: {} })
+    syncMock.mockRejectedValueOnce(refusal)
+    await expect(new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 1, requestId: 'sub_1' })).rejects.toMatchObject({ createRefused: true, cause: refusal })
+    syncMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const offline = await new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 1, requestId: 'sub_1' }).catch((error: unknown) => error)
+    expect((offline as { createRefused?: unknown }).createRefused).toBeUndefined()
   })
 
   it('updateSubtask writes only what changed; a failure rejects with the SDK error as cause', async () => {

@@ -20,7 +20,7 @@ function runVerify(options: Parameters<typeof hookRepo>[0]) {
 
 // #973: the sprint tier adds the config and ratchet tests (`--changed` does not select them, PR #964 went red in CI) and
 // the rendered design scan of the branch's own change (#968 surfaced only in hardening).
-const SPRINT_CHECKS = [...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests', 'npx vitest run tests/config', 'design-scan']
+const SPRINT_CHECKS = [...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests', 'npx vitest run tests/config tests/scripts/e2e-gate.test.ts', 'design-scan']
 
 describe('verify.sh tiers (#955, #962, #973)', () => {
   it('main-based branch: every check and the rendered design scan', () => {

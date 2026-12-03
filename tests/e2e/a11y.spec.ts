@@ -5,6 +5,7 @@ import { settleAnimations } from './helpers/settle'
 import { appNav, openSettings } from './helpers/appNav'
 import { showColumnPage } from './helpers/dnd'
 import { expectContrast } from './helpers/contrast'
+import { expectedRing, offRingStops, ringOf } from './helpers/focusRing'
 
 /**
  * Automated accessibility checks (axe-core) for the main surfaces:
@@ -445,7 +446,7 @@ test.describe('Landmarks, focus and motion', () => {
     await expect(page.getByRole('heading', { level: 2, name: 'Erledigt', exact: true })).toBeVisible()
   })
 
-  test('primary button shows the focus ring (DESIGN.md "States": the 3px halo, no offset)', async ({ page }) => {
+  test('primary button shows the focus ring (DESIGN.md "States": 3px, forest green at 70 %, no offset, #1019)', async ({ page }) => {
     // A solid primary button on a real route: the confirmation of the Local setup on /welcome (#65: the styleguide that hosted this check is gone)
     await page.context().addInitScript(() => localStorage.clear()) // a set-up board never shows /welcome (#561)
     await page.goto('/welcome')
@@ -455,13 +456,21 @@ test.describe('Landmarks, focus and motion', () => {
     await page.keyboard.press('Shift+Tab')
     await page.keyboard.press('Tab')
     await expect(button).toBeFocused()
-    const outline = await button.evaluate((el) => {
-      const s = getComputedStyle(el)
-      return { style: s.outlineStyle, width: parseFloat(s.outlineWidth), offset: parseFloat(s.outlineOffset), color: s.outlineColor }
-    })
-    expect(outline.style).toBe('solid')
-    expect(outline.width).toBe(3)
-    expect(outline.offset).toBe(0)
+    await expect.poll(() => ringOf(button)).toEqual(await expectedRing(page))
+  })
+
+  test('every keyboard stop on the board and in the task sheet draws the one ring colour, whatever its role (#1019)', async ({ page }) => {
+    // Nuxt UI gives each role its own 25 % halo (grey on neutral, red on error); the unlayered rule in main.css
+    // replaces all of them with `--focus-ring-color`. A stop without an outline is not this test's question.
+    await gotoBoard(page)
+    const board = await offRingStops(page, 30)
+    expect(board.off).toEqual([])
+    expect(board.ringed).toBeGreaterThan(5)
+    await page.goto('/tasks/seed-open-1')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    const sheet = await offRingStops(page, 30)
+    expect(sheet.off).toEqual([])
+    expect(sheet.ringed).toBeGreaterThan(5)
   })
 
   test('sort control becomes visible on keyboard focus', async ({ page }) => {

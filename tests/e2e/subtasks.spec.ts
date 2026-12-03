@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test'
 import { center } from './helpers/dnd'
 import { PHONE_FLOOR, undersizedControls } from './helpers/hitArea'
 import { settleAnimations } from './helpers/settle'
+import { expectedRing, ringOf } from './helpers/focusRing'
 import { LONG_TITLE, SEED_TASKS, seedLocalBoard, seedMixedBoard, type SeedTask } from './helpers/seed'
 
 /**
@@ -36,6 +37,15 @@ async function openChecklist(page: Page, taskId = 'seed-open-1'): Promise<Locato
   const list = page.getByTestId('subtask-checklist')
   await expect(list).toBeVisible()
   return list
+}
+
+/** Presses Tab until `target` has the focus; fails when it is never reached (outside the focus trap). */
+async function tabTo(page: Page, target: Locator, max = 60): Promise<void> {
+  for (let step = 0; step < max; step++) {
+    if (await target.evaluate((element) => element === document.activeElement)) return
+    await page.keyboard.press('Tab')
+  }
+  throw new Error(`Tab never reached the target in ${max} steps`)
 }
 
 const titles = (list: Locator) => list.getByTestId('subtask-row').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-inline-editable]')?.textContent?.trim() ?? ''))
@@ -131,9 +141,51 @@ test.describe('the checklist in the task sheet', () => {
     await list.getByRole('button', { name: '„Gliederung skizzieren“ löschen' }).click()
     await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Erste Fassung tippen'])
     await expect(page.getByText('Teilaufgabe gelöscht').first()).toBeVisible()
-    // By CSS, not by role: the open sheet is modal, so the toast region is hidden from the accessibility tree while it is open
-    await page.locator('button', { hasText: 'Rückgängig' }).click()
+    // By role inside the sheet (#991): the toast renders in the open modal, so the accessibility tree has it
+    await page.getByRole('dialog').getByRole('button', { name: 'Rückgängig' }).click()
     await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung tippen', false]])
+  })
+
+  test('the undo toast over the open sheet is reached with Tab and works with Enter; the sheet stays open with the focus in it (#991)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    const sheet = page.getByRole('dialog')
+    await list.getByRole('button', { name: '„Gliederung skizzieren“ löschen' }).click()
+    const undo = sheet.getByRole('button', { name: 'Rückgängig' })
+    await expect(undo).toBeVisible()
+    // The toast is inside the sheet's focus trap: Tab from the last control of the sheet lands on it
+    await tabTo(page, undo)
+    // The one focus ring (#1019, DESIGN.md "States"): forest green at 70 %, not Nuxt UI's grey 25 % halo
+    await expect.poll(() => ringOf(undo)).toEqual(await expectedRing(page))
+    await page.keyboard.press('Enter')
+    await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben'])
+    await expect(sheet).toBeVisible()
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role="dialog"]'))).toBe(true)
+  })
+
+  test('Escape on a toast closes only the toast; closing the sheet hands a standing toast back to the window (#991)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    const sheet = page.getByRole('dialog')
+    await list.getByRole('button', { name: '„Gliederung skizzieren“ löschen' }).click()
+    const undo = sheet.getByRole('button', { name: 'Rückgängig' })
+    await tabTo(page, undo)
+    await page.keyboard.press('Escape')
+    await expect(page.getByText('Teilaufgabe gelöscht')).toHaveCount(0)
+    await expect(sheet).toBeVisible()
+
+    // A second toast, then the sheet closes: the toast stays on screen outside it, its action still works
+    await list.getByRole('button', { name: '„Ziele sammeln“ löschen' }).click()
+    await expect(sheet.getByText('Teilaufgabe gelöscht')).toBeVisible()
+    // The sheet's close button is the first "Schließen" in it (first in its tab order, kd#201); the toast's own close follows
+    await sheet.getByRole('button', { name: 'Schließen' }).first().click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    // In the toast list itself: reka's hidden announce copy of the text goes after a second
+    const toast = page.locator('[data-slot="viewport"]').getByText('Teilaufgabe gelöscht')
+    await expect(toast).toBeVisible()
+    await expect(toast).toBeInViewport()
+    await page.getByRole('button', { name: 'Rückgängig' }).click()
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.map(([title]) => title))).toEqual(['Ziele sammeln', 'Erste Fassung schreiben'])
   })
 
   test('the keyboard moves a row with the arrow keys on its handle: focus stays, the new place is announced', async ({ context, page }) => {
@@ -378,6 +430,30 @@ test.describe('at 390px', () => {
     expect(await undersizedControls(page, { within: '[data-testid="subtask-checklist"]' })).toEqual([])
   })
 
+  test('the undo toast over the drawer: whole inside the window, by role inside the drawer, a tap on its action undoes and the drawer stays (#991)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    const drawer = page.getByRole('dialog')
+    await list.getByRole('button', { name: '„Gliederung skizzieren“ löschen' }).click()
+    const undo = drawer.getByRole('button', { name: 'Rückgängig' })
+    await expect(undo).toBeVisible()
+    await settleAnimations(page)
+    await expect(drawer.getByText('Teilaufgabe gelöscht')).toBeInViewport({ ratio: 1 })
+    // A downward drag on the toast does not drag the drawer (vaul): the drawer stays open
+    const box = (await drawer.getByText('Teilaufgabe gelöscht').boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    for (let step = 1; step <= 10; step++) await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + step * 30)
+    await page.mouse.up()
+    await settleAnimations(page)
+    await expect(drawer).toBeVisible()
+    await expect(page).toHaveURL(/\/tasks\/seed-open-1/)
+
+    await undo.tap()
+    await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben'])
+    await expect(drawer).toBeVisible()
+  })
+
   test('the card: the tick has a 44px hit area and a tap on it ticks without opening the sheet', async ({ context, page }) => {
     // Jetzt is the page the phone board opens on
     const tasks = SEED_TASKS.map((task) => (task.status === 1 ? { ...task, subtasks: ROWS } : task))
@@ -404,6 +480,8 @@ test.describe('at 390px', () => {
 test.describe('Notion sub-items as sub tasks (#949)', () => {
   const subItemsToken = () => `notion_test_stub:subitems:${crypto.randomUUID()}`
   const card = (page: Page, id: string) => page.locator(`[data-task-id="${id}"]`).first()
+  /** The toast's own title: Nuxt UI 4.13 (reka-ui 2.11) keeps a visually hidden live-region copy of every toast's text in the page */
+  const toastTitle = (page: Page, text: string) => page.locator('[data-slot="viewport"] [data-slot="title"]', { hasText: text })
 
   /** The status the stub holds for a page now. */
   const stubStatus = (page: Page, pageId: string) => page.evaluate(async (id) => {
@@ -429,7 +507,7 @@ test.describe('Notion sub-items as sub tasks (#949)', () => {
 
     const rows = page.getByTestId('subtask-rows')
     await expect(rows.getByRole('listitem')).toHaveText([/Folien gliedern/, /Zahlen prüfen/, /Probelauf/])
-    await expect(page.getByText('Unterelemente sind jetzt Teilaufgaben.')).toBeVisible()
+    await expect(toastTitle(page, 'Unterelemente sind jetzt Teilaufgaben.')).toBeVisible()
     await rows.getByRole('checkbox').first().click()
     await expect.poll(() => stubStatus(page, 'sub-child-1')).toBe('Done')
 
@@ -454,7 +532,7 @@ test.describe('Notion sub-items as sub tasks (#949)', () => {
     await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
     await page.getByTestId('notion-sub-items-no').click()
     await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toHaveCount(0)
-    await expect(page.getByText('Unterelemente bleiben Karten.')).toBeVisible()
+    await expect(toastTitle(page, 'Unterelemente bleiben Karten.')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(card(page, 'sub-child-1')).toBeVisible()
     await page.reload()

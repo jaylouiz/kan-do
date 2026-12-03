@@ -25,7 +25,7 @@ import { openDayClose } from './helpers/appNav'
  */
 
 const run = promisify(execFile)
-const CLI = resolve(__dirname, '../../node_modules/impeccable/cli/bin/cli.js')
+const CLI = resolve(import.meta.dirname, '../../node_modules/impeccable/cli/bin/cli.js')
 const VIEWPORTS = [
   { label: '1280', viewport: { width: 1280, height: 800 } },
   { label: '390', viewport: { width: 390, height: 844 }, mobile: true },

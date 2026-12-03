@@ -12,6 +12,7 @@
 - `after-leave` fires for every variant
 - Focus into the drawer (#566): vaul cancels reka's open auto-focus (to keep the mobile keyboard closed), so the drawer never took focus and reka's trap never engaged. The drawer variant moves focus onto the drawer itself once it is mounted and again when its enter animation ends, unless hosted content already focused something inside (the task add form focuses its title field) or focus has moved on to another layer meanwhile (a picker popover the sheet opened: the late enter-end must not take it back, #722); it takes only focus that is on <body> or still on the element that held it at open (read in the `open` watcher, and in setup for a host that mounts the drawer already open, e.g. a route to a task; that case is moved by `after:enter` alone). The modal and slideover need none: reka focuses them. Hosts do not handle this
 - Browser bar tint (#554): while the drawer variant is open it sets `<meta name="theme-color">` to the sheet white so the phone's browser bars blend into the drawer; closing or unmounting restores the page's own `theme-color` (the static manifest tag, #734; removes the meta when there was none), so the browser samples the page again. The modal and slideover never set it
+- Toasts (#991): every variant's body ends with a `ToastLayer`, so the app's toaster renders inside the open overlay (focus trap, not aria-hidden)
 - Focus handling (Escape guards, focus return) is the host's, handed in as `contentProps`
 -->
 <template>
@@ -33,6 +34,7 @@
     </template>
     <template #body>
       <slot name="body" :is-desktop="true" />
+      <ToastLayer :open="open" />
     </template>
     <template v-if="$slots.footer" #footer>
       <slot name="footer" :is-desktop="true" />
@@ -58,6 +60,7 @@
     </template>
     <template #body>
       <slot name="body" :is-desktop="true" />
+      <ToastLayer :open="open" />
     </template>
     <template v-if="$slots.footer" #footer>
       <slot name="footer" :is-desktop="true" />
@@ -83,6 +86,7 @@
     </template>
     <template #body>
       <slot name="body" :is-desktop="false" />
+      <ToastLayer :open="open" />
     </template>
     <template v-if="$slots.footer" #footer>
       <slot name="footer" :is-desktop="false" />
@@ -93,6 +97,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, provide, readonly, ref, watch } from 'vue';
 import { OVERLAY_DESKTOP_KEY, useIsDesktop } from '~/composables/useIsDesktop';
+import ToastLayer from '~/components/ui/ToastLayer.vue';
 
 defineOptions({ name: 'ResponsiveOverlay' });
 

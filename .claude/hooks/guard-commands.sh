@@ -11,6 +11,7 @@
 #     other than by `unix id`; a bare full-screen `screencapture` (no `-l`/`-R`); `pkill`/`killall` of the desktop app by name,
 #     `kill $(pgrep ...)` (#629); `orca computer --app` naming the desktop app, or a PID that is not a sandbox run
 #                                       -> never touch the user's production app or steal focus (#623)
+#   - `while|until pgrep -f` wait loop (matches its own command line) -> wait on a file or log line
 #   - `rm` chained with a git command in one call (kd#203) -> two calls: a chain stops an unattended worker at a permission dialog
 #   - `git branch -m|-M` in the main checkout while it is on `main` -> a worker in a worktree renames its own branch; the main checkout stays on `main`
 # Only real invocations count (start of a command segment, optionally behind VAR=val words): separators inside

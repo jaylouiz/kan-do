@@ -6,7 +6,8 @@ export default defineConfig({
   plugins: [vue()],
   // `__PUBLIC_CLOUD__` (#742): Vitest sets a define as a global, so `setPublicCloud` in `tests/helpers/publicCloud.ts` switches it; off by default
   // `__KANDO_NEXT__` (#953): off, like every build but Kan-do Next; `lib/kandoNext.ts` is tested through its functions
-  define: { __PUBLIC_CLOUD__: false, __KANDO_NEXT__: false },
+  // `__KANDO_NEXT_BUILD__` (#1037): no build info, like every build but Kan-do Next
+  define: { __PUBLIC_CLOUD__: false, __KANDO_NEXT__: false, __KANDO_NEXT_BUILD__: null },
   resolve: {
     alias: {
       '@': resolve(__dirname, '.'),

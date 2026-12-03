@@ -155,9 +155,17 @@ export function applySubtaskWrite(held: readonly Subtask[], write: SubtaskWrite,
  *   otherwise make the count jump back over night), and so does a row the source never held (no `externalId`: typed
  *   here, never dropped by a fetch); an open one the source held is gone there and goes.
  * The order is the source's; a kept row stands after the row it followed before.
+ * `unlisted` changes what happens to a held row the list lacks (#952): `'all'` keeps it as it is (the list's completed
+ * items may be incomplete: Todoist's completed-today read failed, so a lacking row may only be completed there); `'ticked'`
+ * keeps it ticked (the source reopened a task it had closed with its children: a lacking row was closed with it before
+ * today, Todoist lists only today's completed items). A row the source never held stays as it is either way.
  * Returns `undefined` when nothing is left.
  */
-export function mergeFetchedSubtasks(local: readonly Subtask[] | undefined, fetched: readonly Subtask[] | undefined): Subtask[] | undefined {
+export function mergeFetchedSubtasks(
+  local: readonly Subtask[] | undefined,
+  fetched: readonly Subtask[] | undefined,
+  options: { unlisted?: 'all' | 'ticked' } = {},
+): Subtask[] | undefined {
   const held = local ?? []
   const localByExternalId = new Map<string, Subtask>()
   for (const row of held) if (row.externalId !== undefined) localByExternalId.set(row.externalId, row)
@@ -171,14 +179,15 @@ export function mergeFetchedSubtasks(local: readonly Subtask[] | undefined, fetc
   // Kept rows go back in after the row they followed (walking the old list in order keeps their own order too)
   let anchor: string | null = null
   for (const row of held) {
-    const stays = row.externalId === undefined || (!listed.has(row.externalId) && row.done)
     if (row.externalId !== undefined && listed.has(row.externalId)) {
       anchor = row.id
       continue
     }
+    const stays = row.externalId === undefined || row.done || options.unlisted !== undefined
     if (!stays) continue
     const after = anchor === null ? -1 : merged.findIndex((entry) => entry.id === anchor)
-    merged.splice(after + 1, 0, copySubtask(row))
+    const ticked = options.unlisted === 'ticked' && row.externalId !== undefined
+    merged.splice(after + 1, 0, ticked ? { ...copySubtask(row), done: true } : copySubtask(row))
     anchor = row.id
   }
   return merged.length > 0 ? merged : undefined

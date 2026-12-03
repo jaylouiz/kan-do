@@ -10,7 +10,7 @@ kan-do ships as a static web build (`ssr: false`) and as a Tauri desktop app tha
 
 ## Decision
 
-- **Module and versions**: `@nuxtjs/i18n` is pinned to `10.6.0` (brings `vue-i18n` 11.x) and `@intlify/eslint-plugin-vue-i18n` to `4.5.1`, both exactly, so message syntax and lint rules do not shift under a caret range. Dependency installs use `npx npm@11.19.0 install ...` because the local npm 11.6 drops `@emnapi` lockfile entries that CI needs.
+- **Module and versions**: `@nuxtjs/i18n` is pinned to `10.8.0` (since #945; brings `vue-i18n` 11.x) and `@intlify/eslint-plugin-vue-i18n` to `4.5.1`, both exactly, so message syntax and lint rules do not shift under a caret range. Dependency installs use `npx npm@11.19.0 install ...` because the local npm 11.6 drops `@emnapi` lockfile entries that CI needs.
 - **Routing**: `strategy: 'no_prefix'`. Without a server, locale-prefixed routes add URL churn and break deep links, and Tauri has nothing to redirect them.
 - **Detection**: the module's `detectBrowserLanguage` is disabled (`false`). It is cookie-based, cookies in the Tauri custom-scheme WebView are unreliable, and it cannot express the precedence below. Instead, `plugins/i18n-locale.client.ts` resolves the locale before first render using the pure function `resolveLocale` in `utils/localeResolution.ts`.
 - **Precedence** (first match wins; invalid values are ignored; all storage access is wrapped in try/catch):

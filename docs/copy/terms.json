@@ -909,5 +909,35 @@
     "avoidEn": [],
     "status": "proposed",
     "note": "#953: only in Kan-do Next (menu \"Testdaten neu laden\"). Not the welcome page's sample board, which is \"Beispiel\" / \"sample\"."
+  },
+  {
+    "id": "next-scenario",
+    "concept": "A prepared app state (tasks, settings, stubbed sources) that Kan-do Next or nuxt dev loads from the command palette (#1036)",
+    "de": "Szenario",
+    "en": "scenario",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#1036: only in Kan-do Next and nuxt dev (palette group \"Szenario laden\"). Its local board is the test data (entry test-data)."
+  },
+  {
+    "id": "notion-stub",
+    "concept": "The simulated Notion workspace a scenario uses instead of a real token (#1036)",
+    "de": "Stub",
+    "en": "stub",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#1036: internal test tooling only, shown in parentheses after Notion (\"Notion (Stub)\"). The maintainer's own word; never in shipped UI."
+  },
+  {
+    "id": "next-build-notes",
+    "concept": "The list of PRs a Kan-do Next build carries beyond main, with what to try (#1037)",
+    "de": "Neu in diesem Build",
+    "en": "New in this build",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#1037: only in Kan-do Next. Not the release's \"what's new\" (WhatsNewDialog), which is for users."
   }
 ]

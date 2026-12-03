@@ -1,0 +1,28 @@
+{
+  "name": "error-status-write",
+  "variant": "status",
+  "notionVersion": "2025-09-03",
+  "request": {
+    "method": "patch",
+    "path": "pages/00000000-0000-4000-8000-000000000030",
+    "body": {
+      "properties": {
+        "Status": {
+          "select": {
+            "name": "Done"
+          }
+        }
+      }
+    }
+  },
+  "response": {
+    "status": 400,
+    "body": {
+      "object": "error",
+      "status": 400,
+      "code": "validation_error",
+      "message": "Status is expected to be status.",
+      "request_id": "00000000-0000-4000-8000-000000000000"
+    }
+  }
+}

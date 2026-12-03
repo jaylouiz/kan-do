@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { seedLocalBoard, seedNotionBoard } from './helpers/seed'
 import { moreButton, morePanel } from './helpers/appNav'
 import { installTauriStub } from './helpers/tauriStub'
+import { settleAnimations } from './helpers/settle'
 
 const column = (page: Page, key: string) => page.locator(`#column-${key}-list`)
 const card = (page: Page, title: string) => page.locator('.task-wrapper', { hasText: title }).first()
@@ -26,6 +27,26 @@ test.describe('Command palette', () => {
     await seedLocalBoard(context)
     await page.goto('/tasks')
     await expect(column(page, 'open').locator('.task-wrapper')).toHaveCount(2)
+  })
+
+  test('a toast over the open palette stands at the window corner, not inside the centred dialog (#991)', async ({ page }) => {
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page)).toBeVisible()
+    // The open animation scales the dialog (`transform`), which places a fixed child against it while it runs
+    await settleAnimations(page)
+    // No palette command toasts while it stays open: add one to Nuxt UI's toast list (useState('toasts'))
+    await page.evaluate(() => {
+      const state = (window as unknown as { useNuxtApp: () => { payload: { state: Record<string, unknown[]> } } }).useNuxtApp().payload.state
+      state.$stoasts = [...(state.$stoasts ?? []), { id: 'e2e-991', title: 'Test-Hinweis', open: true, duration: 60_000 }]
+    })
+    const toast = palette(page).locator('[data-slot="viewport"] > li')
+    await expect(toast).toBeVisible()
+    // Placed against the window (bottom right, as over the board), not against the palette, and not clipped by it
+    const box = (await toast.boundingBox())!
+    const viewport = page.viewportSize()!
+    expect(viewport.width - (box.x + box.width)).toBeLessThan(40)
+    expect(viewport.height - (box.y + box.height)).toBeLessThan(40)
+    await expect(toast).toBeInViewport({ ratio: 1 })
   })
 
   test('opens with Ctrl+K, filters, shows empty state, Esc returns focus to the card', async ({ page }) => {
@@ -119,6 +140,14 @@ test.describe('Command palette', () => {
     await expect(palette(page).getByRole('group', { name: 'Gehe zu' }).getByRole('option')).toHaveText([/Alle öffnen/, /Statistik öffnen/, /Papierkorb öffnen/, /Einstellungen öffnen/])
     await expect(palette(page).getByRole('group', { name: 'Daten & Speicher' }).getByRole('option')).toHaveText([/Daten exportieren\/importieren/, /App zurücksetzen/])
     await expect(palette(page).getByRole('option', { name: 'Heute öffnen' })).toHaveCount(0)
+  })
+
+  test('a production build has none of the Kan-do Next tools: no scenarios, no build notes (#1036, #1037)', async ({ page }) => {
+    await page.keyboard.press('ControlOrMeta+k')
+    await expect(palette(page).getByRole('group', { name: 'Aktionen' })).toBeVisible()
+    await expect(palette(page).getByRole('group', { name: 'Szenario laden' })).toHaveCount(0)
+    await expect(palette(page).getByRole('group', { name: 'Kan-do Next' })).toHaveCount(0)
+    await expect(palette(page).getByRole('option', { name: /Lokales Board|Neu in diesem Build/ })).toHaveCount(0)
   })
 
   test('Statistik öffnen goes to the statistics page', async ({ page }) => {

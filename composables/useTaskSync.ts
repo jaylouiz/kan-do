@@ -2,7 +2,7 @@ import { TaskStatus } from "~/types/taskStatus";
 import type { CreateUncertain, PendingClear, Subtask, Task } from "@/types/task";
 import { useTaskSources } from '~/composables/useTaskSources';
 import { SourceNotConfiguredError, SourceReadOnlyError, type TaskSourceAdapter } from '~/integrations/sources/types';
-import { copySubtask, generateSubtaskId, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
+import { copySubtask, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
 import { useTasksStore } from "~/store/tasks";
 import { useIntegrationHealthStore } from "~/store/integrationHealth";
 import { useTaskStatisticsStore } from "~/store/taskStatistics";
@@ -69,14 +69,6 @@ const statusWritesByStore = new WeakMap<object, Map<string, StatusWrite>>();
  * reconnect and a manual sync) never create an offline-made task twice: the second sees its id and updates.
  */
 const pushesByStore = new WeakMap<object, Map<string, Promise<boolean>>>();
-/**
- * The request id of a sub task create that has not settled (#940), per store and row: one per create attempt, kept
- * while the attempt is retried (a timeout, a failed push) and dropped when the create resolved. A later create of the
- * same row (undo after a pushed delete, the 404 path, a trash restore) is a new attempt and gets a new id; the row's own
- * id would make a source that honours request ids answer with the item it created first.
- */
-const createRequestsByStore = new WeakMap<object, Map<string, string>>();
-
 /**
  * Creates and restores of a source in flight (a page may be on its way), per Pinia app (#578). A removal of a page
  * waits for them: the page may be the one such a write is about to store on its task, and a removal that archived it
@@ -169,8 +161,6 @@ export const useTaskSync = () => {
   statusWritesByStore.set(tasksStore, statusWritesInFlight);
   const pushesInFlight = pushesByStore.get(tasksStore) ?? new Map<string, Promise<boolean>>();
   pushesByStore.set(tasksStore, pushesInFlight);
-  const createRequests = createRequestsByStore.get(tasksStore) ?? new Map<string, string>();
-  createRequestsByStore.set(tasksStore, createRequests);
   const rateLimitedUntil = rateLimitsByStore.get(tasksStore) ?? new Map<SourceId, number>();
   rateLimitsByStore.set(tasksStore, rateLimitedUntil);
   const sourceWritesInFlight = sourceWritesByStore.get(tasksStore) ?? new Map<SourceId, number>();
@@ -558,8 +548,8 @@ export const useTaskSync = () => {
    * (`nextSubtaskWrite`: the difference between the marker's `subtasksHeld` and the list as it is now), and notes every
    * write that went through before the next one, so a failure keeps what was sent and the next push sends the rest.
    * Rejects on the first failure (the caller reports it and the marker stays). An item the source no longer holds
-   * (404): a delete of it is done; a rename, tick or position of it drops it from the record, so the next write creates
-   * the row again (the user still has it). Nothing to do for a marker without a record, a source without sub task
+   * (404): a delete or a tick of it is done (#952); a rename, untick or position of it drops it from the record, so the
+   * next write creates the row again (the user still has it). Nothing to do for a marker without a record, a source without sub task
    * writes, or a task the source has not created yet.
    */
   const pushSubtasks = async (taskId: string, adapter: TaskSourceAdapter): Promise<void> => {
@@ -599,11 +589,19 @@ export const useTaskSync = () => {
           }
           tasksStore.noteSubtaskWrite(taskId, write);
         } else if (write.kind === 'add') {
-          const attempt = `${taskId}:${write.row.id}`;
-          const requestId = createRequests.get(attempt) ?? generateSubtaskId();
-          createRequests.set(attempt, requestId);
-          const externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
-          createRequests.delete(attempt);
+          // One request id per create attempt, kept on the marker until the create resolved (#952), so a retry after a lost
+          // answer is the same request, also after a restart: the source runs it once and answers the repeat with the item
+          // it created first (Todoist: the id is the Sync command's `uuid`, #1028). Never the row's own id: a later create
+          // of the same row (undo after a pushed delete, the 404 path, a restore) is a new attempt. A create the source
+          // refused made nothing (`createRefused`): its id goes too, so the next push does not repeat a refused request
+          const requestId = tasksStore.subtaskRequestId(taskId, write.row.id);
+          let externalId: string;
+          try {
+            externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
+          } catch (error) {
+            if ((error as { createRefused?: unknown } | null)?.createRefused === true) tasksStore.dropSubtaskRequest(taskId, write.row.id);
+            throw error;
+          }
           tasksStore.noteSubtaskWrite(taskId, write, { externalId });
         } else if (adapter.orderSubtasks) {
           // A source that holds the order on the parent (Notion's sub-item relation, #949): one write
@@ -618,7 +616,10 @@ export const useTaskSync = () => {
         }
       } catch (error) {
         if (target === undefined || !isGoneAtSource(error)) throw error;
-        if (write.kind === 'remove') tasksStore.noteSubtaskWrite(taskId, write);
+        // A delete or a tick of an item the source does not hold (any more) has reached its goal (#952): a close answered
+        // 404 may mean the child is closed already (closed with its parent) as well as deleted, and a ticked row needs no
+        // child either way, so creating it again could only make a second one
+        if (write.kind === 'remove' || (write.kind === 'done' && write.done)) tasksStore.noteSubtaskWrite(taskId, write);
         else tasksStore.noteSubtaskWrite(taskId, write, { gone: target });
       }
     }
@@ -1156,7 +1157,8 @@ export const useTaskSync = () => {
    * the board, the entry stays in the trash (the caller reports it).
    * - the delete has not reached the source yet (queued offline): the delete is cancelled, nothing is called;
    * - otherwise the source restores first (`adapter.restore`: Local re-adds, Notion un-archives the page or
-   *   creates a new one, Todoist creates a new task), a source that is not connected or offline rejects;
+   *   creates a new one, Todoist creates a new task under the entry's request id, #1029), a source that is not
+   *   connected or offline rejects;
    * - then, in one synchronous step: `undeleteTask`, add to the board, the restore guard (a fetch that started
    *   before does not drop the task), carry-over, and the trash entry goes.
    * A task from Jetzt returns to Offen (WIP limit), every other task to its old column, at its end.
@@ -1197,13 +1199,19 @@ export const useTaskSync = () => {
       const ownsGuard = !restoresInFlight.has(taskId);
       restoresInFlight.add(taskId);
       endWrite = beginSourceWrite(base.source);
+      // One request id per restore, stored on the entry before the create goes out and sent by every retry of it (#1029),
+      // so a source that runs one id once (Todoist: the Sync command's `uuid`) makes the task once after a lost answer,
+      // also after a restart. A create the source refused made nothing (`createRefused`): its id goes, the next is new
+      const requestId = trashStore.restoreRequestId(taskId);
       try {
         restored = await adapterFor(base.source).restore(clean, {
           claimedExternalIds: tasksStore.claimedPages(base.source),
           ...(trashStore.entry(taskId)?.createUncertain ? { createUncertain: trashStore.entry(taskId)!.createUncertain } : {}),
+          requestId,
         });
       } catch (error) {
         endWrite();
+        if ((error as { createRefused?: unknown } | null)?.createRefused === true) trashStore.dropRestoreRequest(taskId);
         // The entry stays in the trash; a create that may have landed is remembered on it (the same rule as a push)
         if (createOutcomeUnknown(error)) trashStore.markCreateUncertain(taskId, attemptedAt, base.title || 'Untitled');
         throw error;

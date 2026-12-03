@@ -209,6 +209,22 @@ Local seed board; *Testdaten neu laden* in the app menu puts that board back (th
 data is disposable: no migration. Integrations in Next only against the Notion sandbox (`docs/testing/notion-sandbox.md`):
 it starts without any token, so connect the sandbox integration, never the real workspace.
 
+**Scenarios** (#1036): the command palette (`Cmd+K`) has the group *Szenario laden*: the Local board (also with sub
+tasks), the day close (also all done), the new day (three variants), the demo board, Notion and Local + Notion. They are
+the dev seed modes (`lib/seedScenarios.ts`, the same fixtures as `?seed=`). Picking one opens one confirm row (it replaces
+all data of the app; the previous data file goes to `backups/`), then the window reloads onto the board. The Notion
+scenarios run on an in-app stub (`lib/kandoNextNotionStub.ts`, the server stub's logic from `lib/notionStubCore.ts`): no
+token, no request to Notion, writes kept across restarts. The stub token lives in memory only: the Keychain (e.g. the
+sandbox token) is never written or deleted, and a later non-Notion scenario brings that token back on the next start.
+The same group exists in `nuxt dev` in a browser (it loads the `?seed=` URL), never in `tauri dev`, production or the web.
+
+**New in this build** (#1037): `next:install` writes `build-info.json` (every PR on `next` since `main`: number, title
+without the `type(scope):` prefix, at most three steps of its `## Try this` section, or its `Try in Next:` lines) and
+hands its path to the build (`KANDO_NEXT_BUILD_INFO`, baked in as `__KANDO_NEXT_BUILD__`). On the first start of a build
+with PRs the app has not shown, a toast names the build and the count; its button and the palette row *Neu in diesem
+Build* open the list, new PRs first. The app remembers the shown PRs in `localStorage` (`kando-next-seen-prs`, outside the
+data file), so scenarios and resets keep it.
+
 ## Where things live
 
 | What | Where |
@@ -220,4 +236,4 @@ it starts without any token, so connect the sandbox integration, never the real 
 | Updater UI | `pages/settings/updates.vue`, `components/updates/UpdateDialog.vue`, `composables/useAppUpdater.ts` |
 | Release notes (#226) | `release-notes/`, parser `lib/releaseNotesFormat.mjs`, gate `scripts/release/notes.mjs`, app `lib/releaseNotes.ts`, `composables/useWhatsNew.ts`, `components/updates/WhatsNewDialog.vue`, `lib/updateNotes.ts` |
 | Log file | `~/Library/Logs/io.github.jaylouiz.kan-do/kan-do.log` (5 files, about 1 MB each) |
-| Kan-do Next (#953, #954) | overlay `src-tauri/tauri.next.conf.json`, icons `src-tauri/icons/next/`, web side `lib/kandoNext.ts`, `plugins/01.kando-next.client.ts`, command `scripts/next-install.mjs` + `scripts/next-install/core.mjs` |
+| Kan-do Next (#953, #954, #1036, #1037) | overlay `src-tauri/tauri.next.conf.json`, icons `src-tauri/icons/next/`, web side `lib/kandoNext.ts`, `plugins/01.kando-next.client.ts`, scenarios and build notes `plugins/kando-next-tools.client.ts`, `lib/nextScenarios.ts`, `lib/kandoNextNotionStub.ts`, `lib/kandoNextNotes.ts`, command `scripts/next-install.mjs` + `scripts/next-install/core.mjs` |

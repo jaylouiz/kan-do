@@ -15,7 +15,7 @@ import { FINGERPRINT_PROPERTIES, diffFingerprint, readFingerprintDir, writeFinge
  * and commit the JSON files. (Pixel baselines stay macOS-local, `visual-regression.spec.ts`.)
  */
 
-const FINGERPRINT_DIR = resolve(__dirname, 'snapshots/ui-catalog')
+const FINGERPRINT_DIR = resolve(import.meta.dirname, 'snapshots/ui-catalog')
 const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']
 
 /** `view` is the query of a view (`c=UButton`, `v=all`); see dev-tools/ui-catalog/catalogNav.ts. */

@@ -53,6 +53,13 @@ export interface FetchedTasks {
    * the next list lacks it too. Absent or false: one read, a task the list lacks is gone.
    */
   readInParts?: boolean
+  /**
+   * The list's completed tasks and sub tasks may be incomplete (#952, #994: Todoist's best-effort read of today's
+   * completed items failed, the open ones arrived). `mergeTasks` then keeps every task (Done or open, #999) and every sub
+   * task row that the list lacks: it may only be completed at the source. Absent or false: the list holds every task and sub
+   * task the source lists.
+   */
+  doneTasksPartial?: boolean
 }
 
 /** What `create` may need to know about the board (#528). */
@@ -65,6 +72,13 @@ export interface CreateContext {
 export interface RestoreContext extends CreateContext {
   /** An earlier restore's create of this task ended with an unknown outcome: the page may exist. */
   createUncertain?: CreateUncertain
+  /**
+   * The request id of this restore's create (#1029, `TrashEntry.restoreRequestId`): the same for every retry of the
+   * restore, a new one after a create the source refused (`createRefused`). A source that runs one id once sends it
+   * (Todoist: the Sync command's `uuid`), so a retry after a lost answer makes nothing twice; Notion ignores it (it looks
+   * for the page of a doubtful create instead, `createUncertain`).
+   */
+  requestId?: string
 }
 
 export interface TaskSourceAdapter {
@@ -211,7 +225,9 @@ export interface TaskSourceAdapter {
    * and writes the snapshot, creating a new page when the old one is gone. Todoist: creates a new task
    * (a new `externalId`; comments and other data kan-do never stored are not restored). Rejects on failure. A create
    * that ends with an unknown outcome (#535) is the one failure `createOutcomeUnknown` says so for: `ctx.createUncertain`
-   * of a later restore makes a source that can tell look for the page first (Notion, through `create`).
+   * of a later restore makes a source that can tell look for the page first (Notion, through `create`). Todoist sends
+   * its create under `ctx.requestId` instead, which it runs once (#1029); a create it refused without making anything
+   * rejects with `createRefused: true`, and the caller drops the id.
    */
   restore(task: Task, ctx?: RestoreContext): Promise<Task>
 
@@ -223,8 +239,10 @@ export interface TaskSourceAdapter {
    *
    * `addSubtask` creates `row` (open, with its title) under `parent` at the 1-based position `order` and resolves to the
    * id the source gave it. `requestId` is sent as the request id: one per create attempt, the same for a retry of that
-   * attempt (a repeat after an unknown outcome is the same request to a source that honours it), a new one for a later
-   * create of the same row. Never `row.id`.
+   * attempt, a new one for a later create of the same row. Never `row.id`. The source must run one id once and answer a
+   * repeat after an unknown outcome with the item it created first (Todoist: the Sync command's `uuid`, #1028). A
+   * create the source answered without creating anything rejects with `createRefused: true`: `useTaskSync` then drops
+   * the id, so the next push is a new attempt.
    */
   addSubtask?(parent: Task, row: Subtask, order: number, requestId: string): Promise<string>
 

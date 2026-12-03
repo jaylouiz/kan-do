@@ -15,7 +15,7 @@ vi.mock('~/store/taskStatistics', () => ({
 // `failing` holds the calls ("close:t1") that fail with an HTTP 500, like the SDK's rewrapped request error.
 const sdkCalls: string[] = []
 const failing = new Set<string>()
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     const request = (name: string) => async (id: string) => {
       sdkCalls.push(`${name}:${id}`)

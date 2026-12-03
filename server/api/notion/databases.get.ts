@@ -41,7 +41,7 @@ export default defineEventHandler(async (event) => {
   const parentId = query.parentId as string | undefined
 
   if (isNotionStubEnabled(token)) {
-    const databases = getStubbedDatabases<DatabaseSummary[]>()
+    const databases = getStubbedDatabases<DatabaseSummary[]>(token)
     if (parentId) {
       return databases.filter((db) =>
         db.dataSources.some((source) => source.databaseId === parentId),

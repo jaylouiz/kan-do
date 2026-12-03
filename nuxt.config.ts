@@ -3,6 +3,7 @@ import { defineNuxtConfig } from 'nuxt/config'
 import * as fs from 'fs'
 import { fileURLToPath } from 'node:url'
 import { isDevInstance, removeDevPages, shouldShipDevPages } from './lib/devPages'
+import { parseBuildInfo } from './lib/kandoNextNotes'
 import { buildManifest } from './scripts/ui-manifest.mjs'
 import { PUBLIC_ASSETS } from './worker/public-assets'
 import postcssBreakpoints, { viteBreakpointDefinitions } from './scripts/postcss-breakpoints.mjs'
@@ -12,6 +13,16 @@ const packageJson = fs.readFileSync('./package.json', 'utf8')
 const version = JSON.parse(packageJson).version || 0
 
 const isDev = process.env.NODE_ENV !== 'production'
+/** The build info of a Kan-do Next build (#1037), or null. */
+function readKandoNextBuildInfo(path: string | undefined) {
+  if (!path) return null
+  try {
+    return parseBuildInfo(fs.readFileSync(path, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
 /** This checkout's own `.claude` folder as a watcher glob (see `ignore` below: root-anchored, a worktree lives inside one). */
 const CLAUDE_DIR = `${fileURLToPath(new URL('./.claude', import.meta.url))}/**`
 
@@ -82,7 +93,7 @@ export default defineNuxtConfig({
     // Closed-at-start dialogs load on first open (#288): Nuxt would still prefetch every dynamic chunk after load, which
     // fetches the code the lazy mount exists to avoid. Their chunks stay out of the prefetch and preload hints.
     'build:manifest'(manifest) {
-      const lazyDialogs = /(^|\/)(CommandPalette|DayCloseStage|NewDayRecap|FeedbackDialog|ElementPickerBar|UpdateDialog|WhatsNewDialog)\.vue$/
+      const lazyDialogs = /(^|\/)(CommandPalette|DayCloseStage|NewDayRecap|FeedbackDialog|ElementPickerBar|UpdateDialog|WhatsNewDialog|NextNotesDialog)\.vue$/
       for (const [key, entry] of Object.entries(manifest)) {
         if (lazyDialogs.test(key) || (entry.src && lazyDialogs.test(entry.src))) {
           entry.prefetch = false
@@ -358,7 +369,7 @@ export default defineNuxtConfig({
       include: [
         'pinia',
         'pinia-plugin-persistedstate',
-        '@doist/todoist-api-typescript',
+        '@todoist/sdk',
         '@tauri-apps/api/app',
         '@tauri-apps/api/core',
         '@tauri-apps/api/event',
@@ -389,6 +400,9 @@ export default defineNuxtConfig({
       // Kan-do Next (#953): the internal sprint test app (`src-tauri/tauri.next.conf.json`, `npm run next:install`).
       // Its seed start and "Testdaten neu laden" (lib/kandoNext.ts) are tree-shaken out of every other build.
       '__KANDO_NEXT__': process.env.KANDO_NEXT === '1',
+      // What a Kan-do Next build contains (#1037): `npm run next:install` writes it and passes its path; `null` in every other
+      // build, and when the file is missing or unreadable (the build goes on, the app then shows no notes)
+      '__KANDO_NEXT_BUILD__': JSON.stringify(process.env.KANDO_NEXT === '1' ? readKandoNextBuildInfo(process.env.KANDO_NEXT_BUILD_INFO) : null),
       // The dev instance (#946) gets it for `?seed=` (plugins/e2e-seed.client.ts). It also lets the Notion stub token and
       // `?seed=notion` through there, but that build has no Notion routes (the Worker answers 404), so such a board only shows sync errors.
       '__NOTION_STUB_ALLOWED__': process.env.NOTION_STUB_ENABLED === 'true'
