@@ -6,7 +6,7 @@
  * fetches every connected source through its adapter. Adapters are thin wrappers: the integration classes
  * keep their behaviour. Adapters receive tasks, never ids: an integration is addressed by `externalIdOf(task)`.
  */
-import type { CreateUncertain, PendingClear, Task } from '~/types/task'
+import type { CreateUncertain, PendingClear, Subtask, Task } from '~/types/task'
 import type { TaskStatus } from '~/types/taskStatus'
 import type { IntegrationHealth } from '~/types/integration'
 import type { SourceCapabilities, SourceId } from '~/types/taskSource'
@@ -120,6 +120,14 @@ export interface TaskSourceAdapter {
   readonly capabilities?: SourceCapabilities
 
   /**
+   * `true` for a source whose close of a task also closes its open sub tasks and whose reopen of a sub task also reopens
+   * the task (Todoist, #940). kan-do keeps the rows as they are: `update` closes only the task, no untick of a row is sent
+   * while the source holds the task closed (a tick is, for a child made while it was closed), a fetch leaves the rows of a task the source holds closed alone, and after a
+   * reopen of the task the push reopens the rows that are open in kan-do.
+   */
+  readonly closesSubtasksWithTask?: boolean
+
+  /**
    * `true` for a source that holds neither a time box, a priority nor the ad-hoc marker of its tasks (Apple Reminders,
    * #551): `mergeTasks` keeps kan-do's own values of a task it already holds, because a fetch carries only defaults.
    */
@@ -206,6 +214,25 @@ export interface TaskSourceAdapter {
    * of a later restore makes a source that can tell look for the page first (Notion, through `create`).
    */
   restore(task: Task, ctx?: RestoreContext): Promise<Task>
+
+  /**
+   * Sub task writes (#940), present on a source that holds a task's sub tasks as items of its own (Todoist: child
+   * tasks; `capabilities.subtasks`). Local has none: its list lives in the store. `useTaskSync` sends one write at a
+   * time, the difference between what the source holds and the task's list (`nextSubtaskWrite`), and notes each one
+   * that went through, so every method does exactly one thing and rejects on any failure.
+   *
+   * `addSubtask` creates `row` (open, with its title) under `parent` at the 1-based position `order` and resolves to the
+   * id the source gave it. `requestId` is sent as the request id: one per create attempt, the same for a retry of that
+   * attempt (a repeat after an unknown outcome is the same request to a source that honours it), a new one for a later
+   * create of the same row. Never `row.id`.
+   */
+  addSubtask?(parent: Task, row: Subtask, order: number, requestId: string): Promise<string>
+
+  /** Writes a row's title, done state or 1-based position (whichever is given) to the item `externalId`. */
+  updateSubtask?(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void>
+
+  /** Deletes the item `externalId` at the source. Rejects on failure; the caller takes "not found" (404) as done. */
+  removeSubtask?(externalId: string): Promise<void>
 
   /**
    * Whether archiving a task is a status write on the source's side (Notion with an archive status mapped, or

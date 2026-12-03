@@ -8,7 +8,7 @@
 @responsibility
 - Display task properties as labelled cells (the row is shared with the add form, #161), the note, and custom fields
 - Every property is a row in a stable position; unset Thema/Aktivität show the empty "Auswählen" state (#161)
-- One fixed frame with tabs (#870, user, 2026-11-26: layout C replaces the one grid as tall as its content of #846, because only a fixed frame gives a controlled height; the footer line of #846 stays): the title row first (title, task menu, close button, at the same place in every state), the planned-days line or the carried-over question under the title, then the tabs (`UTabs` link, "Switch a view in a page" inside the sheet) and the footer line (TaskDetailMetadata: source, creation date and, for ad-hoc work, its badge, #886: not under the title, so the title block stays the same height) under every tab. "Details": the standard properties as a two-column grid (`.task-detail-grid`: Status, Heute / Thema, Aktivität / Priorität, Timebox / time spent; the DOM order is the shown order). "Notiz": the note alone (TaskDetailNotes, no label of its own); its tab carries a small mark when the task has a note (a note is not counted), with "vorhanden" for assistive tech; a source that owns the text shows the tab only when there is a note. "Eigenschaften": the board's extra properties in the same grid (TaskDetailCustomFields), the tab shows their count; no tab on a board without them. The sheet opens on Details every time (the tab is local state, reset with the task); a tab that goes away while open hands over to Details. Desktop sheet (`TaskMorphShell`): the frame is fixed, the open tab's body takes what the title block, the tabs and the footer line leave and is the one scroll area. A body longer than the frame shows a soft shadow at the edge that continues (`.task-scroll-cue`, #871). Drawer: one scrolling page, the tab list sticks to the top of it so Details is one tap away from a long note (#871), the grid in one column, and the body keeps a minimum height (`min-h-96`: the seven rows of Details with the body's padding) so a shorter tab does not lower the drawer. The inactive tabs are not mounted: an open editor ends by its blur when the tab is left, as it does for any click outside
+- One fixed frame with tabs (#870, user, 2026-11-26: layout C replaces the one grid as tall as its content of #846, because only a fixed frame gives a controlled height; the footer line of #846 stays): the title row first (title, task menu, close button, at the same place in every state), the planned-days line or the carried-over question under the title, then the tabs (`UTabs` link, "Switch a view in a page" inside the sheet) and the footer line (TaskDetailMetadata: source, creation date and, for ad-hoc work, its badge, #886: not under the title, so the title block stays the same height) under every tab. "Details": the standard properties as a two-column grid (`.task-detail-grid`: Status, Heute / Thema, Aktivität / Priorität, Timebox / time spent; the DOM order is the shown order). "Teilaufgaben" (#940, between Details and Notiz, only for a task whose source has sub tasks: Local, Todoist): the checklist alone (SubtaskChecklist), the tab shows done/total as an outline badge once there is a sub task (read as "2 von 5 Teilaufgaben erledigt"). "Notiz": the note alone (TaskDetailNotes, no label of its own); its tab carries a small mark when the task has a note (a note is not counted), with "vorhanden" for assistive tech; a source that owns the text shows the tab only when there is a note. "Eigenschaften": the board's extra properties in the same grid (TaskDetailCustomFields), the tab shows their count; no tab on a board without them. The sheet opens on Details every time (the tab is local state, reset with the task); a tab that goes away while open hands over to Details. Desktop sheet (`TaskMorphShell`): the frame is fixed, the open tab's body takes what the title block, the tabs and the footer line leave and is the one scroll area. A body longer than the frame shows a soft shadow at the edge that continues (`.task-scroll-cue`, #871). Drawer: one scrolling page, the tab list sticks to the top of it so Details is one tap away from a long note (#871), the grid in one column, and the body keeps a minimum height (`min-h-96`: the seven rows of Details with the body's padding) so a shorter tab does not lower the drawer. The inactive tabs are not mounted: an open editor ends by its blur when the tab is left, as it does for any click outside
 - Provide formatted display of all task metadata
 - Task menu (#705, TaskSheetMenu; reverses #244's bottom row): open in source, move to source, "Kam spontan dazu" (checked entry), "ID kopieren" and Delete behind one ⋯ button in the title row. Desktop: left of the shell's close button (`inset-e-14 top-4`); drawer: beside the title. It follows the title in the DOM, so the tab order is close, title, menu. The id is shown nowhere: `copyId` copies it and confirms with a toast, a failure reports through `useErrorHandler` (`copy_id`)
 - Render error state when task not found
@@ -130,6 +130,11 @@
           <span class="size-1.5 rounded-full bg-primary" aria-hidden="true" />
           <span class="sr-only">{{ t('task.detail.tabNotesFilled') }}</span>
         </span>
+        <!-- Sub tasks (#940): done/total once there is one; the numerals are read as a sentence -->
+        <UBadge v-else-if="item.value === 'subtasks' && subtaskProgressNow.total > 0" color="neutral" variant="outline" data-testid="subtask-tab-count">
+          <span aria-hidden="true">{{ t('task.subtasks.count', { done: subtaskProgressNow.done, total: subtaskProgressNow.total }) }}</span>
+          <span class="sr-only">{{ t('task.subtasks.countAria', { done: subtaskProgressNow.done, total: subtaskProgressNow.total }) }}</span>
+        </UBadge>
         <UBadge v-else-if="item.value === 'props'" color="neutral" variant="outline" :label="customList.length" />
       </template>
 
@@ -332,6 +337,11 @@
       </div>
       </template>
 
+      <!-- Sub tasks (#940): the checklist has the whole tab; only for a source that has sub tasks -->
+      <template #subtasks>
+        <SubtaskChecklist :task-id="task.id" :can-complete="task.status !== TaskStatus.Done" @complete="changeStatus(TaskStatus.Done)" />
+      </template>
+
       <!-- 2. The note: the tab names it, so it has no label of its own -->
       <template #notes>
         <div data-testid="task-notes-column">
@@ -391,6 +401,8 @@ import TaskPropertyRow from '~/components/task/TaskPropertyRow.vue';
 import TaskDetailNotes from '~/components/task/TaskDetailNotes.vue';
 import TaskDetailMetadata from '~/components/task/TaskDetailMetadata.vue';
 import TaskSheetMenu from '~/components/task/TaskSheetMenu.vue';
+import SubtaskChecklist from '~/components/task/SubtaskChecklist.vue';
+import { subtaskProgress } from '~/lib/subtasks';
 import TaskPropertySelect from '~/components/task/TaskPropertySelect.vue';
 import DatePickerField from '~/components/task/DatePickerField.vue';
 import { doneDayBounds } from '~/lib/doneDay';
@@ -596,11 +608,15 @@ const canEditText = computed(() => sourceCan(task.value?.source ?? 'local', 'edi
 
 // Tabs (#870): the sheet opens on Details every time. A tab exists only when it has something to show or to add:
 // Eigenschaften on a board with extra properties, Notiz unless the source owns the text and the task has no note (Reminders, #551).
-type DetailTab = 'details' | 'notes' | 'props';
+// Teilaufgaben (#940) for a task whose source has sub tasks (`sourceCan`), between Details and Notiz; never in a preview.
+type DetailTab = 'details' | 'subtasks' | 'notes' | 'props';
 const tab = ref<DetailTab>('details');
 const hasNotesTab = computed(() => canEditText.value || !!task.value?.notes);
+const hasSubtasksTab = computed(() => !props.isPreview && !!task.value && sourceCan(task.value.source, 'subtasks'));
+const subtaskProgressNow = computed(() => subtaskProgress(hasSubtasksTab.value ? task.value?.subtasks : undefined));
 const tabs = computed<{ label: string; value: DetailTab; slot: DetailTab }[]>(() => [
   { label: t('task.detail.tabDetails'), value: 'details', slot: 'details' },
+  ...(hasSubtasksTab.value ? [{ label: t('task.subtasks.tab'), value: 'subtasks' as const, slot: 'subtasks' as const }] : []),
   ...(hasNotesTab.value ? [{ label: t('task.field.notes'), value: 'notes' as const, slot: 'notes' as const }] : []),
   ...(hasCustom.value ? [{ label: t('task.field.properties'), value: 'props' as const, slot: 'props' as const }] : []),
 ]);

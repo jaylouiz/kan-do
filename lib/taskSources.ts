@@ -11,6 +11,7 @@ import type { IBoardConfig } from '~/types/state'
 import { translate } from '~/lib/i18n'
 import type { ErrorContext } from '~/lib/errorMessages'
 import { SOURCE_META } from '~/utils/sourceMeta'
+import { normalizeSubtasks } from '~/lib/subtasks'
 import type { CreateUncertain, PendingClear, PendingMove, PendingSync, Task } from '~/types/task'
 import {
   INTEGRATION_SOURCE_IDS,
@@ -132,16 +133,21 @@ export function normalizePendingSync(raw: unknown): PendingSync | undefined {
   const dateWrite = typeof raw.dateWrite === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dateWrite) ? raw.dateWrite : undefined
   // #780: the clears a push still has to write; unknown entries are dropped, a malformed value reads as none
   const clears = normalizeClears(raw.clears)
+  // #940: what the source holds of the task's sub tasks; an empty list is a value (the source holds none), a malformed
+  // one reads as none (no sub task write is sent for this marker)
+  const subtasksHeld = Array.isArray(raw.subtasksHeld) ? (raw.subtasksHeld.length === 0 ? raw.subtasksHeld as [] : normalizeSubtasks(raw.subtasksHeld)) : undefined
   const exact = raw.since === since && raw.attempts === attempts && raw.lastError === lastError
     && raw.upstreamDone === upstreamDone && raw.createUncertain === doubt && (doubt === undefined || Object.keys(doubt).length === (doubt.at === undefined ? 2 : 3))
-    && raw.dateWrite === dateWrite && raw.clears === clears
+    && raw.dateWrite === dateWrite && raw.clears === clears && raw.subtasksHeld === subtasksHeld
     && Object.keys(raw).length === 3 + (upstreamDone === undefined ? 0 : 1) + (doubt === undefined ? 0 : 1) + (dateWrite === undefined ? 0 : 1) + (clears === undefined ? 0 : 1)
+      + (subtasksHeld === undefined ? 0 : 1)
   return exact ? (raw as unknown as PendingSync) : {
     since, attempts, lastError,
     ...(upstreamDone === undefined ? {} : { upstreamDone }),
     ...(doubt === undefined ? {} : { createUncertain: { since: doubt.since, ...(doubt.at === undefined ? {} : { at: doubt.at }), title: doubt.title } }),
     ...(dateWrite === undefined ? {} : { dateWrite }),
     ...(clears === undefined ? {} : { clears }),
+    ...(subtasksHeld === undefined ? {} : { subtasksHeld }),
   }
 }
 
@@ -207,19 +213,23 @@ export function normalizeTasks<T>(tasks: T[], fallback: SourceId): T[] {
       ? null
       : uncreated ? null
       : typeof task.externalId === 'string' && task.externalId !== '' ? task.externalId : task.id
+    // #940: a malformed list or row reads as none; a task stored without sub tasks has no field and stays as it is
+    const subtasks = task.subtasks === undefined ? undefined : normalizeSubtasks(task.subtasks)
     if (
       task.source === source
       && task.externalId === externalId
       && task.pendingSync === pendingSync
       && task.pendingMove === pendingMove
+      && task.subtasks === subtasks
       && !('sourceData' in task)
     ) return task
     changed = true
-    const { pendingSync: _sync, pendingMove: _move, sourceData: _sourceData, ...rest } = task
+    const { pendingSync: _sync, pendingMove: _move, sourceData: _sourceData, subtasks: _subtasks, ...rest } = task
     return {
       ...rest,
       source,
       externalId,
+      ...(subtasks ? { subtasks } : {}),
       ...(pendingSync ? { pendingSync } : {}),
       ...(pendingMove ? { pendingMove } : {}),
     } as T
@@ -285,15 +295,17 @@ export function sourceHomeUrl(source: SourceId, ids: { notionDatabaseId?: string
 }
 
 /**
- * What a source does not allow (#551). A source that is not listed allows everything (Local, Notion). Todoist cannot create
+ * What a source does not allow (#551). A source that is not listed allows everything (Local). Notion has no sub tasks in
+ * kan-do yet (#940; its sub-items are #949). Todoist cannot create
  * yet (no connect UI, no create): new tasks stay Local there. Apple Reminders is read-only in kan-do: a done tick is the one
  * write (title and notes stay Reminders', no create, no delete, no move out). These are the same flags the adapters expose as
  * `TaskSourceAdapter.capabilities`; the consumers (move targets, add target, menus, sheet) ask `sourceCan`, never the
  * source's name.
  */
 export const SOURCE_CAPABILITIES: Partial<Record<SourceId, SourceCapabilities>> = {
-  todoist: { create: false, remove: true, moveOut: true, editText: true },
-  reminders: { create: false, remove: false, moveOut: false, editText: false },
+  notion: { create: true, remove: true, moveOut: true, editText: true, subtasks: false },
+  todoist: { create: false, remove: true, moveOut: true, editText: true, subtasks: true },
+  reminders: { create: false, remove: false, moveOut: false, editText: false, subtasks: false },
 }
 
 /** Whether `source` allows `capability` (absent from the table: yes). */

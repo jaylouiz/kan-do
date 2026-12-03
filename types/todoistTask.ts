@@ -25,6 +25,8 @@ interface ITodoistTask {
   isCompleted: boolean | null;
   labels: string[] | null;
   order?: number | null;
+  /** Position among the tasks of the same parent (the SDK's `childOrder`); orders a task's sub tasks (#940). */
+  childOrder?: number | null;
   parentId: string | null;
   priority: number | null;
   projectId: string | null;

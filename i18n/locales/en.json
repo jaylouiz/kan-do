@@ -511,6 +511,21 @@
         "everyMonths": "every {n} months",
         "everyYears": "every {n} years"
       }
+    },
+    "subtasks": {
+      "tab": "Subtasks",
+      "count": "{done}/{total}",
+      "countAria": "{done} of {total} subtasks done",
+      "listLabel": "Subtasks",
+      "rowLabel": "Subtask",
+      "delete": "Delete “{title}”",
+      "deleted": "Subtask deleted",
+      "add": "Add subtask",
+      "empty": "No subtasks yet. Break the task into small steps, and the first one can be tiny.",
+      "allDone": "All subtasks are done. Is the task done too?",
+      "tick": "Check off “{title}”",
+      "move": "Move “{title}”",
+      "moved": "“{title}” is now at position {position} of {total}."
     }
   },
   "source": {

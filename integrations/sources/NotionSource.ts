@@ -6,7 +6,7 @@
 import type { CreateUncertain, PendingClear, Task } from '~/types/task'
 import type { IntegrationHealth } from '~/types/integration'
 import type { NotionIntegration } from '~/integrations/NotionIntegration'
-import { externalIdOf, sourceSyncsTime } from '~/lib/taskSources'
+import { SOURCE_CAPABILITIES, externalIdOf, sourceSyncsTime } from '~/lib/taskSources'
 import { CreateLookupError, CreateWaitingError } from '~/lib/integrationHealth'
 import { createMayLandUntil } from '~/lib/createLookup'
 import { SourceNotConfiguredError, type CreateContext, type FetchedTasks, type RestoreContext, type TaskSourceAdapter } from './types'
@@ -30,6 +30,8 @@ const NOT_CONFIGURED = 'Notion integration is not properly configured'
 export class NotionSource implements TaskSourceAdapter {
   readonly id = 'notion' as const
   readonly syncsTime = sourceSyncsTime('notion')
+  /** Everything but sub tasks (#940: Notion sub-items are #949). */
+  readonly capabilities = SOURCE_CAPABILITIES.notion!
 
   constructor(private readonly deps: NotionSourceDeps) {}
 

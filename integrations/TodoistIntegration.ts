@@ -1,7 +1,7 @@
 import { TodoistApi } from "@doist/todoist-api-typescript";
 import type { CustomFetch } from "@doist/todoist-api-typescript";
 import { TaskStatus } from "~/types/taskStatus";
-import type { Task } from "~/types/task";
+import type { Subtask, Task } from "~/types/task";
 import type { ITodoistTask } from "~/types/todoistTask";
 import type { ITodoistLabel } from "~/types/todoistLabel";
 import type { ITodoistProject } from "~/types/todoistProject";
@@ -85,6 +85,50 @@ export function createTimeoutFetch(timeoutMs: number = TODOIST_TIMEOUT_MS, fetch
   };
 }
 
+/**
+ * Splits a Todoist list into the tasks kan-do shows as cards and the sub tasks of each (#940). A task whose parent is
+ * in the list is a row of the furthest ancestor the list holds (children of children too, depth first, each level in
+ * Todoist's `childOrder`); a task without a parent, or whose parent the list lacks, stays a task as before. A task
+ * named twice (completed today and still listed as open) counts once, the first one.
+ * @returns `tasks` in the order of the list, and the rows of each task that has some, keyed by the task's Todoist id
+ */
+export function groupSubtasks(items: readonly ITodoistTask[]): { tasks: ITodoistTask[]; rowsByTask: Map<string, Subtask[]> } {
+  const byId = new Map<string, ITodoistTask>();
+  for (const item of items) if (!byId.has(item.id)) byId.set(item.id, item);
+  const childrenOf = new Map<string, ITodoistTask[]>();
+  const tasks: ITodoistTask[] = [];
+  for (const item of byId.values()) {
+    const parent = item.parentId !== null && item.parentId !== item.id ? byId.get(item.parentId) : undefined;
+    if (!parent) tasks.push(item);
+    else childrenOf.set(parent.id, [...(childrenOf.get(parent.id) ?? []), item]);
+  }
+  const rowsByTask = new Map<string, Subtask[]>();
+  const seen = new Set<string>();
+  const collect = (task: ITodoistTask): void => {
+    const rows: Subtask[] = [];
+    seen.add(task.id);
+    const walk = (parentId: string): void => {
+      const children = [...(childrenOf.get(parentId) ?? [])].sort((a, b) => (a.childOrder ?? 0) - (b.childOrder ?? 0));
+      for (const child of children) {
+        if (seen.has(child.id)) continue;
+        seen.add(child.id);
+        rows.push({ id: child.id, title: child.content ?? 'Ohne Titel', done: child.isCompleted !== false, externalId: child.id });
+        walk(child.id);
+      }
+    };
+    walk(task.id);
+    if (rows.length > 0) rowsByTask.set(task.id, rows);
+  };
+  for (const task of [...tasks]) collect(task);
+  // Items that name each other as parent (no root reaches them): the first is a task, so nothing is lost
+  for (const item of byId.values()) {
+    if (seen.has(item.id)) continue;
+    tasks.push(item);
+    collect(item);
+  }
+  return { tasks, rowsByTask };
+}
+
 export class TodoistIntegration {
   private apiToken: string;
   private todoistApi: TodoistApi;
@@ -137,27 +181,48 @@ export class TodoistIntegration {
     this.todoistProjects = await this.getTodoistProjects();
 
     // Step 1: Get Completed Tasks (from today), best effort
-    const completedTasks = await this.getCompletedBoardTasks();
+    const completed = await this.getCompletedBoardTasks();
 
     // Step 2: every open task (all pages), decides the fetch
-    const activeTasks = this.mapTodoistTaskArrayToTaskArray(
-      await this.getOpenTodoistTasks(),
-    );
+    const open = await this.getOpenTodoistTasks();
 
-    return [...completedTasks, ...activeTasks];
+    // Step 3 (#940): a task under another task of the list is a row of that task's checklist, never a card
+    const { tasks, rowsByTask } = groupSubtasks([...completed, ...open]);
+    return this.mapTodoistTaskArrayToTaskArray(tasks).map((task) => {
+      const rows = rowsByTask.get(task.externalId ?? '');
+      return rows ? { ...task, subtasks: rows } : task;
+    });
   }
 
   /**
    * The tasks completed today. Optional enrichment, as before #318: a failing completed-tasks request
    * (#343) is skipped, so the active tasks still arrive and the source stays healthy.
    */
-  private async getCompletedBoardTasks(): Promise<Array<Task>> {
+  private async getCompletedBoardTasks(): Promise<ITodoistTask[]> {
     try {
-      return this.mapTodoistTaskArrayToTaskArray(await this.getCompletedTodayTasks());
+      return await this.getCompletedTodayTasks();
     } catch (error) {
       if (import.meta.dev) console.warn('Skipping the completed Todoist tasks of today:', error);
       return [];
     }
+  }
+
+  /**
+   * Creates a sub task (#940): an open child task of `parentId` with `title` at the 1-based position `order`.
+   * `requestId` goes out as the request's id, so a repeat after an unknown outcome is the same request (whether
+   * Todoist drops the repeat is unverified against a live account). Resolves to the new task's id; throws on failure.
+   */
+  async addSubtask(parentId: string, row: { title: string; order: number; requestId: string }): Promise<string> {
+    const created = await this.written(() => this.todoistApi.addTask({ content: row.title || 'Untitled', parentId, order: row.order }, row.requestId));
+    return created.id.toString();
+  }
+
+  /** Writes the title or the 1-based position of a sub task (#940). Throws on failure. */
+  async updateSubtask(id: string, change: { title?: string; order?: number }): Promise<void> {
+    await this.written(() => this.todoistApi.updateTask(id, {
+      ...(change.title !== undefined ? { content: change.title || 'Untitled' } : {}),
+      ...(change.order !== undefined ? { order: change.order } : {}),
+    }));
   }
 
   /**
@@ -374,6 +439,17 @@ export class TodoistIntegration {
     }
     if (!isSuccess) {
       throw new Error(unconfirmedMessage);
+    }
+  }
+
+  /** Runs a write that resolves to a value; failures are turned into rejections like `confirmed` does. */
+  private async written<T>(write: () => Promise<T>): Promise<T> {
+    try {
+      return await write();
+    } catch (error) {
+      if (isTodoistTimeoutError(error)) throw error;
+      const original = error instanceof Error ? error.message : String(error);
+      throw new Error(`Todoist: ${original}`, { cause: error });
     }
   }
 

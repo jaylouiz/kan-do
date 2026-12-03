@@ -5,6 +5,7 @@
   - button "Aufgabenmenü"
   - tablist "Bereich":
     - tab "Details" [selected]
+    - tab "Teilaufgaben"
     - tab "Notiz vorhanden"
   - tabpanel "Details":
     - text: Status

@@ -262,3 +262,97 @@ button[data-slot='base'].task-property-value[aria-haspopup='listbox']:focus-visi
     radial-gradient(farthest-side at 50% 0, color-mix(in oklab, var(--ui-text) 20%, transparent), transparent) top / 100% 0.75rem no-repeat scroll,
     radial-gradient(farthest-side at 50% 100%, color-mix(in oklab, var(--ui-text) 20%, transparent), transparent) bottom / 100% 0.75rem no-repeat scroll;
 }
+
+@layer components {
+/* ========================================
+ * Sub tasks (#940): the checklist in the task sheet's tab (SubtaskChecklist, SubtaskRow)
+ * ======================================== */
+
+.subtask-list__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* A row: handle, checkbox, title, delete button. 36 px with a mouse, 44 px on a phone and on touch */
+.subtask-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+}
+
+/* The row lifted by a drag keeps the sheet's fill, so the rows it passes do not show through */
+.subtask-row--dragging {
+  border-radius: var(--ui-radius);
+  background: var(--ui-bg-elevated);
+  user-select: none;
+}
+
+/* Handle and delete button: quiet until the pointer is on the row or anything in it has focus (the keyboard reaches both) */
+.subtask-row__quiet {
+  opacity: 0;
+}
+
+.subtask-row:hover .subtask-row__quiet,
+.subtask-row:focus-within .subtask-row__quiet,
+.subtask-row--dragging .subtask-row__quiet {
+  opacity: 1;
+}
+
+.subtask-row__handle {
+  cursor: grab;
+  touch-action: none;
+}
+
+/* The plus of the last row stands in the checkbox's column: past the handle's place (a 32 px button and the row's gap) */
+.subtask-row--add .subtask-row__plus {
+  display: flex;
+  flex-shrink: 0;
+  justify-content: center;
+  margin-inline-start: 2.5rem;
+}
+
+/* The checkbox's label: its hit area */
+.subtask-row__check {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (--phone), (hover: none) {
+  /* Handle, checkbox and title are 44 px targets side by side: the targets carry the spacing, not a gap */
+  .subtask-row {
+    gap: 0;
+    min-height: 2.75rem;
+  }
+
+  .subtask-row__check {
+    align-self: stretch;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  .subtask-row [data-inline-editable] [role='button'] {
+    min-height: 2.75rem;
+  }
+
+  .subtask-row__handle {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+
+  /* The plus stands in the checkbox's 44 px column, past the handle's 44 px */
+  .subtask-row--add .subtask-row__plus {
+    min-width: 2.75rem;
+    margin-inline-start: 2.75rem;
+  }
+
+  .subtask-row__quiet {
+    opacity: 1;
+  }
+}
+}
