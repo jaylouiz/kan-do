@@ -1534,8 +1534,8 @@ export const useTasksStore = defineStore("tasks", () => {
    *   held as one of these values `fetchedTasks` is only a part of what the source holds. Such a task that the list
    *   lacks stays as it is, and so does a task with unpushed changes; every other task the list lacks is dropped.
    *   `doneTasksPartial` (`FetchedTasks.doneTasksPartial`, #952, #994: Todoist's completed-today read failed): the
-   *   list's completed tasks and sub tasks may be missing, so a task held Done that the list lacks stays as it is
-   *   (#994), and so does a held row the list lacks (#952). `closesSubtasksWithTask`
+   *   list's completed tasks and sub tasks may be missing, so a task the list lacks stays as it is, Done (#994) or
+   *   open (completed at the source today, #999), and so does a held row the list lacks (#952). `closesSubtasksWithTask`
    *   (`TaskSourceAdapter.closesSubtasksWithTask`, Todoist): a task held Done that the source holds open again was
    *   reopened there; its children show as fetched and a row the list lacks stays, ticked (#952).
    */
@@ -1766,9 +1766,11 @@ export const useTasksStore = defineStore("tasks", () => {
     // there (a plan made offline) still waits. Everything else the list lacks is gone at the source (the board
     // query is never capped).
     // A list whose done part may be incomplete (`doneTasksPartial`, #994: Todoist's read of today's completed tasks
-    // failed) lacks every task completed today: a task held Done that it lacks stays as it is, for as long as the
-    // lists stay partial (a retired endpoint fails every time, so keep-once would drop it at the second fetch); the
-    // first complete list decides. Its open part is complete: an open task it lacks goes as above.
+    // failed) lacks every task completed today: one held Done, and one held open that the user ticked off at the
+    // source today (or reopened in kan-do with the reopen still waiting), which is in neither part (#999). So every
+    // task it lacks stays as it is, whatever its status, for as long as the lists stay partial (a retired endpoint
+    // fails every time, so keep-once would drop it at the second fetch); the first complete list decides: it lists
+    // the task done, or it lacks it and the task goes. A task deleted at the source meanwhile stays until then.
     if (source !== 'local') {
       const partial = options.partialNotPlanned ?? [];
       const lackedBefore = lackedByLastMerge.get(source);
@@ -1779,7 +1781,7 @@ export const useTasksStore = defineStore("tasks", () => {
         const heldPastCap = local.sourceNotPlanned !== undefined && partial.includes(local.sourceNotPlanned);
         if (partial.length > 0 && (heldPastCap || local.pendingSync !== undefined)) {
           mergedTasks.push(local);
-        } else if (options.doneTasksPartial === true && local.status === TaskStatus.Done) {
+        } else if (options.doneTasksPartial === true) {
           mergedTasks.push(local);
         } else if (lackedBefore?.has(local.id) !== true && ((options.readInParts === true && options.confirmedDrop !== true) || writtenSinceFetch(local.id))) {
           mergedTasks.push(local);
