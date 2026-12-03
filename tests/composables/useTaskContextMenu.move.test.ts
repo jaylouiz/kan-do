@@ -52,6 +52,12 @@ describe('useTaskContextMenu: move to another source (#322)', () => {
     expect(groups).toHaveLength(3)
   })
 
+  it('a task with sub tasks is offered no source without them: no entry beside Notion (#940)', () => {
+    useBoardStore().setSources({ connected: ['notion'], default: 'local' })
+    const groups = groupsOf(makeTask({ subtasks: [{ id: 's1', title: 'Angebot schreiben', done: false }] }))
+    expect(groups.flat().some(i => i.label === 'Verschieben zu …')).toBe(false)
+  })
+
   it('its entry sits after "Timebox setzen" in the change group, before the copy and delete group (#602)', () => {
     useBoardStore().setSources({ connected: ['notion'], default: 'local' })
     const groups = groupsOf(makeTask())

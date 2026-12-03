@@ -25,7 +25,7 @@ export interface TaskSourcesConfig {
 
 /**
  * What kan-do may do with a task of a source beyond reading it and ticking it (#551). Absent on an adapter = every
- * capability is there (Local, Notion, Todoist). A source that is read-only in kan-do (Apple Reminders) says `false`;
+ * capability is there (Local). A source that is read-only in kan-do (Apple Reminders) says `false`;
  * every consumer reads the flag, none switches on the source's name (`sourceCan` in `lib/taskSources.ts`).
  */
 export interface SourceCapabilities {
@@ -37,4 +37,10 @@ export interface SourceCapabilities {
   moveOut: boolean
   /** Title, notes, Thema and Aktivität can be edited in kan-do (a source that owns them, Reminders, shows them as text). */
   editText: boolean
+  /**
+   * A task of the source has a checklist of sub tasks (#940): the sheet's "Teilaufgaben" tab and the card's next step.
+   * Local keeps the list itself; a source that holds sub tasks of its own (Todoist's child tasks) syncs it through the
+   * adapter's sub task writes. `false`: no tab, no line on the card, and no move into it for a task that has sub tasks.
+   */
+  subtasks: boolean
 }

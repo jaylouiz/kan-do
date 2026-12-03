@@ -1,0 +1,13 @@
+- list "Teilaufgaben":
+  - listitem:
+    - button "„Ziele sammeln“ verschieben"
+    - checkbox "Ziele sammeln" [checked]
+    - 'button "Teilaufgabe: Ziele sammeln"'
+    - button "„Ziele sammeln“ löschen"
+  - listitem:
+    - button "„Gliederung skizzieren“ verschieben"
+    - checkbox "Gliederung skizzieren"
+    - 'button "Teilaufgabe: Gliederung skizzieren"'
+    - button "„Gliederung skizzieren“ löschen"
+- textbox "Teilaufgabe hinzufügen"
+- paragraph

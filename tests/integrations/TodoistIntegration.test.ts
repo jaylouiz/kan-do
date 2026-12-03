@@ -9,6 +9,7 @@ vi.mock('~/composables/useErrorHandler', () => ({
 const closeTaskMock = vi.fn()
 const addTaskMock = vi.fn()
 const reopenTaskMock = vi.fn()
+const updateTaskMock = vi.fn()
 const getLabelsMock = vi.fn()
 const getProjectsMock = vi.fn()
 const getTasksMock = vi.fn()
@@ -19,7 +20,7 @@ vi.mock('@doist/todoist-api-typescript', () => ({
   TodoistApi: vi.fn().mockImplementation(function (...args: unknown[]) {
     todoistApiCtor(...args)
     return {
-      addTask: addTaskMock, closeTask: closeTaskMock, reopenTask: reopenTaskMock,
+      addTask: addTaskMock, closeTask: closeTaskMock, reopenTask: reopenTaskMock, updateTask: updateTaskMock,
       getLabels: getLabelsMock, getProjects: getProjectsMock, getTasks: getTasksMock, getTask: getTaskMock,
       getCompletedTasksByCompletionDate: getCompletedMock,
     }
@@ -29,6 +30,7 @@ vi.mock('@doist/todoist-api-typescript', () => ({
 // eslint-disable-next-line import/first -- order-sensitive: mocks must be defined before importing SUT
 import {
   TodoistIntegration,
+  groupSubtasks,
   TodoistTimeoutError,
   isTodoistTimeoutError,
   TODOIST_TIMEOUT_MS,
@@ -443,11 +445,12 @@ describe('TodoistIntegration timeouts (#159)', () => {
 
       const tasks = await new TodoistIntegration('token').fetchActiveBoardTasks()
 
+      // `done-2` is a child of `done-1` in the recorded response: a row of its checklist, not a card (#940)
       expect(tasks.map((task) => [task.id, task.title, task.status])).toEqual([
         ['done-1', 'Write the report', TaskStatus.Done],
-        ['done-2', 'Send it', TaskStatus.Done],
         ['t1', 'A', TaskStatus.Open],
       ])
+      expect(tasks[0]!.subtasks).toEqual([{ id: 'done-2', title: 'Send it', done: true, externalId: 'done-2' }])
       expect(tasks[0]).toMatchObject({ externalId: 'done-1', source: 'todoist', notes: 'Quarterly numbers', timeBoxSeconds: 25 * 60 })
       expect(getTaskMock).not.toHaveBeenCalled() // no per-task refetch
     })
@@ -494,7 +497,9 @@ describe('TodoistIntegration timeouts (#159)', () => {
 
         expect(getCompletedMock).toHaveBeenCalledTimes(2)
         expect(getCompletedMock.mock.calls[1]![0]).toMatchObject({ cursor: 'c1' })
-        expect(tasks.map((task) => task.id)).toEqual(['done-1', 'done-2', 't1'])
+        // The second page's task is a child of the first page's: both pages arrive, one card with one row (#940)
+        expect(tasks.map((task) => task.id)).toEqual(['done-1', 't1'])
+        expect(tasks[0]!.subtasks?.map((row) => row.id)).toEqual(['done-2'])
       })
 
       it('stops after 10 pages when the cursor never ends', async () => {
@@ -607,5 +612,68 @@ describe('every open task loads (#357)', () => {
     expect(tasks.map((task) => [task.id, task.status, task.sourceNotPlanned, task.notPlanned])).toEqual([
       ['done', TaskStatus.Done, undefined, undefined], ['a', TaskStatus.Open, undefined, undefined],
     ])
+  })
+})
+
+describe('sub tasks (#940): a task under another task is a row of its checklist', () => {
+  const sdk = (id: string, extra: Record<string, unknown> = {}) => ({ id, content: `T ${id}`, description: '', checked: false, priority: 1, labels: [], projectId: 'p1', parentId: null, ...extra })
+  beforeEach(() => {
+    ;[getLabelsMock, getProjectsMock, getTasksMock, getCompletedMock, addTaskMock, updateTaskMock].forEach((mock) => mock.mockReset())
+    getLabelsMock.mockResolvedValue({ results: [] })
+    getProjectsMock.mockResolvedValue({ results: [] })
+    getCompletedMock.mockResolvedValue({ items: [], nextCursor: null })
+  })
+
+  it('children become rows in child order; they are no cards; a task without children carries no list', async () => {
+    getTasksMock.mockResolvedValue({ results: [
+      sdk('c2', { parentId: 'p', childOrder: 2 }), sdk('p'), sdk('c1', { parentId: 'p', childOrder: 1 }), sdk('solo'),
+    ], nextCursor: null })
+    const tasks = await new TodoistIntegration('token').fetchActiveBoardTasks()
+    expect(tasks.map((task) => task.id)).toEqual(['p', 'solo'])
+    expect(tasks[0]!.subtasks).toEqual([
+      { id: 'c1', title: 'T c1', done: false, externalId: 'c1' },
+      { id: 'c2', title: 'T c2', done: false, externalId: 'c2' },
+    ])
+    expect(tasks[1]).not.toHaveProperty('subtasks')
+  })
+
+  it('a child completed today is a ticked row of its open parent', async () => {
+    getCompletedMock.mockResolvedValue({ items: [sdk('c1', { parentId: 'p', childOrder: 1, checked: true })], nextCursor: null })
+    getTasksMock.mockResolvedValue({ results: [sdk('p'), sdk('c2', { parentId: 'p', childOrder: 2 })], nextCursor: null })
+    const [parent, ...rest] = await new TodoistIntegration('token').fetchActiveBoardTasks()
+    expect(rest).toEqual([])
+    expect(parent!.subtasks?.map((row) => [row.id, row.done])).toEqual([['c1', true], ['c2', false]])
+  })
+
+  it('children of children are rows of the top task, each after its parent row', () => {
+    const item = (id: string, parentId: string | null, childOrder: number) => ({ id, parentId, childOrder, content: id, isCompleted: false }) as never
+    const { tasks, rowsByTask } = groupSubtasks([item('p', null, 1), item('b', 'p', 2), item('a', 'p', 1), item('a1', 'a', 1), item('a2', 'a', 2)])
+    expect(tasks.map((task: { id: string }) => task.id)).toEqual(['p'])
+    expect(rowsByTask.get('p')?.map((row) => row.id)).toEqual(['a', 'a1', 'a2', 'b'])
+  })
+
+  it('a task whose parent is not in the list stays a card; a repeated, self-parented or circular item never loops and is never lost', () => {
+    const item = (id: string, parentId: string | null) => ({ id, parentId, childOrder: 1, content: id, isCompleted: false }) as never
+    const { tasks, rowsByTask } = groupSubtasks([item('orphan', 'elsewhere'), item('self', 'self'), item('orphan', 'elsewhere'), item('x', 'y'), item('y', 'x')])
+    // `x` and `y` name each other: nothing is lost, the first is the task and the other its row
+    expect(tasks.map((task: { id: string }) => task.id)).toEqual(['orphan', 'self', 'x'])
+    expect([...rowsByTask.entries()].map(([id, rows]) => [id, rows.map((row) => row.id)])).toEqual([['x', ['y']]])
+  })
+
+  it('addSubtask creates an open child at its position with the request id and resolves to its id', async () => {
+    addTaskMock.mockResolvedValue({ id: 'new-1' })
+    await expect(new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 2, requestId: 'sub_1' })).resolves.toBe('new-1')
+    expect(addTaskMock).toHaveBeenCalledWith({ content: 'Eins', parentId: 'p', order: 2 }, 'sub_1')
+  })
+
+  it('updateSubtask writes only what changed; a failure rejects with the SDK error as cause', async () => {
+    updateTaskMock.mockResolvedValue({ id: 'c1' })
+    const todoist = new TodoistIntegration('token')
+    await todoist.updateSubtask('c1', { title: 'Neu' })
+    await todoist.updateSubtask('c1', { order: 3 })
+    expect(updateTaskMock.mock.calls).toEqual([['c1', { content: 'Neu' }], ['c1', { order: 3 }]])
+    const notFound = Object.assign(new Error('Not found'), { httpStatusCode: 404 })
+    updateTaskMock.mockRejectedValue(notFound)
+    await expect(todoist.updateSubtask('c1', { title: 'x' })).rejects.toMatchObject({ message: 'Todoist: Not found', cause: notFound })
   })
 })

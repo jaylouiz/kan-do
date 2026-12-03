@@ -1,0 +1,318 @@
+import { test, expect, type Locator, type Page } from '@playwright/test'
+import { center } from './helpers/dnd'
+import { PHONE_FLOOR, undersizedControls } from './helpers/hitArea'
+import { settleAnimations } from './helpers/settle'
+import { LONG_TITLE, SEED_TASKS, seedLocalBoard, seedMixedBoard, type SeedTask } from './helpers/seed'
+
+/**
+ * Sub tasks (#940): the checklist in the task sheet's tab "Teilaufgaben" and the next step on the board card.
+ * A Local board: the list lives in the stored task, so every case reads `tasks-store` for what was kept.
+ */
+
+const ROWS = [
+  { id: 'sub-1', title: 'Ziele sammeln', done: true },
+  { id: 'sub-2', title: 'Gliederung skizzieren', done: false },
+  { id: 'sub-3', title: 'Erste Fassung schreiben', done: false },
+]
+
+/** The seed board with a checklist on the first Offen card (`seed-open-1`, "Konzept ausarbeiten"). */
+const withRows = (rows = ROWS): SeedTask[] => SEED_TASKS.map((task) => (task.id === 'seed-open-1' ? { ...task, subtasks: rows } : task))
+
+/** The stored sub tasks of a task: `[title, done]` in list order. */
+const storedRows = (page: Page, taskId: string) => page.evaluate((id) => {
+  const store = JSON.parse(localStorage.getItem('tasks-store') ?? '{}') as { tasks?: { id: string, status: number, subtasks?: { title: string, done: boolean }[] }[] }
+  return (store.tasks?.find((task) => task.id === id)?.subtasks ?? []).map((row) => [row.title, row.done])
+}, taskId)
+
+const storedStatus = (page: Page, taskId: string) => page.evaluate((id) => {
+  const store = JSON.parse(localStorage.getItem('tasks-store') ?? '{}') as { tasks?: { id: string, status: number }[] }
+  return store.tasks?.find((task) => task.id === id)?.status
+}, taskId)
+
+/** Opens the task's sheet on the tab "Teilaufgaben" and returns the checklist. */
+async function openChecklist(page: Page, taskId = 'seed-open-1'): Promise<Locator> {
+  await page.goto(`/tasks/${taskId}`)
+  await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+  const list = page.getByTestId('subtask-checklist')
+  await expect(list).toBeVisible()
+  return list
+}
+
+const titles = (list: Locator) => list.getByTestId('subtask-row').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-inline-editable]')?.textContent?.trim() ?? ''))
+const card = (page: Page, title: string) => page.locator('.board .task', { hasText: title })
+
+test.describe('the checklist in the task sheet', () => {
+  test('empty: one sentence and the add row; Enter adds a row and the focus stays in the field', async ({ context, page }) => {
+    await seedLocalBoard(context)
+    const list = await openChecklist(page, 'seed-open-2')
+    await expect(list.getByTestId('subtask-empty')).toHaveText('Noch keine Teilaufgaben. Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.')
+    await expect(page.getByTestId('subtask-tab-count')).toHaveCount(0)
+
+    const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await add.fill('Kapitel 1 lesen')
+    await add.press('Enter')
+    await expect(add).toBeFocused()
+    await expect(add).toHaveValue('')
+    await page.keyboard.type('Notizen machen')
+    await page.keyboard.press('Enter')
+    // An empty Enter adds nothing
+    await page.keyboard.press('Enter')
+
+    await expect(list.getByTestId('subtask-empty')).toHaveCount(0)
+    await expect(list.getByRole('list', { name: 'Teilaufgaben' }).getByRole('listitem')).toHaveCount(2)
+    await expect.poll(() => storedRows(page, 'seed-open-2')).toEqual([['Kapitel 1 lesen', false], ['Notizen machen', false]])
+    await expect(page.getByTestId('subtask-tab-count')).toContainText('0/2')
+    await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toHaveAccessibleName(/0 von 2 Teilaufgaben erledigt/)
+  })
+
+  test('a pasted list becomes one row per line with the list marks cut off; a one-line paste is ordinary text', async ({ context, page }) => {
+    await seedLocalBoard(context)
+    const list = await openChecklist(page, 'seed-open-2')
+    const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await add.focus()
+    const paste = (text: string) => add.evaluate((input, value) => {
+      const data = new DataTransfer()
+      data.setData('text/plain', value)
+      return input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+    }, text)
+
+    // A list: the paste is taken over (default prevented) and becomes rows
+    expect(await paste('- Angebot schreiben\n2. Zahlen prüfen\n\n[ ] Folien bauen')).toBe(false)
+    await expect.poll(() => storedRows(page, 'seed-open-2')).toEqual([['Angebot schreiben', false], ['Zahlen prüfen', false], ['Folien bauen', false]])
+    // One line: left to the field
+    expect(await paste('nur eine Zeile')).toBe(true)
+    await expect(list.getByTestId('subtask-row')).toHaveCount(3)
+  })
+
+  test('tick, rename (empty is refused) and delete with undo', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    await expect(page.getByTestId('subtask-tab-count')).toContainText('1/3')
+
+    // Tick: the row stays where it is
+    await list.getByRole('checkbox', { name: 'Gliederung skizzieren' }).click()
+    await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung schreiben', false]])
+    await expect(page.getByTestId('subtask-tab-count')).toContainText('2/3')
+
+    // Rename in place
+    const third = list.getByTestId('subtask-row').nth(2)
+    await third.locator('[data-inline-editable] [role="button"]').click()
+    const input = third.getByRole('textbox')
+    await input.fill('Erste Fassung tippen')
+    await input.press('Enter')
+    await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung tippen'])
+    // An empty title is refused: the row keeps its title
+    await third.locator('[data-inline-editable] [role="button"]').click()
+    await third.getByRole('textbox').fill('')
+    await third.getByRole('textbox').press('Enter')
+    await expect(third.getByRole('textbox')).toHaveCount(0)
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows[2])).toEqual(['Erste Fassung tippen', false])
+
+    // Delete acts at once; the toast brings the row back where it stood
+    await list.getByRole('button', { name: '„Gliederung skizzieren“ löschen' }).click()
+    await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Erste Fassung tippen'])
+    await expect(page.getByText('Teilaufgabe gelöscht').first()).toBeVisible()
+    // By CSS, not by role: the open sheet is modal, so the toast region is hidden from the accessibility tree while it is open
+    await page.locator('button', { hasText: 'Rückgängig' }).click()
+    await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung tippen', false]])
+  })
+
+  test('the keyboard moves a row with the arrow keys on its handle: focus stays, the new place is announced', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    const handle = list.getByRole('button', { name: '„Ziele sammeln“ verschieben' })
+    await handle.focus()
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(() => titles(list)).toEqual(['Gliederung skizzieren', 'Ziele sammeln', 'Erste Fassung schreiben'])
+    await expect(handle).toBeFocused()
+    await expect(list.getByTestId('subtask-live')).toHaveText('„Ziele sammeln“ steht jetzt an Position 2 von 3.')
+    await page.keyboard.press('ArrowDown')
+    // The last place: one more step changes nothing
+    await page.keyboard.press('ArrowDown')
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.map(([title]) => title))).toEqual(['Gliederung skizzieren', 'Erste Fassung schreiben', 'Ziele sammeln'])
+    await page.keyboard.press('ArrowUp')
+    await expect.poll(() => titles(list)).toEqual(['Gliederung skizzieren', 'Ziele sammeln', 'Erste Fassung schreiben'])
+    await expect(handle).toBeFocused()
+  })
+
+  test('a drag by the handle reorders the list; the sheet stays open', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    const rows = list.getByTestId('subtask-row')
+    const from = await center(rows.nth(0).getByTestId('subtask-handle'))
+    const to = await center(rows.nth(2))
+    await page.mouse.move(from.x, from.y)
+    await page.mouse.down()
+    await page.mouse.move(from.x, from.y + 8, { steps: 4 })
+    await page.mouse.move(from.x, to.y + 6, { steps: 20 })
+    await expect.poll(() => rows.evaluateAll((all) => all.findIndex((row) => row.classList.contains('subtask-row--dragging')))).toBe(2)
+    await page.mouse.up()
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((stored) => stored.map(([title]) => title))).toEqual(['Gliederung skizzieren', 'Erste Fassung schreiben', 'Ziele sammeln'])
+    await expect(list).toBeVisible()
+    await expect(list.getByTestId('subtask-live')).toHaveText('„Ziele sammeln“ steht jetzt an Position 3 von 3.')
+  })
+
+  test('all ticked: the sheet asks whether the task is done; nothing completes by itself; the button marks it done', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    const question = list.getByTestId('subtask-all-done')
+    await expect(question).toBeHidden()
+    await list.getByRole('checkbox', { name: 'Gliederung skizzieren' }).click()
+    await list.getByRole('checkbox', { name: 'Erste Fassung schreiben' }).click()
+    await expect(question).toBeVisible()
+    // It opens below the add row, past the edge of the tab's scroll area: it is brought into view whole
+    await settleAnimations(page)
+    await expect(question).toBeInViewport({ ratio: 1 })
+    await expect(question).toContainText('Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?')
+    expect(await storedStatus(page, 'seed-open-1')).toBe(0)
+
+    // Unticking takes the question away
+    await list.getByRole('checkbox', { name: 'Ziele sammeln' }).click()
+    await expect(question).toBeHidden()
+    await list.getByRole('checkbox', { name: 'Ziele sammeln' }).click()
+    await question.getByRole('button', { name: 'Als erledigt markieren' }).click()
+    await expect.poll(() => storedStatus(page, 'seed-open-1')).toBe(3)
+    await expect(question).toBeHidden()
+    // A done task keeps its list as it is
+    expect(await storedRows(page, 'seed-open-1')).toEqual(ROWS.map((row) => [row.title, true]))
+  })
+
+  test('a reload keeps the list as it was left', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows(), {}, undefined, { once: true })
+    const list = await openChecklist(page)
+    await list.getByRole('checkbox', { name: 'Gliederung skizzieren' }).click()
+    const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await add.fill('Abgeben')
+    await add.press('Enter')
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.length)).toBe(4)
+
+    await page.reload()
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect.poll(() => titles(page.getByTestId('subtask-checklist'))).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben', 'Abgeben'])
+    await expect(page.getByRole('checkbox', { name: 'Gliederung skizzieren' })).toBeChecked()
+    await expect(page.getByTestId('subtask-tab-count')).toContainText('2/4')
+  })
+
+  test('a task of a source without sub tasks (Notion) has no tab; the Local task beside it has', async ({ context, page }) => {
+    await seedMixedBoard(context)
+    await page.goto('/tasks/page-1')
+    await expect(page.getByRole('tab', { name: /^Details/ })).toBeVisible()
+    await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toHaveCount(0)
+    await page.goto('/tasks/local-open-1')
+    await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toBeVisible()
+  })
+})
+
+test.describe('the next step on the board card', () => {
+  test('the card shows the first open sub task and the count; a card without sub tasks and a done card show none', async ({ context, page }) => {
+    const done = SEED_TASKS.find((task) => task.status === 3)!
+    await seedLocalBoard(context, withRows().map((task) => (task.id === done.id ? { ...task, subtasks: [{ id: 'd1', title: 'Offen geblieben', done: false }] } : task)))
+    await page.goto('/tasks')
+    const step = card(page, 'Konzept ausarbeiten').getByTestId('task-next-step')
+    await expect(step.getByTestId('task-next-step-title')).toHaveText('Gliederung skizzieren')
+    await expect(step.getByTestId('task-next-step-count')).toContainText('1/3')
+    await expect(step.getByTestId('task-next-step-count')).toContainText('1 von 3 Teilaufgaben erledigt')
+    await expect(card(page, 'Dokumentation lesen').getByTestId('task-next-step')).toHaveCount(0)
+    await expect(card(page, done.title).getByTestId('task-next-step')).toHaveCount(0)
+  })
+
+  test('the tick on the card ticks the sub task off: no sheet opens, no drag starts, the next one shows; the last tick removes the line', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    await page.goto('/tasks')
+    const task = card(page, 'Konzept ausarbeiten')
+    const tick = task.getByTestId('task-next-step-tick')
+    await task.getByRole('button', { name: '„Gliederung skizzieren“ abhaken' }).click()
+    await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
+    await expect(task.getByTestId('task-next-step-count')).toContainText('2/3')
+    await expect(page).toHaveURL(/\/tasks$/)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+
+    // A press on the tick that moves is no drag of the card; released on the tick again it is the tick
+    const at = await center(tick)
+    await page.mouse.move(at.x, at.y)
+    await page.mouse.down()
+    await page.mouse.move(at.x + 14, at.y + 14, { steps: 4 })
+    await expect(page.locator('.board.dragging')).toHaveCount(0)
+    await page.mouse.move(at.x, at.y, { steps: 2 })
+    await page.mouse.up()
+    // The last tick removes the line
+    await expect(task.getByTestId('task-next-step')).toHaveCount(0)
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung schreiben', true]])
+    // Nothing completes by itself: the task stays in Offen
+    expect(await storedStatus(page, 'seed-open-1')).toBe(0)
+  })
+
+  test('the keyboard reaches the tick on the card; Enter on it ticks and does not open the sheet', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    await page.goto('/tasks')
+    const task = card(page, 'Konzept ausarbeiten')
+    await task.getByTestId('task-next-step-tick').focus()
+    await page.keyboard.press('Enter')
+    await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page).toHaveURL(/\/tasks$/)
+  })
+
+  test('a long task title and a long sub task title keep the card at its height', async ({ context, page }) => {
+    const long = SEED_TASKS.map((task) => (task.id === 'seed-open-2' ? { ...task, title: LONG_TITLE, subtasks: [{ id: 'l1', title: LONG_TITLE, done: false }] } : task))
+    await seedLocalBoard(context, long)
+    await page.goto('/tasks')
+    const plain = (await card(page, 'Konzept ausarbeiten').boundingBox())!
+    const tall = page.locator('.board .task').filter({ has: page.getByTestId('task-next-step') })
+    const box = (await tall.boundingBox())!
+    expect(box.height).toBe(plain.height)
+    // The line stays inside the card and its title is cut, the count stays whole
+    const count = (await tall.getByTestId('task-next-step-count').boundingBox())!
+    expect(count.x + count.width).toBeLessThanOrEqual(box.x + box.width)
+    await expect(tall.getByTestId('task-next-step-count')).toContainText('0/1')
+  })
+})
+
+test.describe('at 390px', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
+
+  test('the sheet: the tab row fits without sideways scroll, every control of the checklist has a 44px hit area, handle and delete are always shown', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows([...ROWS, { id: 'sub-4', title: LONG_TITLE, done: false }]))
+    const list = await openChecklist(page)
+    const tablist = page.getByTestId('task-detail-tabs').getByRole('tablist')
+    // Every tab lies inside the row: nothing is cut or pushed out to the side
+    const row = (await tablist.boundingBox())!
+    for (const tab of await tablist.getByRole('tab').all()) {
+      const box = (await tab.boundingBox())!
+      expect(box.x).toBeGreaterThanOrEqual(row.x)
+      expect(box.x + box.width).toBeLessThanOrEqual(row.x + row.width + 0.5)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+    await expect(list.getByTestId('subtask-handle').first()).toHaveCSS('opacity', '1')
+    await expect(list.getByTestId('subtask-delete').first()).toHaveCSS('opacity', '1')
+    for (const row of await list.getByTestId('subtask-row').all()) {
+      expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(PHONE_FLOOR)
+    }
+    expect(await undersizedControls(page, { within: '[data-testid="task-detail-tabs"]' })).toEqual([])
+
+    // All ticked: the question and its button, measured too
+    for (const box of await list.getByRole('checkbox').all()) {
+      if (!(await box.isChecked())) await box.click()
+    }
+    // The question has opened and is brought into view whole (it opens below the add row)
+    await settleAnimations(page)
+    await expect(list.getByTestId('subtask-all-done')).toBeInViewport({ ratio: 1 })
+    expect(await undersizedControls(page, { within: '[data-testid="subtask-checklist"]' })).toEqual([])
+  })
+
+  test('the card: the tick has a 44px hit area and a tap on it ticks without opening the sheet', async ({ context, page }) => {
+    // Jetzt is the page the phone board opens on
+    const tasks = SEED_TASKS.map((task) => (task.status === 1 ? { ...task, subtasks: ROWS } : task))
+    const now = tasks.find((task) => task.status === 1)!
+    await seedLocalBoard(context, tasks)
+    await page.goto('/tasks')
+    const task = card(page, now.title)
+    const tick = task.getByTestId('task-next-step-tick')
+    await expect(tick).toBeVisible()
+    expect(await undersizedControls(page, { within: '.board .task' })).toEqual([])
+    await tick.tap()
+    await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+})

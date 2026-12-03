@@ -21,7 +21,8 @@ import type { IntegrationSourceId, SourceId } from "~/types/taskSource";
 import { disarmTaskTimer } from "~/lib/taskTimers";
 import { isLandedCandidate } from "~/lib/createLookup";
 import { discardLiveSeconds, liveSecondsOf } from "~/lib/liveTime";
-import { generateTaskId, legacyTaskSource, normalizePendingDeletes, normalizeTasks, sourceSyncsTime } from "~/lib/taskSources";
+import { generateTaskId, legacyTaskSource, normalizePendingDeletes, normalizeTasks, sourceCan, sourceSyncsTime } from "~/lib/taskSources";
+import { applySubtaskWrite, copySubtask, mergeFetchedSubtasks, type SubtaskWrite } from "~/lib/subtasks";
 import { normalizePriority } from "~/lib/priority";
 import { startOfLocalDay, wroteOf } from "~/lib/remindersSource";
 import { renameField, type NameKind } from "~/lib/topicNames";
@@ -534,6 +535,59 @@ export const useTasksStore = defineStore("tasks", () => {
     if (!target.pendingSync) target.pendingSync = { since: now, attempts: 0, lastError: null, upstreamDone: upstreamDone ?? target.status === TaskStatus.Done };
     else if (target.pendingSync.upstreamDone === undefined) target.pendingSync.upstreamDone = upstreamDone ?? false;
     return revision;
+  }
+
+  /**
+   * A sub task change of the task is about to be made (#940): marks the task pending like any edit and, when the marker
+   * holds no record yet, notes the list as the source holds it now (`pendingSync.subtasksHeld`: the rows that have an
+   * `externalId`; a task without a marker is held as it is locally). Call it before the list changes. A Local task has
+   * no upstream: nothing happens (0).
+   */
+  function holdSubtasks(taskId: string): number {
+    const revision = markPendingSync(taskId);
+    const target = tasks.value.find((el) => el.id === taskId);
+    if (target?.pendingSync && target.pendingSync.subtasksHeld === undefined) {
+      target.pendingSync.subtasksHeld = (target.subtasks ?? []).filter((row) => row.externalId !== undefined).map(copySubtask);
+    }
+    return revision;
+  }
+
+  /**
+   * A sub task write went through (#940): the marker's record of what the source holds takes it
+   * (`applySubtaskWrite`), and a created row takes the id the source gave it (`externalId`). A row the user deleted
+   * while its create was on its way is held by the source all the same, so the record keeps it and the next push
+   * removes it. `gone`: the source no longer holds the row a write was for (404), so it leaves the record and the next
+   * push creates it again when the list still has it. Not a change of the task: the revision stays.
+   */
+  function noteSubtaskWrite(taskId: string, write: SubtaskWrite, result: { externalId?: string; gone?: string } = {}): void {
+    const target = tasks.value.find((el) => el.id === taskId);
+    if (!target) return;
+    if (write.kind === 'add' && result.externalId !== undefined) {
+      const row = target.subtasks?.find((entry) => entry.id === write.row.id);
+      if (row) row.externalId = result.externalId;
+    }
+    const marker = target.pendingSync;
+    if (!marker || marker.subtasksHeld === undefined) return;
+    marker.subtasksHeld = result.gone !== undefined
+      ? marker.subtasksHeld.filter((row) => row.externalId !== result.gone)
+      : applySubtaskWrite(marker.subtasksHeld, write, result.externalId);
+  }
+
+  /**
+   * A status write of the task went through (#940): the marker notes that the source now holds it as completed or not
+   * (`upstreamDone`), so a later failure of the same push (a sub task write) never makes the retry send the status again
+   * (a recurring task would skip an occurrence). `subtasksClosed`: the source held every child closed when it reopened
+   * the task (Todoist closes them with the task), so the record of what it holds says so for each row it has; the push
+   * then reopens the rows that are open in kan-do. A task without a marker is left alone.
+   */
+  function noteStatusWritten(taskId: string, upstreamDone: boolean, options: { subtasksClosed?: boolean } = {}): void {
+    const target = tasks.value.find((el) => el.id === taskId);
+    const marker = target?.pendingSync;
+    if (!target || !marker) return;
+    marker.upstreamDone = upstreamDone;
+    if (!options.subtasksClosed) return;
+    const held = marker.subtasksHeld ?? (target.subtasks ?? []).filter((row) => row.externalId !== undefined).map(copySubtask);
+    if (held.length > 0 || marker.subtasksHeld !== undefined) marker.subtasksHeld = held.map((row) => ({ ...row, done: true }));
   }
 
   /**
@@ -1545,6 +1599,21 @@ export const useTasksStore = defineStore("tasks", () => {
           timerId: existingTask.timerId, // Preserve active timer
         };
 
+        // Sub tasks (#940). A task with unpushed changes or written since the fetch began keeps its own list with the
+        // rest of its state (`base` is the held task then). Otherwise a source with sub tasks of its own says what the
+        // list is (`mergeFetchedSubtasks`: a ticked row it no longer lists stays), and a source without them never
+        // carries any, so what the task holds stays untouched (Local reads its own tasks back)
+        if (base === fetchedTask) {
+          // A task the source holds completed keeps its own list too: Todoist closes the open children with the task, so
+          // its list would tick (or, unlisted, drop) every open row; the rows stay as they were and a reopen in kan-do
+          // reopens the open ones (`closesSubtasksWithTask`)
+          const rows = source !== 'local' && sourceCan(source, 'subtasks') && fetchedTask.status !== TaskStatus.Done
+            ? mergeFetchedSubtasks(existingTask.subtasks, fetchedTask.subtasks)
+            : existingTask.subtasks;
+          if (rows && rows.length > 0) mergedTask.subtasks = rows;
+          else delete mergedTask.subtasks;
+        }
+
         // A source that carries no time box, priority or ad-hoc marker (Reminders, #551) leaves them to kan-do
         if (options.keepsKanDoFields) {
           mergedTask.timeBoxSeconds = existingTask.timeBoxSeconds;
@@ -2112,6 +2181,9 @@ export const useTasksStore = defineStore("tasks", () => {
     addPendingTimeUpdate,
     markPendingSync,
     markDateWrite,
+    holdSubtasks,
+    noteSubtaskWrite,
+    noteStatusWritten,
     dropDateWrite,
     noteClears,
     pendingSyncRevision,

@@ -179,6 +179,35 @@ describe('hydration writes nothing (#273)', () => {
       expect(sets(backend.calls)).not.toContain('set:tasks-store')
     })
   })
+  describe('sub tasks (#940)', () => {
+    const board = { boardConfig: { sources: { connected: ['todoist'], default: 'local' } } }
+    const local = { id: 'a', source: 'local', externalId: null, title: 'A', status: 0, priority: 2 }
+
+    it('writes nothing for tasks from before the feature, with a valid list, or with a marker that holds a record', async () => {
+      const rows = [{ id: 's1', title: 'Eins', done: true }, { id: 's2', title: 'Zwei', done: false, externalId: 'c2' }]
+      for (const tasks of [
+        [local],
+        [{ ...local, subtasks: rows }],
+        [{ id: 'p', source: 'todoist', externalId: 'p', title: 'P', status: 0, priority: 2, subtasks: rows, pendingSync: { since: 1, attempts: 0, lastError: null, subtasksHeld: [] } }],
+      ]) {
+        const backend = await desktopPinia({ 'board-store': board, 'tasks-store': { tasks, pendingDeletes: {} } })
+        const created = await instantiateAll()
+        await nextTick()
+        expect(sets(backend.calls)).not.toContain('set:tasks-store')
+        expect((created.useTasksStore as unknown as { tasks: unknown[] }).tasks).toEqual(tasks)
+      }
+    })
+
+    it('a malformed list reads as no sub tasks and the task loads with the rest of its fields', async () => {
+      const backend = await desktopPinia({ 'board-store': board, 'tasks-store': { tasks: [{ ...local, subtasks: { broken: true } }], pendingDeletes: {} } })
+      const created = await instantiateAll()
+      await nextTick()
+      const [task] = (created.useTasksStore as unknown as { tasks: Array<Record<string, unknown>> }).tasks
+      expect(task).toMatchObject({ id: 'a', title: 'A' })
+      expect(task!.subtasks).toBeUndefined()
+      expect(backend.calls.some((call) => call.startsWith('error'))).toBe(false)
+    })
+  })
   describe('legacy sourceData (#334)', () => {
     const board = { boardConfig: { sources: { connected: ['notion'], default: 'notion' } } }
     const upstream = { id: 'page-1', properties: { Name: { title: [{ plain_text: 'A' }] } } }

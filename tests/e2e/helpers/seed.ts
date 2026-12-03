@@ -41,6 +41,8 @@ export interface SeedTask {
   updatedAt?: string
   /** Unsaved changes the source does not hold (#319); a `lastError` makes the card show the cloud. */
   pendingSync?: { since: number, attempts: number, lastError: string | null }
+  /** The task's checklist of sub tasks, in order (#940); only a source with sub tasks (Local) shows it. */
+  subtasks?: { id: string, title: string, done: boolean }[]
 }
 
 interface NotionSeedConfig {

@@ -41,6 +41,7 @@ import {
 } from '~/lib/feedback/types'
 import { classifyUploadStatus } from '~/lib/feedback/uploadAccess'
 import { flattenToPng, isMark, readAnnotationColors, type Annotation } from '~/lib/feedback/flattenCanvas'
+import { FEEDBACK_CONSENT_VERSION } from '~/lib/feedback/retention'
 import { RELAY_IMAGE_MAX_BYTES, sendToRelay } from '~/lib/feedbackRelay'
 import { isTauri } from '~/utils/isTauri'
 import { toSecretError, useSecrets, type EntrySource } from '~/composables/useSecrets'
@@ -81,6 +82,14 @@ const sending = ref(false)
 /** The draft as it was before "Entwurf verwerfen"; offered back until the dialog closes. */
 const discarded = ref<{ title: string, description: string, element: ElementInfo | null, include: typeof draft.include } | null>(null)
 const problem = ref<SendProblem | null>(null)
+/**
+ * Consent to the relay send (#943, Art. 7 GDPR): the instant the box was ticked, null while it is not. Never persisted,
+ * never remembered: a new dialog, a new review step or a new report starts without it. It is kept across a failed
+ * send so the retry carries the same proof.
+ */
+const consentGivenAt = ref<string | null>(null)
+/** What the report held when the box was ticked: a change of it afterwards (a toggle, a late log tail) voids the tick. */
+const consentFor = ref<string | null>(null)
 /** Set while the dialog is hidden for the element picker. */
 const picking = ref(false)
 /** The raw native capture, only while it is being annotated. */
@@ -268,6 +277,8 @@ function resetDraft(): void {
   dropScreenshot()
   step.value = 'form'
   problem.value = null
+  consentGivenAt.value = null
+  consentFor.value = null
 }
 
 /** Repo path of a new image, fixed when it is flattened so the review shows the exact body. */
@@ -310,6 +321,8 @@ export function useFeedback() {
     void refreshTokenState()
     step.value = 'form'
     problem.value = null
+    consentGivenAt.value = null
+    consentFor.value = null
     isOpen.value = true
   }
 
@@ -520,12 +533,16 @@ export function useFeedback() {
     if (rawShot.value && !(await flatten())) return
     snapshotContext()
     problem.value = null
+    consentGivenAt.value = null
+    consentFor.value = null
     step.value = 'review'
     await refreshTokenState()
   }
 
   function toForm(): void {
     problem.value = null
+    consentGivenAt.value = null
+    consentFor.value = null
     step.value = 'form'
   }
 
@@ -717,6 +734,9 @@ export function useFeedback() {
    */
   async function sendViaRelay(): Promise<void> {
     if (sending.value || !titleValid.value || sendRoute.value !== 'relay') return
+    // No consent, no request (#943): the button is disabled too, this holds for any other caller.
+    const givenAt = consentGivenAt.value
+    if (!givenAt || !consentGiven.value) return
     // The relay refuses a larger image: say so before anything is sent; unticking the screenshot sends the rest.
     if (wantsImage.value && (flat.value?.blob.size ?? 0) > RELAY_IMAGE_MAX_BYTES) {
       problem.value = 'relayImageTooLarge'
@@ -731,6 +751,7 @@ export function useFeedback() {
       const result = await sendToRelay(relayUrl.value, {
         title: trimmedTitle.value,
         body: body.value,
+        consent: { version: FEEDBACK_CONSENT_VERSION, givenAt },
         ...(image ? { screenshot: { path: image.path, content: await toBase64(image.blob) } } : {}),
       })
       if (result === 'sent') {
@@ -758,6 +779,23 @@ export function useFeedback() {
     finally {
       sending.value = false
       sendPhase.value = 'idle'
+    }
+  }
+
+  /** The content the tick covers: the exact body and the image that goes with it. */
+  const consentKey = computed(() => `${body.value}\u0000${wantsImage.value ? (flat.value?.path ?? '') : ''}`)
+  /** Ticked, and the report is still what it was at the tick (#943: consent covers what was shown). */
+  const consentGiven = computed(() => consentGivenAt.value !== null && consentFor.value === consentKey.value)
+
+  /** The consent checkbox: ticking records the instant and the content, unticking clears both. Ticking again while valid keeps the first instant. */
+  function setConsent(given: boolean): void {
+    if (!given) {
+      consentGivenAt.value = null
+      consentFor.value = null
+    }
+    else if (!consentGiven.value) {
+      consentGivenAt.value = new Date().toISOString()
+      consentFor.value = consentKey.value
     }
   }
 
@@ -810,6 +848,7 @@ export function useFeedback() {
     sendsWithoutImage,
     contextSummary,
     limits: { title: TITLE_MAX, description: DESCRIPTION_MAX },
+    consentGiven, setConsent,
     open, close, discard, undoDiscard, startPick, onDialogLeft, toReview, toForm, send, sendViaRelay, openInBrowser,
     startCapture, setMaskPrivate, toAnnotate, addAnnotation, undoAnnotation, clearAnnotations, removeScreenshot, finishAnnotate,
     // computed, not readonly(): a deep readonly proxy around an ImageBitmap cannot be passed to drawImage

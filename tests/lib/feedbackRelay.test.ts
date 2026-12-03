@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sendToRelay } from '~/lib/feedbackRelay'
 
 /** #268: every answer of the relay route maps to one result; the call never throws. */
-const REPORT = { title: 'T', body: 'B' }
+const REPORT = { title: 'T', body: 'B', consent: { version: '2026-12', givenAt: '2026-12-03T10:15:00.000Z' } }
 const answer = (status: number, body: string, type = 'application/json') =>
   vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status, headers: { 'Content-Type': type } })))
 

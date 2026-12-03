@@ -13,6 +13,13 @@
  */
 export const FEEDBACK_RETENTION_DAYS = 30
 
+/**
+ * Version of the privacy notice whose consent text the form shows before a relay send (#943, Art. 7 GDPR). The client sends
+ * it with the time of the tick; the relay writes both into the issue as proof. Change it together with the notice on
+ * the homepage and the `feedback.consent.*` texts.
+ */
+export const FEEDBACK_CONSENT_VERSION = '2026-12'
+
 export const RELAY_SCREENSHOT_BRANCH_PREFIX = 'screenshot/'
 
 /** `feedback/2026/11/<uuid>.png` → `screenshot/<uuid>`. */

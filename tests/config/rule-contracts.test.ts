@@ -55,8 +55,8 @@ describe('drag and drop (useBoardDndKit)', () => {
     expect(over).not.toMatch(/\b(useTaskSync|saveRenderedOrder|saveTaskOrder|planTask|unplanTask|swapIntoProgress|moveTask\w*)\(/)
   })
 
-  it('every card and stack registers through useColumnSortable, and nothing sets a native drag image', () => {
-    expect(filesMatching(/\buseSortable\(/)).toEqual(['composables/useColumnSortable.ts'])
+  it('every card and stack registers through useColumnSortable (the sheet\'s checklist rows through useSubtaskSortable, in a provider of their own, #940), and nothing sets a native drag image', () => {
+    expect(filesMatching(/\buseSortable\(/)).toEqual(['composables/useColumnSortable.ts', 'composables/useSubtaskSortable.ts'])
     expect(filesMatching(/\bsetDragImage\b/)).toEqual([])
   })
 
