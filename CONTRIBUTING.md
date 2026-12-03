@@ -30,7 +30,7 @@ Read these before you change behaviour or UI:
 
 Prerequisites:
 
-- Node.js and npm (a current LTS; Nuxt 4).
+- Node.js 24 (`.node-version`, `engines`) and npm; Nuxt 4.
 - For the desktop app only: the Rust toolchain and the Tauri CLI (`~/.cargo/bin/cargo install tauri-cli`; release builds need >= 2.11.5).
 
 ```bash
