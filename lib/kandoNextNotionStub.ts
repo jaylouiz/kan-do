@@ -81,20 +81,33 @@ export function activeStubToken(): string | null {
 const databases = databasesFixture as StubDatabase[]
 const schemaFor = (token: string) => (stubNativeStatus(token) ? schemaStatusFixture : schemaFixture) as Record<string, unknown>
 
-/** The session's pages, archived ones included; started from the fixtures on first use. */
+/** Pages of stub tokens that are not the running scenario's (typed in by hand, or a request still in flight after the stub ended): memory only. */
+const otherSessions = new Map<string, StubPage[]>()
+
+/**
+ * The session's pages, archived ones included; started from the fixtures on first use. Only the running scenario's
+ * token reads and writes the stored state: any other stub token never replaces its pages, and a late request after
+ * `endNotionStub` never brings the stub back.
+ */
 function sessionPages(token: string): StubPage[] {
   const state = readState()
-  if (state?.token === token && state.pages) return state.pages
-  const pages = initialStubPages(token, tasksFixture as StubPage[])
-  writeState({ token, pages })
+  if (state?.token === token) {
+    if (state.pages) return state.pages
+    const pages = initialStubPages(token, tasksFixture as StubPage[])
+    writeState({ token, pages })
+    return pages
+  }
+  let pages = otherSessions.get(token)
+  if (!pages) {
+    pages = initialStubPages(token, tasksFixture as StubPage[])
+    otherSessions.set(token, pages)
+  }
   return pages
 }
 
 function savePages(token: string, pages: StubPage[]): void {
-  // A request with another stub token (e.g. typed into the setup by hand) never takes over the scenario's state
-  const state = readState()
-  if (state && state.token !== token) return
-  writeState({ token, pages })
+  if (readState()?.token === token) writeState({ token, pages })
+  else otherSessions.set(token, pages)
 }
 
 const live = (pages: StubPage[]) => pages.filter(page => page.archived !== true)

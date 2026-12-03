@@ -89,9 +89,26 @@ describe("Kan-do Next's in-app Notion stub (#1036): Notion's raw REST shapes", (
     expect(activeStubToken()).toBeNull()
   })
 
-  it("a request with another stub token never takes over the scenario's pages", () => {
-    answerStubRequest('notion_test_stub:other', 'PATCH', '/pages/page-1', { properties: { Name: { title: [{ text: { content: 'Fremd' } }] } } })
-    expect(titleOf(answerStubRequest(T, 'GET', '/pages/page-1').body)).toBe('Fokusaufgabe vorbereiten')
+  const rename = (token: string, title: string) =>
+    answerStubRequest(token, 'PATCH', '/pages/page-1', { properties: { Name: { title: [{ text: { content: title } }] } } })
+
+  it("a request with another stub token never takes over the scenario's pages, also after the scenario's own edit", () => {
+    rename(T, 'Eigene Änderung')
+    rename('notion_test_stub:other', 'Fremd')
+    answerStubRequest('notion_test_stub:other', 'POST', '/search', { filter: { value: 'page' } })
+    expect(titleOf(answerStubRequest(T, 'GET', '/pages/page-1').body)).toBe('Eigene Änderung')
+    expect(activeStubToken()).toBe(T)
+    // the other token keeps its own pages in memory
+    expect(titleOf(answerStubRequest('notion_test_stub:other', 'GET', '/pages/page-1').body)).toBe('Fremd')
+  })
+
+  it('a request still in flight after the stub ended never brings it back (the next start keeps the real token)', () => {
+    rename(T, 'Eigene Änderung')
+    endNotionStub()
+    rename(T, 'Spät')
+    answerStubRequest(T, 'POST', '/data_sources/ds-123/query', {})
+    expect(localStorage.getItem(STUB_STATE_KEY)).toBeNull()
+    expect(activeStubToken()).toBeNull()
   })
 })
 
