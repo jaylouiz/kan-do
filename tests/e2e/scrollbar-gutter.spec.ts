@@ -171,6 +171,9 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 700 }, { name: '
     }))
     await expect.poll(edges).toEqual(expect.objectContaining({ photo: viewport.width, window: viewport.width }))
     expect(await page.evaluate(() => document.documentElement.clientWidth), 'no gutter while the stage covers the window').toBe(viewport.width)
+    // Chromium on Linux reserves no pixels for `stable` on a root that does not scroll, so the widths above hold with or without the
+    // rule (#989); the computed value is what only the rule changes (the page's own rule is `stable`, utilities.css)
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter), 'the stage drops the reserved gutter').toBe('auto')
   })
 }
 
