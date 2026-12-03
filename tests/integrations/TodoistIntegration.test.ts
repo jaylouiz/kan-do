@@ -8,6 +8,7 @@ vi.mock('~/composables/useErrorHandler', () => ({
 // Capture the options the integration hands to the SDK, and let tests drive the SDK's requests.
 const closeTaskMock = vi.fn()
 const addTaskMock = vi.fn()
+const syncMock = vi.fn()
 const reopenTaskMock = vi.fn()
 const updateTaskMock = vi.fn()
 const getLabelsMock = vi.fn()
@@ -20,7 +21,7 @@ vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function (...args: unknown[]) {
     todoistApiCtor(...args)
     return {
-      addTask: addTaskMock, closeTask: closeTaskMock, reopenTask: reopenTaskMock, updateTask: updateTaskMock,
+      addTask: addTaskMock, sync: syncMock, closeTask: closeTaskMock, reopenTask: reopenTaskMock, updateTask: updateTaskMock,
       getLabels: getLabelsMock, getProjects: getProjectsMock, getTasks: getTasksMock, getTask: getTaskMock,
       getCompletedTasksByCompletionDate: getCompletedMock,
     }
@@ -216,6 +217,7 @@ describe('TodoistIntegration timeouts (#159)', () => {
     handleErrorMock.mockReset()
     closeTaskMock.mockReset()
     addTaskMock.mockReset()
+    syncMock.mockReset()
     reopenTaskMock.mockReset()
     ;[getLabelsMock, getProjectsMock, getTasksMock, getTaskMock, getCompletedMock].forEach((mock) => mock.mockReset())
     todoistApiCtor.mockReset()
@@ -630,7 +632,7 @@ describe('every open task loads (#357)', () => {
 describe('sub tasks (#940): a task under another task is a row of its checklist', () => {
   const sdk = (id: string, extra: Record<string, unknown> = {}) => ({ id, content: `T ${id}`, description: '', checked: false, priority: 1, labels: [], projectId: 'p1', parentId: null, ...extra })
   beforeEach(() => {
-    ;[getLabelsMock, getProjectsMock, getTasksMock, getCompletedMock, addTaskMock, updateTaskMock].forEach((mock) => mock.mockReset())
+    ;[getLabelsMock, getProjectsMock, getTasksMock, getCompletedMock, addTaskMock, syncMock, updateTaskMock].forEach((mock) => mock.mockReset())
     getLabelsMock.mockResolvedValue({ results: [] })
     getProjectsMock.mockResolvedValue({ results: [] })
     getCompletedMock.mockResolvedValue({ items: [], nextCursor: null })
@@ -672,10 +674,20 @@ describe('sub tasks (#940): a task under another task is a row of its checklist'
     expect([...rowsByTask.entries()].map(([id, rows]) => [id, rows.map((row) => row.id)])).toEqual([['x', ['y']]])
   })
 
-  it('addSubtask creates an open child at its position with the request id and resolves to its id', async () => {
-    addTaskMock.mockResolvedValue({ id: 'new-1' })
+  it('addSubtask creates an open child at its position as one Sync item_add keyed by the request id and resolves to the mapped id (#1028)', async () => {
+    syncMock.mockResolvedValue({ syncStatus: { sub_1: 'ok' }, tempIdMapping: { sub_1: 'new-1' } })
     await expect(new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 2, requestId: 'sub_1' })).resolves.toBe('new-1')
-    expect(addTaskMock).toHaveBeenCalledWith({ content: 'Eins', parentId: 'p', order: 2 }, 'sub_1')
+    expect(syncMock).toHaveBeenCalledWith({ commands: [{ type: 'item_add', uuid: 'sub_1', tempId: 'sub_1', args: { content: 'Eins', parentId: 'p', childOrder: 2 } }] })
+    expect(addTaskMock).not.toHaveBeenCalled()
+  })
+
+  it('addSubtask marks a refused command (a TodoistSyncError) as createRefused; a network failure is not marked', async () => {
+    const refusal = Object.assign(new Error('Item not found'), { httpStatusCode: 404, syncStatus: { sub_1: { error: 'Item not found' } }, tempIdMapping: {} })
+    syncMock.mockRejectedValueOnce(refusal)
+    await expect(new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 1, requestId: 'sub_1' })).rejects.toMatchObject({ createRefused: true, cause: refusal })
+    syncMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const offline = await new TodoistIntegration('token').addSubtask('p', { title: 'Eins', order: 1, requestId: 'sub_1' }).catch((error: unknown) => error)
+    expect((offline as { createRefused?: unknown }).createRefused).toBeUndefined()
   })
 
   it('updateSubtask writes only what changed; a failure rejects with the SDK error as cause', async () => {
