@@ -940,6 +940,7 @@
         "components/notion/**",
         "composables/useNotion*",
         "composables/usePropertyOptionsSync*",
+        "utils/notionPropertyMapping.ts",
         "pages/settings/**",
         "components/nav/**",
         "components/notion/**",
