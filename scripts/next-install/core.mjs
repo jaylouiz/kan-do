@@ -30,6 +30,8 @@ export const APP_BUNDLE = 'Kan-do Next.app'
 export const DEFAULT_REF = 'origin/next'
 /** What the first build compares against: the sprint's work is what `next` has and `main` has not. */
 export const BASE_REF = 'origin/main'
+/** The npm the repo pins (`packageManager` in package.json, CLAUDE.md "Commands"); used when the built ref has no such field. */
+export const NPM_FALLBACK_VERSION = '11.19.0'
 /** How many PR titles the notification names; the report lists all. */
 const NOTIFY_TITLES = 3
 /** No build runs this long (a cold build takes about 10 minutes): an older lock is stale whatever its PID says. */
@@ -101,6 +103,20 @@ export function paths(home) {
  */
 export function buildEnv(base, targetDir, buildInfoPath = null) {
   return { ...neutralEnv(base), KANDO_NEXT: '1', CARGO_TARGET_DIR: targetDir, ...(buildInfoPath ? { KANDO_NEXT_BUILD_INFO: buildInfoPath } : {}) }
+}
+
+/**
+ * The npm that installs the built ref: the one it pins (`packageManager`), else the repo's current pin. The machine's own
+ * npm is no choice (#1041): npm 11.6 plans optional-peer conflicts into the lock (`@unhead/bundler` wants
+ * `@vitejs/devtools-kit@^0.7.6`, the tree has 0.8.3) that the pinned npm, which wrote the lock, and CI's npm do not.
+ */
+export function pinnedNpm(packageJsonText) {
+  try {
+    const pin = /^npm@(\d+\.\d+\.\d+)/.exec(JSON.parse(packageJsonText ?? '{}').packageManager ?? '')
+    return `npm@${pin ? pin[1] : NPM_FALLBACK_VERSION}`
+  } catch {
+    return `npm@${NPM_FALLBACK_VERSION}`
+  }
 }
 
 /** The bundle build: the Next overlay, the `.app` only (no DMG, no updater artifacts, ad-hoc signature). */
@@ -336,9 +352,10 @@ export async function buildOnce(opts, deps) {
   const env = buildEnv(deps.env, p.target, p.buildInfo)
   const lockHash = sha256(deps.read(join(p.worktree, 'package-lock.json')) ?? '')
   if (lockHash !== deps.read(p.deps)?.trim() || !deps.exists(join(p.worktree, 'node_modules'))) {
-    deps.log('npm ci')
+    const npm = pinnedNpm(deps.read(join(p.worktree, 'package.json')))
+    deps.log(`npm ci (${npm})`)
     deps.remove(p.deps)
-    await deps.run(deps.npm, ['ci', '--no-audit', '--no-fund'], { cwd: p.worktree, env })
+    await deps.run(deps.npx, ['--yes', npm, 'ci', '--no-audit', '--no-fund'], { cwd: p.worktree, env })
     deps.write(p.deps, `${lockHash}\n`)
   }
   deps.log(`building Kan-do Next from ${sha.slice(0, 12)}`)
