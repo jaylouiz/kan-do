@@ -21,7 +21,7 @@ full checks. The worktree comes with `node_modules` installed from `main`: after
 
 | Check | Sprint branch / PR into `next` | Everything else |
 |---|---|---|
-| Stop hook | `lint:ci`, `typecheck`, `design:detect`, `vitest run --changed origin/next`, `vitest run tests/config` (#973: `--changed` misses the ratchet and config tests, PR #964 went red in CI), the rendered Impeccable scan on the branch's own change (`scripts/design-scan.mjs` against `origin/next`) | the full set |
+| Stop hook | `lint:ci`, `typecheck`, `design:detect`, `vitest run --changed origin/next`, `vitest run tests/config tests/scripts/e2e-gate.test.ts` (the second guards the gate map: a new source file without a rule in `e2e-gate.json` went red in CI, #1024; #973: `--changed` misses the ratchet and config tests, PR #964 went red in CI), the rendered Impeccable scan on the branch's own change (`scripts/design-scan.mjs` against `origin/next`) | the full set |
 | pre-push hook | the same without the rendered scan | `npm run verify` |
 | design gate | a UI change: the profile's "Design quality" gate (`/impeccable critique`) on the sprint build's own change, findings under `## Design review` in the PR body (`wf_pr_body_check` asks for it, #973: #968 surfaced only in hardening) | unchanged |
 | pre-merge E2E gate | tier `sprint`: `smoke` + touched specs + the `E2E-specs:` line (`sprint` in `.claude/hooks/e2e-gate.json`); docs-only skip and `E2E_GATE=full` as always | unchanged |
