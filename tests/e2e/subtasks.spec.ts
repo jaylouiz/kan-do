@@ -480,6 +480,8 @@ test.describe('at 390px', () => {
 test.describe('Notion sub-items as sub tasks (#949)', () => {
   const subItemsToken = () => `notion_test_stub:subitems:${crypto.randomUUID()}`
   const card = (page: Page, id: string) => page.locator(`[data-task-id="${id}"]`).first()
+  /** The toast's own title: Nuxt UI 4.13 (reka-ui 2.11) keeps a visually hidden live-region copy of every toast's text in the page */
+  const toastTitle = (page: Page, text: string) => page.locator('[data-slot="viewport"] [data-slot="title"]', { hasText: text })
 
   /** The status the stub holds for a page now. */
   const stubStatus = (page: Page, pageId: string) => page.evaluate(async (id) => {
@@ -505,7 +507,7 @@ test.describe('Notion sub-items as sub tasks (#949)', () => {
 
     const rows = page.getByTestId('subtask-rows')
     await expect(rows.getByRole('listitem')).toHaveText([/Folien gliedern/, /Zahlen prüfen/, /Probelauf/])
-    await expect(page.getByText('Unterelemente sind jetzt Teilaufgaben.')).toBeVisible()
+    await expect(toastTitle(page, 'Unterelemente sind jetzt Teilaufgaben.')).toBeVisible()
     await rows.getByRole('checkbox').first().click()
     await expect.poll(() => stubStatus(page, 'sub-child-1')).toBe('Done')
 
@@ -530,7 +532,7 @@ test.describe('Notion sub-items as sub tasks (#949)', () => {
     await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
     await page.getByTestId('notion-sub-items-no').click()
     await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toHaveCount(0)
-    await expect(page.getByText('Unterelemente bleiben Karten.')).toBeVisible()
+    await expect(toastTitle(page, 'Unterelemente bleiben Karten.')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(card(page, 'sub-child-1')).toBeVisible()
     await page.reload()
