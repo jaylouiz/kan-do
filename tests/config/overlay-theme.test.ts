@@ -60,6 +60,20 @@ describe('menus, popovers and toasts are 16 px sheets with the warm shadow (kd#1
     expect(themeBlock('toast')).toContain('shadow-(--shadow-overlay)')
     expect(readFileSync(join(root, '.nuxt/ui/toast.ts'), 'utf8')).toMatch(/"root": "[^"]*\brounded-lg\b/)
   })
+
+  it('a toast\'s countdown is a quiet 2 px line inside its padding, no ink band on the clipped edge (#1030)', () => {
+    const progress = themeBlock('toast').match(/^\s*progress: '([^']+)'/m)?.[1] ?? ''
+    expect(progress.split(' ')).toEqual(expect.arrayContaining([
+      'inset-x-4', // inside the 16 px padding: the 16 px corners never clip it
+      'w-auto', // UProgress's own `w-full` would push the inset bar past the right corner
+      'bottom-2',
+      '*:data-[slot=base]:h-0.5',
+      '*:data-[slot=base]:bg-transparent', // no track
+      '**:data-[slot=indicator]:bg-inverted', // every toast colour in the mid paper tone, 3:1 or more on the sheet
+    ]))
+    // Nuxt UI still renders the bar through this slot on the toast's `UProgress`
+    expect(readFileSync(join(root, '.nuxt/ui/toast.ts'), 'utf8')).toMatch(/"progress": "absolute inset-x-0 bottom-0"/)
+  })
 })
 
 describe('dropdown menu rows keep the phone floor (#336)', () => {
