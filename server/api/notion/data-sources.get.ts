@@ -32,7 +32,7 @@ export default defineEventHandler(async (event) => {
         handleNotionError(error, event)
       }
     }
-    const stubbed = getStubbedDataSources<NormalizedDataSource[]>()
+    const stubbed = getStubbedDataSources<NormalizedDataSource[]>(token)
     if (!debug) {
       return stubbed
     }

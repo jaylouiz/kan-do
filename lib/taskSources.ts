@@ -137,11 +137,13 @@ export function normalizePendingSync(raw: unknown): PendingSync | undefined {
   // #940: what the source holds of the task's sub tasks; an empty list is a value (the source holds none), a malformed
   // one reads as none (no sub task write is sent for this marker)
   const subtasksHeld = Array.isArray(raw.subtasksHeld) ? (raw.subtasksHeld.length === 0 ? raw.subtasksHeld as [] : normalizeSubtasks(raw.subtasksHeld)) : undefined
+  // #952: the request ids of creates that have not resolved; bad entries go, nothing left reads as none
+  const subtaskRequests = normalizeSubtaskRequests(raw.subtaskRequests)
   const exact = raw.since === since && raw.attempts === attempts && raw.lastError === lastError
     && raw.upstreamDone === upstreamDone && raw.createUncertain === doubt && (doubt === undefined || Object.keys(doubt).length === (doubt.at === undefined ? 2 : 3))
-    && raw.dateWrite === dateWrite && raw.clears === clears && raw.subtasksHeld === subtasksHeld
+    && raw.dateWrite === dateWrite && raw.clears === clears && raw.subtasksHeld === subtasksHeld && raw.subtaskRequests === subtaskRequests
     && Object.keys(raw).length === 3 + (upstreamDone === undefined ? 0 : 1) + (doubt === undefined ? 0 : 1) + (dateWrite === undefined ? 0 : 1) + (clears === undefined ? 0 : 1)
-      + (subtasksHeld === undefined ? 0 : 1)
+      + (subtasksHeld === undefined ? 0 : 1) + (subtaskRequests === undefined ? 0 : 1)
   return exact ? (raw as unknown as PendingSync) : {
     since, attempts, lastError,
     ...(upstreamDone === undefined ? {} : { upstreamDone }),
@@ -149,7 +151,21 @@ export function normalizePendingSync(raw: unknown): PendingSync | undefined {
     ...(dateWrite === undefined ? {} : { dateWrite }),
     ...(clears === undefined ? {} : { clears }),
     ...(subtasksHeld === undefined ? {} : { subtasksHeld }),
+    ...(subtaskRequests === undefined ? {} : { subtaskRequests }),
   }
+}
+
+/**
+ * The request ids of sub task creates a stored marker still waits on (#952): a well-formed record comes back as it is
+ * (no write at hydration), an entry without a non-empty row id and a non-empty string id is dropped, anything else (and
+ * a record with no entry left) reads as none.
+ */
+function normalizeSubtaskRequests(raw: unknown): Record<string, string> | undefined {
+  if (!isRecord(raw)) return undefined
+  const entries = Object.entries(raw)
+  const kept = entries.filter((entry): entry is [string, string] => entry[0] !== '' && typeof entry[1] === 'string' && entry[1] !== '')
+  if (kept.length === 0) return undefined
+  return kept.length === entries.length ? (raw as Record<string, string>) : Object.fromEntries(kept)
 }
 
 const PENDING_CLEARS: readonly PendingClear[] = ['timeBox', 'unplanned']

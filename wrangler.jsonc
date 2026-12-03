@@ -8,7 +8,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "kando",
   "main": "worker/index.ts",
-  // Not newer than the workerd of the pinned wrangler (4.156.2 ships 2026-11-02 builds).
+  // Not newer than the workerd of the pinned wrangler (4.170.0 ships 2026-11-29 builds).
   "compatibility_date": "2026-11-02",
   // `Buffer` in the feedback relay, `process.env` filled from vars and secrets.
   "compatibility_flags": ["nodejs_compat"],

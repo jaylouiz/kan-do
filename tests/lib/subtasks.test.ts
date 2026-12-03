@@ -72,6 +72,24 @@ describe('normalizeTasks and normalizePendingSync with sub tasks', () => {
     expect(marker).toMatchObject({ since: 1, attempts: 2, lastError: 'x' })
     expect(marker).not.toHaveProperty('subtasksHeld')
   })
+
+  it('a marker keeps the request ids of its creates (#952) as they are: no write at hydration', () => {
+    const marker = { since: 1, attempts: 1, lastError: 'x', subtasksHeld: [] as Subtask[], subtaskRequests: { s1: 'sub_1_a', s2: 'sub_2_b' } }
+    expect(normalizePendingSync(marker)).toBe(marker)
+    // a marker from before #952 has none and reads as it is
+    const before = { since: 1, attempts: 0, lastError: null, subtasksHeld: [] as Subtask[] }
+    expect(normalizePendingSync(before)).toBe(before)
+  })
+
+  it('a malformed record of request ids loses the bad entries only; nothing left reads as none', () => {
+    const base = { since: 1, attempts: 0, lastError: null }
+    expect(normalizePendingSync({ ...base, subtaskRequests: { s1: 'sub_1', s2: 5, '': 'sub_3', s4: '' } })).toEqual({ ...base, subtaskRequests: { s1: 'sub_1' } })
+    for (const broken of ['oops', 5, null, [], ['sub_1'], {}, { s1: 7 }]) {
+      const read = normalizePendingSync({ ...base, subtaskRequests: broken })
+      expect(read).toEqual(base)
+      expect(read).not.toHaveProperty('subtaskRequests')
+    }
+  })
 })
 
 describe('the capability decides which source has sub tasks', () => {
@@ -181,6 +199,18 @@ describe('nextSubtaskWrite: the difference between what the source holds and the
 })
 
 describe('mergeFetchedSubtasks: the list a task takes from a fetch', () => {
+  it('a partial list (#952, `unlisted: \'all\'`) keeps every held row it lacks as it is', () => {
+    const local = [row('a', false, 'td-a'), row('b', true, 'td-b'), row('c', false, 'td-c')]
+    expect(mergeFetchedSubtasks(local, [row('td-c', true, 'td-c', 'Schritt c')], { unlisted: 'all' })).toEqual([row('a', false, 'td-a'), row('b', true, 'td-b'), row('c', true, 'td-c')])
+    expect(mergeFetchedSubtasks(local, undefined, { unlisted: 'all' })).toEqual(local)
+  })
+
+  it('a list of a task the source reopened (#952, `unlisted: \'ticked\'`) keeps every held row it lacks, ticked', () => {
+    const local = [row('a', false, 'td-a'), row('b', true, 'td-b'), row('c', false, 'td-c'), row('d')]
+    expect(mergeFetchedSubtasks(local, [row('td-c', true, 'td-c', 'Schritt c')], { unlisted: 'ticked' }))
+      .toEqual([row('a', true, 'td-a'), row('b', true, 'td-b'), row('c', true, 'td-c'), row('d')])
+  })
+
   it('a fetched row the task holds keeps its own id and takes title and done state', () => {
     const local = [row('mine', false, 'td-1', 'Alt')]
     expect(mergeFetchedSubtasks(local, [row('td-1', true, 'td-1', 'Neu')])).toEqual([row('mine', true, 'td-1', 'Neu')])

@@ -14,7 +14,7 @@ vi.mock('~/store/taskStatistics', () => ({
 
 // Only the SDK is replaced: TodoistIntegration and useTaskSync are the real ones.
 const sdkCalls: string[] = []
-vi.mock('@doist/todoist-api-typescript', () => ({
+vi.mock('@todoist/sdk', () => ({
   TodoistApi: vi.fn().mockImplementation(function () {
     const request = (name: string) => async (id: string) => {
       sdkCalls.push(`${name}:${id}`)

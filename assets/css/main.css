@@ -268,12 +268,14 @@
     --ease-standard: cubic-bezier(0.4, 0, 0.2, 1); /* things that move or change in place (equals Tailwind's ease-in-out) */
     --ease-emphasized: cubic-bezier(0.2, 0, 0, 1); /* things that arrive: a quick start that settles */
 
-    /* --- Focus ring: Nuxt UI's soft halo on every control (DESIGN.md "States") ---
-     * The same values as Nuxt UI's `focus-visible:outline-3 outline-primary/25`; the `focus-ring` utility and the
-     * hand-written rings read them. A ring inside a clipped list sits inside the row (`calc(-1 * width)`). */
+    /* --- Focus ring: one forest-green ring on every control (DESIGN.md "States", #1019) ---
+     * Nuxt UI's width and offset (`focus-visible:outline-3`), the primary at 70 %: 3.3:1 on the white sheet, 3.1:1 on
+     * the paper (WCAG 2.2, `tests/config/focus-ring-contrast.test.ts`). The `focus-ring` utility, the hand-written
+     * rings and the unlayered `:where(:focus-visible)` rule at the end of this file read them. A ring inside a clipped
+     * list sits inside the row (`calc(-1 * width)`). */
     --focus-ring-width: 3px;
     --focus-ring-offset: 0px;
-    --focus-ring-color: color-mix(in oklab, var(--ui-primary) 25%, transparent);
+    --focus-ring-color: color-mix(in oklab, var(--ui-primary) 70%, transparent);
 
     /* --- Field height (DESIGN.md "Space, size and shape", kd#178): inputs, selects, textareas, the value controls of
      * the task sheet's rows and the choice chip are this tall, whatever the text line is (kd#190 changes the line).
@@ -440,4 +442,15 @@
       animation-iteration-count: 1 !important;
     }
   }
+}
+
+/* The one focus ring's colour on every focused element (DESIGN.md "States", #1019). Nuxt UI writes each control's ring
+ * colour as a layered utility set at rest (`outline-inverted/25`, `outline-primary/25`, `outline-error/25` …) and only
+ * switches the width on with `focus-visible:outline-3`; this rule is outside every `@layer`, so it beats all of them,
+ * and `:where()` gives it no specificity, so every hand-written unlayered rule still wins (the quiet halo of the recap
+ * and day-close stages, recap-stage.css, #612). It sets the colour only: an element without an outline stays without.
+ * Nuxt UI's `has-focus-visible:` rings (the card variants of checkbox and radio group, unused today) sit on an ancestor
+ * and are not reached by it. */
+:where(:focus-visible) {
+  outline-color: var(--focus-ring-color);
 }

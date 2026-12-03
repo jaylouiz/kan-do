@@ -2043,7 +2043,71 @@
   },
   "kandoNext": {
     "reloadFailed": "Die Testdaten konnten nicht neu geladen werden. Versuche es erneut.",
-    "reloadBlocked": "Die Testdaten können gerade nicht neu geladen werden. Sieh unter Einstellungen → Daten & Speicher nach."
+    "reloadBlocked": "Die Testdaten können gerade nicht neu geladen werden. Sieh unter Einstellungen → Daten & Speicher nach.",
+    "scenarioFailed": "Das Szenario konnte nicht geladen werden. Versuche es erneut.",
+    "scenarioBlocked": "Das Szenario kann gerade nicht geladen werden. Sieh unter Einstellungen → Daten & Speicher nach.",
+    "scenarios": {
+      "group": "Szenario laden",
+      "confirm": "Laden",
+      "confirmDescription": "Ersetzt alle Daten dieser App",
+      "local": {
+        "label": "Lokales Board",
+        "description": "Sechs Aufgaben in allen vier Spalten"
+      },
+      "localSubtasks": {
+        "label": "Lokales Board mit Teilaufgaben",
+        "description": "Drei Karten mit Checklisten"
+      },
+      "dayClose": {
+        "label": "Tagesabschluss",
+        "description": "Heute Erledigtes und liegen gebliebene Karten"
+      },
+      "dayCloseAllDone": {
+        "label": "Tagesabschluss, alles erledigt",
+        "description": "Nichts mehr offen"
+      },
+      "newDay": {
+        "label": "Neuer Tag",
+        "description": "Gestern erledigt, der Tagesrückblick öffnet sich"
+      },
+      "newDayBack": {
+        "label": "Neuer Tag mit vollem Board",
+        "description": "Tagesrückblick, eine Karte in Jetzt und eine nicht geplante Aufgabe"
+      },
+      "newDayNotice": {
+        "label": "Neuer Tag, nur Hinweis",
+        "description": "Kein Tagesrückblick, der Hinweis zum neuen Tag steht auf dem Board"
+      },
+      "demo": {
+        "label": "Demo-Board",
+        "description": "Ein Gartenbaubetrieb mit Themen, Statistik und Verlauf"
+      },
+      "notion": {
+        "label": "Notion (Stub)",
+        "description": "Notion-Board ohne Token, nichts verlässt die App"
+      },
+      "notionSubItems": {
+        "label": "Notion mit Unterelementen (Stub)",
+        "description": "Eine Aufgabe mit Unterelementen, die Frage dazu steht unter „Teilaufgaben“"
+      },
+      "mixed": {
+        "label": "Lokal und Notion (Stub)",
+        "description": "Lokale und Notion-Aufgaben nebeneinander"
+      }
+    },
+    "notes": {
+      "title": "Neu in diesem Build",
+      "description": "Build {build} vom {date}",
+      "descriptionNoDate": "Build {build}",
+      "noInfo": "Dieser Build hat keine Notizen.",
+      "fresh": "Neu seit dem letzten Mal",
+      "earlier": "Außerdem in diesem Build",
+      "empty": "Keine Änderungen gegenüber main.",
+      "close": "Schließen",
+      "toast": "Build {build}: eine neue Änderung | Build {build}: {count} neue Änderungen",
+      "open": "Neu in diesem Build"
+    },
+    "group": "Kan-do Next"
   },
   "notionSubItems": {
     "cardHint": "1 Unterelement in Notion | {n} Unterelemente in Notion",

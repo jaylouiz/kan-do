@@ -431,7 +431,8 @@
       "area": "E2E seed plugin: one spec per seed mode (local is smoke)",
       "paths": [
         "plugins/e2e-seed*",
-        "lib/seedBoard.ts"
+        "lib/seedBoard.ts",
+        "lib/seedScenarios.ts"
       ],
       "specs": [
         "sorting",
@@ -785,6 +786,33 @@
       ]
     },
     {
+      "area": "Kan-do Next test tools: scenarios from the command palette and the build notes (#1036, #1037); a production build has none of them (command-palette)",
+      "paths": [
+        "lib/nextScenarios.ts",
+        "lib/kandoNextNotionStub.ts",
+        "lib/kandoNextNotes.ts",
+        "composables/useNextNotes.ts",
+        "plugins/kando-next-tools.client.ts"
+      ],
+      "specs": [
+        "command-palette",
+        "whats-new"
+      ]
+    },
+    {
+      "area": "Notion stub core: the platform-free stub logic the server stub (and Kan-do Next) run",
+      "risk": true,
+      "paths": [
+        "lib/notionStubCore.ts"
+      ],
+      "specs": [
+        "notion-stub-sync",
+        "notion-native-status",
+        "notion-pagination",
+        "mixed-board"
+      ]
+    },
+    {
       "area": "Notion stub fixtures: the stub pages, databases and schemas that the seeds and specs read",
       "risk": true,
       "paths": [
@@ -1072,10 +1100,11 @@
       ]
     },
     {
-      "area": "responsive overlay shell (modal or slideover on desktop, drawer on a phone): day close dialog, task sheet, focus return, breakpoint swap",
+      "area": "responsive overlay shell (modal or slideover on desktop, drawer on a phone): day close dialog, task sheet, focus return, breakpoint swap; toasts inside the open modal (#991)",
       "paths": [
         "components/ui/ResponsiveOverlay.vue",
-        "composables/useIsDesktop.ts"
+        "composables/useIsDesktop.ts",
+        "composables/useToastLayer.ts"
       ],
       "specs": [
         "day-close",
@@ -1089,7 +1118,9 @@
         "overlay-elevation",
         "overlay-scrim",
         "modal-style",
-        "visual-regression"
+        "visual-regression",
+        "subtasks",
+        "completion-undo"
       ]
     },
     {

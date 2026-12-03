@@ -295,6 +295,69 @@ describe('useTaskSync: restoring from the trash (#422)', () => {
     }
   })
 
+  describe('the request id of a restore\'s create (#1029)', () => {
+    const tdGone = () => {
+      const td = makeTask({ id: 'td-old', source: 'todoist', title: 'Anruf' })
+      tasksStore.setTasks([td])
+      trashed(td)
+    }
+    const lostAnswer = () => Object.assign(new Error('Network error'), { statusCode: 0 })
+    const refused = () => Object.assign(new Error('Todoist: Invalid argument'), { createRefused: true })
+
+    it('is stored on the entry before the create goes out and sent with it; success removes it with the entry', async () => {
+      tdGone()
+      let storedWhileSent: string | undefined
+      adapters.todoist.restore.mockImplementationOnce(async (task: Task) => {
+        storedWhileSent = trash.entry('td-old')?.restoreRequestId
+        return { ...task, externalId: 'td-new' }
+      })
+      await useTaskSync().restoreTask(trash.entry('td-old')!)
+      const sent = adapters.todoist.restore.mock.calls[0]![1]!.requestId
+      expect(sent).toMatch(/\S/)
+      expect(storedWhileSent).toBe(sent)
+      expect(trash.entry('td-old')).toBeUndefined()
+    })
+
+    it('a retry after a lost answer sends the same id, with the doubt', async () => {
+      tdGone()
+      adapters.todoist.restore.mockRejectedValueOnce(lostAnswer())
+      await expect(useTaskSync().restoreTask(trash.entry('td-old')!)).rejects.toThrow('Network error')
+      const first = adapters.todoist.restore.mock.calls[0]![1]!.requestId
+      expect(trash.entry('td-old')?.restoreRequestId).toBe(first)
+
+      await useTaskSync().restoreTask(trash.entry('td-old')!)
+      const ctx = adapters.todoist.restore.mock.calls[1]![1]!
+      expect(ctx.requestId).toBe(first)
+      expect(ctx.createUncertain).toMatchObject({ title: 'Anruf' })
+      expect(tasksStore.task('td-old')).toMatchObject({ externalId: 'td-new' })
+    })
+
+    it('a create the source refused drops the id: the next restore is a new attempt; any other failure keeps it', async () => {
+      tdGone()
+      adapters.todoist.restore.mockRejectedValueOnce(refused())
+      await expect(useTaskSync().restoreTask(trash.entry('td-old')!)).rejects.toThrow('Invalid argument')
+      expect(trash.entry('td-old')?.restoreRequestId).toBeUndefined()
+
+      adapters.todoist.restore.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { statusCode: 401 }))
+      await expect(useTaskSync().restoreTask(trash.entry('td-old')!)).rejects.toThrow('Unauthorized')
+      const second = adapters.todoist.restore.mock.calls[1]![1]!.requestId
+      expect(second).not.toBe(adapters.todoist.restore.mock.calls[0]![1]!.requestId)
+      expect(trash.entry('td-old')?.restoreRequestId).toBe(second)
+    })
+
+    it('every non-Local restore gets one (Notion ignores it); a Local restore none', async () => {
+      const page = makeTask({ id: 'n1', source: 'notion' })
+      const local = makeTask({ id: 'l1' })
+      tasksStore.setTasks([page, local])
+      trashed(page)
+      trashed(local)
+      await useTaskSync().restoreTask(trash.entry('n1')!)
+      expect(adapters.notion.restore.mock.calls[0]![1]!.requestId).toMatch(/\S/)
+      await useTaskSync().restoreTask(trash.entry('l1')!)
+      expect(adapters.local.restore.mock.calls[0]![1]).toBeUndefined()
+    })
+  })
+
   describe('a restore whose create is in doubt (#535)', () => {
     const timeout = () => Object.assign(new Error('Network error'), { statusCode: 0 })
     const T = 1_700_000_000_000

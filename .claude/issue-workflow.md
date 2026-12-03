@@ -112,7 +112,7 @@ Changes here are expensive or fragile; they raise the tech-check rating and get 
 
 Full text: .claude/issue-workflow/verification.md (read when: Build step 5, Specify sizing)
 - gate command: `npm run verify` (lint:ci, typecheck, vitest; the Stop hook runs the same)
-- E2E: `PORT=<free port> npm run test:e2e -- tests/e2e/<name>.spec.ts`, always the production build, never `nuxt dev`; list the specs you ran as `E2E-specs: a b c` (basenames) in the PR body
+- E2E: `PORT=<free port> npm run test:e2e -- tests/e2e/<name>.spec.ts`, always the production build, never `nuxt dev`; list the specs you ran as `E2E-specs: a b c` (basenames) in the PR body; the selection check wants every gate-selected spec on that line, which the merge gate runs anyway: run only the specs at risk and say so on a separate `Ran locally:` line (W350, 3rd seen)
 - gate tier before READY: `gh pr view <pr> --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`, run what its `tier` says (tiers: `.claude/rules/e2e-gate.md`)
 - repeat-run command: `PORT=<free> npx playwright test -c tests/e2e/playwright.config.ts <file> --repeat-each=<n> --retries=0 --workers=4` (`--workers=1` for timing), on a production build: 10 runs for a new timing test, 30 as the flake proof, result in the PR body
 - in the partial, by kind of change: regression tests, build config, visual baselines, flakes, terms, DnD, motion, performance, spacing, Rust

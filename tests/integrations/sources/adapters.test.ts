@@ -7,6 +7,7 @@ const todoist = {
   createTask: vi.fn(),
   getActiveBoardTasks: vi.fn(),
   fetchActiveBoardTasks: vi.fn(),
+  fetchActiveBoardList: vi.fn(),
   completeTask: vi.fn(),
   reopenTask: vi.fn(),
   deleteTask: vi.fn(),
@@ -340,11 +341,30 @@ describe('TodoistSource', () => {
 
   const todoistTask = (overrides: Partial<Task> = {}) => task({ source: 'todoist', externalId: 'td-1', ...overrides })
 
+  it('fetchActiveList (#952) passes on whether the completed tasks and sub tasks may be incomplete; nothing is partial otherwise', async () => {
+    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [todoistTask()], doneTasksPartial: true })
+    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [todoistTask()], partialNotPlanned: [], doneTasksPartial: true })
+    todoist.fetchActiveBoardList.mockResolvedValue({ tasks: [], doneTasksPartial: false })
+    await expect(build().fetchActiveList()).resolves.toEqual({ tasks: [], partialNotPlanned: [], doneTasksPartial: false })
+  })
+
   it('restore (#422) creates a new Todoist task: new externalId, the app id stays', async () => {
     todoist.createTask.mockResolvedValue(todoistTask({ id: 'td-9', externalId: 'td-9' }))
-    const restored = await build().restore(todoistTask({ id: 'td-1' }))
-    expect(todoist.createTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'td-1', title: 'T' }))
+    const restored = await build().restore(todoistTask({ id: 'td-1' }), { claimedExternalIds: new Set(), requestId: 'req-1' })
+    expect(todoist.createTask).toHaveBeenCalledWith(expect.objectContaining({ id: 'td-1', title: 'T' }), 'req-1', { confirmMapped: false })
     expect(restored).toMatchObject({ id: 'td-1', externalId: 'td-9', source: 'todoist' })
+  })
+
+  it('restore (#1029): a retry after a create in doubt asks the integration to confirm the mapped task; without a request id a new one is sent', async () => {
+    todoist.createTask.mockResolvedValue(todoistTask({ id: 'td-9', externalId: 'td-9' }))
+    const doubt = { since: 1, at: 1, title: 'T' }
+    await build().restore(todoistTask(), { claimedExternalIds: new Set(), requestId: 'req-1', createUncertain: doubt })
+    expect(todoist.createTask).toHaveBeenLastCalledWith(expect.anything(), 'req-1', { confirmMapped: true })
+    await build().restore(todoistTask())
+    await build().restore(todoistTask())
+    const [first, second] = todoist.createTask.mock.calls.slice(-2).map((args) => args[1] as string)
+    expect(first).toMatch(/\S/)
+    expect(second).not.toBe(first)
   })
 
   it('restore of a task with sub tasks (#940): the rows lose their old ids and the marker says Todoist holds none', async () => {

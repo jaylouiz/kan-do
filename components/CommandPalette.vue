@@ -8,7 +8,9 @@ The row that would navigate to the page the user is already on is left out (`bui
 @usage Mounted once in app.vue while the app bar shows (not on /welcome); open with Cmd/Ctrl+K or the ⋯ panel's "Befehle". No tap entry on a phone (MorePanel hides "Befehle" there); the keyboard opens it on any width.
 @avoid Not for pointer navigation (AppNav, MorePanel); there is no tap entry on a phone. Rows keep the 44 px floor below md for Cmd/Ctrl+K in a narrow window and for a later phone entry (#345).
 @responsibility
+- Toasts (#991): a `ToastLayer` inside the modal content takes the app's toaster while the palette is open
 - Render UCommandPalette inside UModal; Esc closes and focus returns to the card
+- A row with `children` opens them in place (Kan-do Next's scenario confirm, #1036): the back arrow and Backspace return
 - Show the shortcut hints of the commands (`kbds`) and the palette's own keys in the footer
 - The "focus a task with Tab" hint only on the board, the one place a card can have focus
 - One height (#601): the panel is `h-144` (capped by the window) with and without a result, so typing never resizes it; the list scrolls and the empty line shows inside it
@@ -24,11 +26,12 @@ The row that would navigate to the page the user is already on is left out (`bui
     @after:leave="restoreFocus"
   >
     <template #content>
+      <!-- Toasts render inside the open palette (#991); first, so the palette stays the last child of the content's divide-y -->
+      <ToastLayer :open="isOpen" />
       <UCommandPalette
         :groups="groups"
         :loading="tasksStore.isLoading"
         :placeholder="t('commandPalette.placeholder')"
-        :back="false"
         :fuse="fuseOptions"
         class="h-144 max-h-[calc(100dvh-6rem)]"
         @update:open="isOpen = $event"
@@ -69,6 +72,7 @@ The row that would navigate to the page the user is already on is left out (`bui
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
 import EmptyNote from '~/components/ui/EmptyNote.vue'
+import ToastLayer from '~/components/ui/ToastLayer.vue'
 import { useTasksStore } from '~/store/tasks'
 import { useCommandPalette } from '~/composables/useCommandPalette'
 import { useAppNav } from '~/composables/useAppNav'
@@ -87,7 +91,9 @@ const { isOpen, groups, hasCard, restoreFocus } = useCommandPalette()
 const modalUi = {
   // A click on the scrim in the desktop bar row must dismiss it, not start a window drag (#432, lib/windowDrag.ts)
   overlay: 'window-drag-exempt',
-  content: 'sm:top-20 sm:translate-y-0 sm:max-w-xl overflow-hidden',
+  // From sm up it hangs 80 px below the top (`bottom-auto` ends the centring of the modal theme); no translate, so a toast
+  // inside it stays placed against the window (#991, app.config.ts modal)
+  content: 'sm:top-20 sm:bottom-auto sm:max-w-xl overflow-hidden',
 }
 // Replaces Nuxt UI's defaults wholesale, so repeat them (strict threshold keeps "erledigt" off the Wartet row).
 const fuseOptions = {

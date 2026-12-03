@@ -6,6 +6,7 @@
 @usage Mounted by AddTaskSlot (Offen; on "Alle" the slot at the top of BoardNotPlanned) in place of the sheet; emits `saved` with the new task's id, or `cancel`
 @avoid Only in-card adding to Offen or "Alle Aufgaben"; add-and-start in Jetzt, editing and source fields use the sheet's TaskForm.
 @responsibility
+- Toasts (#991): the phone's option drawer holds a `ToastLayer`, so the app's toaster renders inside it while it is open
 - Local state (title, topic, activity, timebox, notes, step) mirrors the stored task: it does not use `useTaskDraft`, which belongs to the sheet (draft card, spotlight, /tasks/add). The first title confirm creates the task through `useTaskSync().createTask` in the default source (`useAddTarget`; the check and Esc rest during the create, a create that lands after the card closed hides nothing, a refused create keeps the title step with the text); every later answer (a pick, a clear, the title confirmed again, the note on finish) is written at once through `useTaskSync().editTask` (#758). While the card asks, the board leaves the task's own card out (`setInCardTask`, `withoutInCardTask`), and the suggestions never learn from it. Steps follow that source's fields (`fieldsForSource`); a step with nothing to offer is skipped
 - The face is the real TaskCard (`draft`), so the saved card and the cue behind the wash match by construction; the topic row exists only once a topic is picked (the title steps down then, as on a card)
 - Title step (no wash): the field is a textarea that grows with the title (#665; Enter confirms, line breaks become spaces, at most as tall as the face's title, which is what the card shows of it (a long title is clamped there), then it scrolls) and stands where the face's title stands: on the card body padding, or below the topic row once a topic is picked (measured from the face, #668: going back with a topic must not overlap it). The face's own title is hidden there, so the field is the only text; it keeps the field's right padding so both wrap alike. The confirm check is centred vertically on the card, on the line where the answer rows of the later steps stand, so the button controls keep one height; the field keeps the check's width clear (accepted: a short title wraps a few characters earlier)
@@ -240,6 +241,8 @@
                 >
                   <template #content>
                     <NewCardOptionList v-bind="listProps" large @pick="pick" />
+                    <!-- Toasts render inside the open drawer (#991) -->
+                    <ToastLayer :open="moreOpen" />
                   </template>
                 </UDrawer>
               </template>
@@ -263,6 +266,7 @@ import { newTaskStartsNotPlanned } from '~/lib/boardPlace';
 import TaskCard from '~/components/task/TaskCard.vue';
 import NewCardOptionList from '~/components/board/NewCardOptionList.vue';
 import ChoiceChip from '~/components/ui/ChoiceChip.vue';
+import ToastLayer from '~/components/ui/ToastLayer.vue';
 import TopicMark from '~/components/topic/TopicMark.vue';
 import MiddleEllipsis from '~/components/ui/MiddleEllipsis.vue';
 import { useAddTarget } from '~/composables/useAddTarget';

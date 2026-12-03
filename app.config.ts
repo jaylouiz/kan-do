@@ -155,6 +155,7 @@ export default defineAppConfig({
       copyCheck: 'i-ph-check-square',
       dark: 'i-ph-moon',
       drag: 'i-ph-dots-six-vertical',
+      edit: 'i-ph-pencil-simple',
       ellipsis: 'i-ph-dots-three',
       error: 'i-ph-x-circle',
       external: ICONS.external,
@@ -179,6 +180,7 @@ export default defineAppConfig({
       success: 'i-ph-check-circle',
       system: 'i-ph-monitor',
       tip: 'i-ph-lightbulb',
+      trash: ICONS.delete,
       upload: 'i-ph-upload-simple',
       warning: 'i-ph-warning'
     },
@@ -215,6 +217,13 @@ export default defineAppConfig({
           false: { content: 'shadow-(--shadow-overlay)' },
         },
       },
+      // A centred dialog is centred without `translate` (#991): any translate makes the dialog the reference box of the
+      // fixed toast list that renders inside it (ToastLayer) and its `overflow-hidden` clips it, so a toast would sit at
+      // the dialog's corner instead of the window's. `inset-0 m-auto h-fit` centres it the same way; `scale-in` animates
+      // `transform`, which only briefly applies while the dialog opens.
+      compoundVariants: [
+        { scrollable: false, fullscreen: false, class: { content: 'inset-0 m-auto h-fit translate-none' } },
+      ],
     },
     // Task sheet sits above the app bar (z-40); popovers and tooltips opened inside it go above the sheet, toasts above both.
     slideover: {
@@ -296,7 +305,8 @@ export default defineAppConfig({
         size: 'lg'
       }
     },
-    // Toasts (e.g. a failed save) must stay visible above the open task sheet.
+    // Toasts (e.g. a failed save) must stay visible above the open task sheet; while a modal is open the toaster renders
+    // inside it (`ToastLayer`, #991), so the keyboard and a screen reader reach the toast's action.
     // `kando-toaster` lifts them above the phone app bar (assets/css/mobile-nav.css).
     toaster: {
       slots: {
@@ -651,7 +661,10 @@ export default defineAppConfig({
             item: 'min-h-9 max-md:min-h-11 max-md:items-center px-3 py-2 text-sm before:rounded-lg data-disabled:opacity-100 data-highlighted:not-data-disabled:before:bg-(--fill-on-canvas-hover)',
             itemLabelBase: 'group-data-disabled:text-dimmed',
             itemLeadingIcon: 'group-data-disabled:text-dimmed',
-            itemLabelSuffix: 'text-muted'
+            itemLabelSuffix: 'text-muted',
+            // The back arrow of a nested list (Kan-do Next's scenario confirm, #1036): the phone button floor centres its icon
+            // on 44 px, over the input's first letters; keep the icon at the start like on desktop
+            back: 'p-0 max-md:justify-start'
           }
         }
       ]

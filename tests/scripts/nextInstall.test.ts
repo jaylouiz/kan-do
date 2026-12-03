@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   acquireLock, APP_BUNDLE, MAX_LOCK_AGE_MS, repoRoot, BUILD_ARGS, buildEnv, buildOnce, checkInstall, firstErrorLine, NEXT_IDENTIFIER, notification,
-  parseArgs, parseState, paths, prsFromLog, report, tryLines, work,
+  noteTitle, parseArgs, parseState, paths, prsFromLog, prTries, report, tryLines, trySteps, work,
 } from '../../scripts/next-install/core.mjs'
 
 const HOME = '/Users/tester'
@@ -446,5 +446,63 @@ describe('work (the background worker)', () => {
     const m = machine({ files: { [P.lock]: '7' } })
     expect(await work(parseArgs([]), m.deps)).toBe('built')
     expect(m.notes[0]).toMatch(/^Next build 1 ready/)
+  })
+})
+
+describe('the build info of "Neu in diesem Build" (#1037)', () => {
+  const sprintBody = ['## Summary', 'x', '', '## Try this', '', '1. Connect a Notion database that uses sub-items (a page with a few). After the sync the card says so.',
+    '2. Open the parent, tab **Teilaufgaben**: the question names the cards.', '3. Tick a row', '4. A fourth step', '', '## Review', '- 3. not a step'].join('\n')
+
+  it('reads at most three Try this steps, each cut to its first sentence; Try in Next lines win', () => {
+    expect(trySteps(sprintBody)).toEqual(['Connect a Notion database that uses sub-items (a page with a few).', 'Open the parent, tab Teilaufgaben: the question names the cards.', 'Tick a row'])
+    expect(trySteps('no section')).toEqual([])
+    expect(trySteps('## Try this\n1. Pick a scenario, e.g. Notion (Stub). Then drag a card.')).toEqual(['Pick a scenario, e.g. Notion (Stub).'])
+    expect(trySteps(null)).toEqual([])
+    expect(prTries(`Try in Next: open a stack\n${sprintBody}`)).toEqual(['open a stack'])
+    expect(prTries(sprintBody)).toHaveLength(3)
+  })
+
+  it('turns a PR title into a note: no conventional prefix, no trailing PR number', () => {
+    expect(noteTitle('feat(subtasks): Notion sub-items as the checklist of their parent (#949) (#1022)')).toBe('Notion sub-items as the checklist of their parent (#949)')
+    expect(noteTitle('fix: the countdown is quiet')).toBe('the countdown is quiet')
+    expect(noteTitle('Stacks')).toBe('Stacks')
+    expect(noteTitle('Notion: sub-items on the card')).toBe('Notion: sub-items on the card')
+    expect(noteTitle('polish(board): quieter card shadow (#424)')).toBe('quieter card shadow')
+  })
+
+  it('is written before the build and handed to it; it lists every PR since main, asking gh once per PR', async () => {
+    const m = machine({ files: { [P.state]: JSON.stringify({ build: 4, lastSha: OLD }) } })
+    const run = m.deps.run
+    let infoAtBuild: string | undefined
+    m.deps.run = async (cmd: string, args: string[], opts: { env: Record<string, string> }) => {
+      if (cmd === 'cargo') {
+        infoAtBuild = m.files[P.buildInfo]
+        expect(opts.env.KANDO_NEXT_BUILD_INFO).toBe(P.buildInfo)
+      }
+      if (cmd === 'git' && args[0] === 'log') {
+        m.calls.push(`git ${args.join(' ')}`)
+        return args.at(-1) === `origin/main..${SHA}`
+          ? `${'2'.repeat(40)}\tfeat(x): newer (#13)\n${'1'.repeat(40)}\tMerge pull request #12 from x/y\n`
+          : `${'2'.repeat(40)}\tfeat(x): newer (#13)\n`
+      }
+      return run(cmd, args, opts)
+    }
+    ;(m.deps as typeof m.deps & { now?: () => Date }).now = () => new Date('2026-12-03T12:00:00.000Z')
+    await buildOnce(parseArgs([]), m.deps)
+    const info = JSON.parse(infoAtBuild!)
+    expect(info).toMatchObject({ build: 5, sha: SHA, ref: 'origin/next', builtAt: '2026-12-03T12:00:00.000Z' })
+    expect(info.prs).toEqual([
+      { number: 12, title: 'Stacks', tries: ['open a stack'] },
+      { number: 13, title: 'Stacks', tries: ['open a stack'] },
+    ])
+    expect(m.calls.filter(call => call.startsWith('gh pr view'))).toEqual(['gh pr view 13 --json title,body', 'gh pr view 12 --json title,body'])
+  })
+
+  it('falls back to the commit subject without gh, and names the file in the dry-run plan', async () => {
+    const m = machine({ fail: cmd => (cmd === 'gh' ? 'gh: not found' : null) })
+    await buildOnce(parseArgs([]), m.deps)
+    expect(JSON.parse(m.files[P.buildInfo]!).prs).toEqual([{ number: 12, title: 'Merge pull request #12 from x/y', tries: [] }])
+    const dry = await buildOnce(parseArgs(['--dry-run']), machine().deps) as { plan: string[] }
+    expect(dry.plan.some(line => line.startsWith(`build info: ${P.buildInfo}`))).toBe(true)
   })
 })

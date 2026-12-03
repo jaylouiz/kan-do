@@ -44,7 +44,7 @@ vi.mock('~/store/notionConfig', () => ({ useNotionConfigStore: () => notionConfi
 
 vi.mock('~/integrations/TodoistIntegration', () => ({
   TodoistIntegration: vi.fn().mockImplementation(function () {
-    return { fetchActiveBoardTasks: fetchTodoist, completeTask: vi.fn(), reopenTask: vi.fn() }
+    return { fetchActiveBoardTasks: fetchTodoist, fetchActiveBoardList: async () => ({ tasks: await fetchTodoist(), doneTasksPartial: false }), completeTask: vi.fn(), reopenTask: vi.fn() }
   }),
 }))
 

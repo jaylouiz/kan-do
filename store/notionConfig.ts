@@ -3,6 +3,7 @@ import { ref, computed, nextTick, watch } from "vue";
 import type { NotionConfig } from "@/types/notion";
 import { useStatisticsBackfill } from '@/composables/useStatisticsBackfill';
 import { persistOmitFor } from '~/lib/secrets';
+import { isStubToken } from '~/lib/notionStubCore';
 import { useSecrets } from '~/composables/useSecrets';
 import { useErrorHandler } from '~/composables/useErrorHandler';
 import { setSourceSubtasks } from '~/lib/taskSources';
@@ -93,6 +94,14 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
    * "reset" while the token is still stored, and a slow delete cannot finish after a new token was saved.
    */
   async function clearConfig(): Promise<boolean> {
+    // Kan-do Next (#1036): a Notion scenario runs on the in-app stub with a token held in memory only. Disconnecting
+    // ends the stub and leaves the Keychain (e.g. the Notion sandbox's token) as it is.
+    if (__KANDO_NEXT__ && isStubToken(config.value?.token)) {
+      const { endNotionStub } = await import('~/lib/kandoNextNotionStub');
+      endNotionStub();
+      config.value = null;
+      return true;
+    }
     const secrets = useSecrets();
     if (secrets.available) {
       try {

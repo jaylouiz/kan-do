@@ -14,6 +14,7 @@
 - Direct link (#594): a sheet that is open from the first route of the session (`arrivedFromAnotherPage()` is false) stands at its place at once, no grow, no fade, no scrim fade; "never runs on page load" (DESIGN.md Motion)
 - Reduced motion (read when the sheet opens and closes): no grow, no fold and no scaling, a 1 ms fade, same place as without it
 - The panel is `bg-elevated` with the overlay shadow, as every sheet; the scrim is today's `--overlay-scrim` over the whole window (#419), the other cards fade through sheet.css as today
+- Toasts (#991): a `ToastLayer` inside the dialog content takes the app's toaster while `open` is true, so a toast is inside the focus trap and not aria-hidden
 - Close button: first in the tab order inside the sheet (kd#201), aria label `common.close`; the title is the next stop (TaskDetailContent)
 - Provides the desktop variant to the hosted content (`OVERLAY_DESKTOP_KEY`), so the nested topic editor and the detail's layout follow the sheet and not the live window width (#199)
 -->
@@ -42,6 +43,8 @@
           />
           <slot name="body" :is-desktop="true" />
         </div>
+        <!-- Toasts render here while the sheet is open (#991); outside the content, whose opacity fades on close; `open` hands them back at the close request, before the fold -->
+        <ToastLayer :open="open" />
       </DialogContent>
     </DialogPortal>
   </DialogRoot>
@@ -52,6 +55,7 @@ import { nextTick, onBeforeUnmount, onMounted, provide, readonly, ref, watch } f
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui';
 import { useI18n } from 'vue-i18n';
 import { ICONS } from '~/lib/icons';
+import ToastLayer from '~/components/ui/ToastLayer.vue';
 import { OVERLAY_DESKTOP_KEY } from '~/composables/useIsDesktop';
 import { arrivedFromAnotherPage } from '~/lib/routeArrival';
 import { isUsableOrigin, keepInside, placeSheet, SHEET_MOTION, sheetHeight, sheetMaxHeight, sheetWidth, type SheetBox } from '~/utils/sheetPlacement';

@@ -16,6 +16,9 @@
  *   (`MAX_LOCK_AGE_MS`: a reboot or a kill mid-build, then PID reuse), is stale and taken over (moved aside atomically).
  * - `pending`: a call during a build asks for one more build; the running build builds again at its end, also when the
  *   request lands between its last look and the unlock.
+ * - `build-info.json`: what the build contains (#1037): `{ build, sha, ref, builtAt, prs: [{ number, title, tries }] }`,
+ *   every PR on the ref since `main`. Written before each build and handed to it as `KANDO_NEXT_BUILD_INFO`; `nuxt.config.ts`
+ *   bakes it into the app, which shows what is new since the user last had it open ("Neu in diesem Build").
  * - `worktree/` (a detached worktree of this repository), `target/` (Cargo), `builds/<N>.md` (reports), `logs/`.
  */
 import { createHash } from 'node:crypto'
@@ -80,6 +83,7 @@ export function paths(home) {
     worktree: join(cache, 'worktree'),
     target: join(cache, 'target'),
     state: join(cache, 'state.json'),
+    buildInfo: join(cache, 'build-info.json'),
     deps: join(cache, 'deps-lock-hash'),
     lock: join(cache, 'lock'),
     pending: join(cache, 'pending'),
@@ -93,10 +97,10 @@ export function paths(home) {
 
 /**
  * The environment of every build child: the release script's neutral one (no updater key, no Apple credential, no
- * token), plus the Next flag for `nuxt generate` and the cached Cargo target.
+ * token), plus the Next flag for `nuxt generate`, the cached Cargo target and, when given, the path of the build info.
  */
-export function buildEnv(base, targetDir) {
-  return { ...neutralEnv(base), KANDO_NEXT: '1', CARGO_TARGET_DIR: targetDir }
+export function buildEnv(base, targetDir, buildInfoPath = null) {
+  return { ...neutralEnv(base), KANDO_NEXT: '1', CARGO_TARGET_DIR: targetDir, ...(buildInfoPath ? { KANDO_NEXT_BUILD_INFO: buildInfoPath } : {}) }
 }
 
 /** The bundle build: the Next overlay, the `.app` only (no DMG, no updater artifacts, ad-hoc signature). */
@@ -149,6 +153,51 @@ export function tryLines(body) {
   return body.split('\n')
     .map(line => /^\s*(?:[-*]\s*)?(?:\*\*)?Try in Next:(?:\*\*)?\s*(.+?)\s*$/i.exec(line)?.[1])
     .filter(Boolean)
+}
+
+/** How many try steps a note keeps (#1037: concise notes). */
+const MAX_TRY_STEPS = 3
+
+/** A step's first sentence: up to the first `.`, `!` or `?` before a space or the end (not inside `e.g.` / `i.e.`), else the whole line; markdown emphasis dropped. */
+function firstSentence(text) {
+  const plain = text.replace(/\*\*|__|`/g, '').trim()
+  const match = /^(.+?(?<!\.\w)[.!?])(\s|$)/.exec(plain)
+  return (match ? match[1] : plain).trim()
+}
+
+/**
+ * The steps of a PR body's `## Try this` section (the sprint PR convention): its numbered or bulleted items, at most
+ * `MAX_TRY_STEPS`, each cut to its first sentence. Empty without the section.
+ */
+export function trySteps(body) {
+  if (!body) return []
+  const lines = body.split('\n')
+  const start = lines.findIndex(line => /^##\s+Try this\s*$/i.test(line.trim()))
+  if (start < 0) return []
+  const steps = []
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,2}\s/.test(line.trim())) break
+    const item = /^\s{0,3}(?:\d+[.)]|[-*])\s+(.+)$/.exec(line)?.[1]
+    if (item) steps.push(firstSentence(item))
+    if (steps.length === MAX_TRY_STEPS) break
+  }
+  return steps.filter(Boolean)
+}
+
+/** What to try for a PR: its `Try in Next:` lines, else its `## Try this` steps. */
+export function prTries(body) {
+  const lines = tryLines(body)
+  return lines.length ? lines : trySteps(body)
+}
+
+/** A PR title as a note: without the conventional `type(scope):` prefix and the trailing `(#N)`. */
+export function noteTitle(title) {
+  return title.replace(/^(feat|fix|polish|chore|docs|refactor|test|tests|perf|ci|build|style|revert)(\([^)]*\))?!?:\s*/i, '').replace(/\s*\(#\d+\)\s*$/, '').trim() || title
+}
+
+/** The build info the app bakes in (#1037): every PR on the ref since `main`, oldest first. */
+export function buildInfo({ build, sha, ref, builtAt, prs }) {
+  return { build, sha, ref, builtAt, prs: prs.map(pr => ({ number: pr.number, title: noteTitle(pr.title), tries: pr.tries })) }
 }
 
 /** The first line of a build log that names an error (Cargo, npm, git, Node), else its last non-empty line. */
@@ -248,14 +297,20 @@ export async function buildOnce(opts, deps) {
   }
   const since = state.lastSha && await isAncestor(git, state.lastSha, sha) ? `build ${state.build}` : BASE_REF
   const range = since === BASE_REF ? `${BASE_REF}..${sha}` : `${state.lastSha}..${sha}`
-  const prs = await describePrs(prsFromLog(await git(['log', '--first-parent', '--format=%H%x09%s', range]).catch(() => '')), deps)
+  const described = new Map()
+  const prs = await describePrs(prsFromLog(await git(['log', '--first-parent', '--format=%H%x09%s', range]).catch(() => '')), deps, described)
+  // The app shows what is new since it was last open (#1037): it gets every PR of the sprint, not only the ones since the last build
+  const sprintPrs = since === BASE_REF
+    ? prs
+    : await describePrs(prsFromLog(await git(['log', '--first-parent', '--format=%H%x09%s', `${BASE_REF}..${sha}`]).catch(() => '')), deps, described)
 
   if (opts.dryRun) {
     const plan = [
       `ref ${opts.ref} at ${sha}`,
       `worktree ${p.worktree} (${deps.exists(p.worktree) ? 'checkout' : 'git worktree add --detach'})`,
       `npm ci: ${deps.exists(join(p.worktree, 'node_modules')) ? 'when package-lock.json changed' : 'yes'}`,
-      `build: KANDO_NEXT=1 CARGO_TARGET_DIR=${p.target} cargo ${BUILD_ARGS.join(' ')} (neutral env, ad-hoc signature)`,
+      `build info: ${p.buildInfo} (${sprintPrs.length} PR(s) since ${BASE_REF})`,
+      `build: KANDO_NEXT=1 CARGO_TARGET_DIR=${p.target} KANDO_NEXT_BUILD_INFO=${p.buildInfo} cargo ${BUILD_ARGS.join(' ')} (neutral env, ad-hoc signature)`,
       `check: ${p.built} is ${NEXT_IDENTIFIER}`,
       `quit: the app with bundle id ${NEXT_IDENTIFIER}, if it runs`,
       `replace: ${p.app}`,
@@ -276,7 +331,9 @@ export async function buildOnce(opts, deps) {
     await git(['clean', '-fd'], p.worktree)
   }
 
-  const env = buildEnv(deps.env, p.target)
+  const build = state.build + 1
+  deps.write(p.buildInfo, `${JSON.stringify(buildInfo({ build, sha, ref: opts.ref, builtAt: (deps.now?.() ?? new Date()).toISOString(), prs: sprintPrs }), null, 2)}\n`)
+  const env = buildEnv(deps.env, p.target, p.buildInfo)
   const lockHash = sha256(deps.read(join(p.worktree, 'package-lock.json')) ?? '')
   if (lockHash !== deps.read(p.deps)?.trim() || !deps.exists(join(p.worktree, 'node_modules'))) {
     deps.log('npm ci')
@@ -293,7 +350,6 @@ export async function buildOnce(opts, deps) {
   await quitNext(deps)
   await replaceApp(p, deps)
 
-  const build = state.build + 1
   deps.mkdir(p.builds)
   const text = report({ build, sha, ref: opts.ref, since, prs })
   deps.write(join(p.builds, `${build}.md`), text)
@@ -314,16 +370,22 @@ async function isAncestor(git, ancestor, sha) {
   }
 }
 
-/** Title and try lines per PR from `gh`; without `gh` (or for a PR it cannot read) the commit subject stands in. */
-async function describePrs(prs, deps) {
+/**
+ * Title and try steps per PR from `gh` (`prTries`); without `gh` (or for a PR it cannot read) the commit subject stands in.
+ * `cache` (number -> description) asks `gh` once per PR across the two lists of a build.
+ */
+async function describePrs(prs, deps, cache = new Map()) {
   const out = []
   for (const pr of prs) {
-    try {
-      const raw = JSON.parse(await deps.run('gh', ['pr', 'view', String(pr.number), '--json', 'title,body'], { cwd: deps.repo, env: deps.env }))
-      out.push({ number: pr.number, title: raw.title || pr.subject, tries: tryLines(raw.body) })
-    } catch {
-      out.push({ number: pr.number, title: pr.subject, tries: [] })
+    if (!cache.has(pr.number)) {
+      try {
+        const raw = JSON.parse(await deps.run('gh', ['pr', 'view', String(pr.number), '--json', 'title,body'], { cwd: deps.repo, env: deps.env }))
+        cache.set(pr.number, { number: pr.number, title: raw.title || pr.subject, tries: prTries(raw.body) })
+      } catch {
+        cache.set(pr.number, { number: pr.number, title: pr.subject, tries: [] })
+      }
     }
+    out.push(cache.get(pr.number))
   }
   return out
 }

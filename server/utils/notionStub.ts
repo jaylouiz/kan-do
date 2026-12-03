@@ -1,5 +1,33 @@
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
+import type { RecordingVariant } from './notionRecording'
+import {
+  clone,
+  initialStubPages,
+  isStubToken,
+  mergeStubPage,
+  mirrorStubSubItems,
+  newStubPage,
+  queryPageSlice,
+  stubDataSourceObject,
+  stubFailureError,
+  stubNativeStatus,
+  stubPageCount,
+  stubSchemaFor,
+  stubSubItems,
+  type StubDatabase,
+  type StubPage,
+} from '~/lib/notionStubCore'
+import {
+  RECORDED_FAILURES,
+  recordedDataSource,
+  recordedDatabases,
+  recordedError,
+  recordedNewPage,
+  recordedPages,
+  recordedQueryEnvelope,
+  recordedReadShape,
+} from './notionStubRecorded'
 
 type _NotionFixtureName = 'databases' | 'database-schema' | 'tasks' | 'ping'
 
@@ -7,15 +35,9 @@ const FIXTURE_ROOT = join(process.cwd(), 'tests', 'fixtures', 'notion')
 
 const fixtureCache = new Map<string, unknown>()
 
-/** Sentinel API token that activates the Notion stub in dev/preview */
-export const NOTION_STUB_API_KEY = 'notion_test_stub'
-
-/**
- * True for the sentinel token and its session variants (`notion_test_stub:<session>`).
- * The session suffix only scopes the in-memory page state (see below).
- */
-const isStubToken = (token?: string): boolean =>
-  token === NOTION_STUB_API_KEY || (token?.startsWith(`${NOTION_STUB_API_KEY}:`) ?? false)
+// The platform-free half (token flags, page shapes, paging, writes) is shared with Kan-do Next's in-app stub (#1036)
+export { NOTION_STUB_API_KEY, stubNativeStatus, stubFailureStatus, stubCreateFailureStatus, stubFailureError, stubSubItems } from '~/lib/notionStubCore'
+export type { StubPage } from '~/lib/notionStubCore'
 
 /**
  * Returns true when the Notion stub should be used instead of the real API.
@@ -33,65 +55,22 @@ export const isNotionStubEnabled = (token?: string): boolean => {
   return tokenStubAllowed && isStubToken(token)
 }
 
-/**
- * True for a stub token carrying `status=native` (`notion_test_stub:status=native:<session>`):
- * the stub then behaves like a database whose `Status` property is Notion's native Status type
- * (#312) instead of a `select`.
- */
-export const stubNativeStatus = (token?: string | null): boolean =>
-  !!token && isStubToken(token) && /(?:^|:)status=native(?::|$)/.test(token)
 
 /**
- * True for a stub token carrying `subitems` (`notion_test_stub:subitems:<session>`, #949): the data source then has
- * Notion's sub-item relation pair (`Sub-item` / `Parent item`), the session adds the `tasks-subitems` fixture pages
- * (a parent with three sub-items, one with a sub-item of its own), and a write of either side updates the other, as
- * Notion keeps a dual relation in step.
+ * The recording a stub token replays (#995): `notion_test_stub:data=recorded:<session>` serves real Notion responses
+ * recorded from the sandbox (`notionStubRecorded.ts`) instead of the hand-written fixtures; with `status=native` the
+ * recording of a native Status database. Null without the flag.
  */
-export const stubSubItems = (token?: string | null): boolean =>
-  !!token && isStubToken(token) && /(?:^|:)subitems(?::|$)/.test(token)
-
-const STUB_SUB_ITEM = 'Sub-item'
-const STUB_PARENT_ITEM = 'Parent item'
-
-/** The sub-item relation pair of a data source, in Notion's schema shape (a dual relation on itself). */
-const stubSubItemSchema = (dataSourceId: string): Record<string, unknown> => ({
-  [STUB_SUB_ITEM]: { id: 'prop-sub-item', name: STUB_SUB_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_PARENT_ITEM } } },
-  [STUB_PARENT_ITEM]: { id: 'prop-parent-item', name: STUB_PARENT_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_SUB_ITEM } } },
-})
-
-const relationOf = (page: StubPage | undefined, name: string): string[] => {
-  const list = (page?.properties[name] as { relation?: Array<{ id?: string }> } | undefined)?.relation
-  return Array.isArray(list) ? list.flatMap((entry) => (typeof entry?.id === 'string' ? [entry.id] : [])) : []
+export const stubRecordedVariant = (token?: string | null): RecordingVariant | null => {
+  if (!token || !isStubToken(token) || !/(?:^|:)data=recorded(?::|$)/.test(token)) return null
+  return stubNativeStatus(token) ? 'status' : 'select'
 }
 
-const setRelation = (session: Map<string, StubPage>, pageId: string, name: string, ids: string[]): void => {
-  const page = session.get(pageId)
-  if (!page) return
-  session.set(pageId, { ...page, properties: { ...page.properties, [name]: { type: 'relation', relation: ids.map((id) => ({ id })), has_more: false } } })
-}
-
-/** Keeps the other side of the sub-item pair in step after `pageId` was written with `properties` (stub `subitems` only). */
-const mirrorStubSubItems = (token: string | undefined, pageId: string, properties: Record<string, unknown>): void => {
+/** Keeps the other side of the sub-item pair in step after `pageId` was written with `properties` (stub `subitems` only, #949). */
+const mirrorSessionSubItems = (token: string | undefined, pageId: string, properties: Record<string, unknown>): void => {
   if (!stubSubItems(token)) return
   const session = sessionFor(token)
-  if (STUB_PARENT_ITEM in properties) {
-    const parents = relationOf(session.get(pageId), STUB_PARENT_ITEM)
-    for (const page of session.values()) {
-      const children = relationOf(page, STUB_SUB_ITEM)
-      const listed = children.includes(pageId)
-      const wanted = parents.includes(page.id)
-      if (listed && !wanted) setRelation(session, page.id, STUB_SUB_ITEM, children.filter((id) => id !== pageId))
-      if (!listed && wanted) setRelation(session, page.id, STUB_SUB_ITEM, [...children, pageId])
-    }
-  }
-  if (STUB_SUB_ITEM in properties) {
-    const children = relationOf(session.get(pageId), STUB_SUB_ITEM)
-    for (const page of session.values()) {
-      const parents = relationOf(page, STUB_PARENT_ITEM)
-      if (children.includes(page.id) && !parents.includes(pageId)) setRelation(session, page.id, STUB_PARENT_ITEM, [pageId])
-      if (!children.includes(page.id) && parents.includes(pageId)) setRelation(session, page.id, STUB_PARENT_ITEM, parents.filter((id) => id !== pageId))
-    }
-  }
+  for (const page of mirrorStubSubItems(token, [...session.values()], pageId, properties)) session.set(page.id, page)
 }
 
 const loadFixture = (name: string): unknown => {
@@ -103,9 +82,12 @@ const loadFixture = (name: string): unknown => {
   return fixtureCache.get(name)!
 }
 
-const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value))
 
-export const getStubbedDatabases = <T>(): T => clone(loadFixture('databases') as T)
+/** The databases the setup flow lists: `databases.json`, or the recorded database for a `data=recorded` token. */
+export const getStubbedDatabases = <T>(token?: string | null): T => {
+  const variant = stubRecordedVariant(token)
+  return clone((variant ? recordedDatabases(variant) : loadFixture('databases')) as T)
+}
 
 export const getStubbedDatabaseSchema = <T>(variant?: string): T => {
   const fixtureName = variant ? `database-schema-${variant}` : 'database-schema'
@@ -139,8 +121,8 @@ export interface StubDataSource {
   properties: Record<string, unknown>
 }
 
-export const getStubbedDataSources = <T extends { id: string; name: string | null; location: { type?: string; database_id?: string; page_id?: string } | null }[]>(): T => {
-  const databases = getStubbedDatabases<Array<{ id: string; dataSources: Array<{ id: string; name: string | null; databaseId: string }> }>>()
+export const getStubbedDataSources = <T extends { id: string; name: string | null; location: { type?: string; database_id?: string; page_id?: string } | null }[]>(token?: string | null): T => {
+  const databases = getStubbedDatabases<Array<{ id: string; dataSources: Array<{ id: string; name: string | null; databaseId: string }> }>>(token)
   const flattened = databases.flatMap((database) =>
     database.dataSources.map((source) => ({
       id: source.id,
@@ -158,25 +140,20 @@ export const getStubbedDataSources = <T extends { id: string; name: string | nul
  * One data source as `GET data_sources/<id>` returns it (Notion-Version 2025-09-03):
  * `title` array, `parent.database_id` and `properties` (the database-schema fixture).
  * The name and database come from `databases.json`; an unknown id fails with 404. A `status=native`
- * token gets the schema with a native Status property (`database-schema-status` fixture).
+ * token gets the schema with a native Status property (`database-schema-status` fixture). A `data=recorded` token gets
+ * the recorded data source as Notion sent it.
  */
 export const getStubbedDataSource = <T = StubDataSource>(id: string, token?: string | null): T => {
-  const databases = getStubbedDatabases<Array<{ id: string; dataSources: Array<{ id: string; name: string | null; databaseId?: string }> }>>()
-  for (const database of databases) {
-    const source = database.dataSources.find((candidate) => candidate.id === id)
-    if (!source) continue
-    return {
-      object: 'data_source',
-      id: source.id,
-      title: [{ plain_text: source.name ?? '' }],
-      parent: { type: 'database_id', database_id: source.databaseId ?? database.id },
-      properties: {
-        ...getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined),
-        ...(stubSubItems(token) ? stubSubItemSchema(source.id) : {}),
-      },
-    } as T
+  const variant = stubRecordedVariant(token)
+  if (variant) {
+    const source = recordedDataSource(variant)
+    if (source.id !== id) throw stubFailureError(404)
+    return source as unknown as T
   }
-  throw stubFailureError(404)
+  const schema = getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined)
+  const source = stubDataSourceObject(getStubbedDatabases<StubDatabase[]>(), id, stubSchemaFor(token, schema, id))
+  if (!source) throw stubFailureError(404)
+  return source as T
 }
 
 // ---------------------------------------------------------------------------
@@ -189,63 +166,35 @@ export const getStubbedDataSource = <T = StubDataSource>(id: string, token?: str
 // helpers use a unique `notion_test_stub:<session>` token per test, so parallel
 // specs never share state. The first access for a token starts from the fixture.
 
-export interface StubPage {
-  id: string
-  object?: string
-  properties: Record<string, unknown>
-  [key: string]: unknown
-}
-
 /** Upper bound on remembered sessions; the oldest is dropped beyond it. */
 const MAX_STUB_SESSIONS = 200
 
 const stubSessions = new Map<string, Map<string, StubPage>>()
 
-/** Upper bound for the `pages=<n>` flag, so a typo cannot allocate an endless session. */
-const MAX_STUB_PAGES = 2000
-
-/** The total page count a stub token asks for (`notion_test_stub:pages=250:<session>`), or null. */
-const stubPageCount = (token?: string): number | null => {
-  if (!token || !isStubToken(token)) return null
-  const match = /(?:^|:)pages=(\d+)(?::|$)/.exec(token)
-  return match ? Math.min(Number(match[1]), MAX_STUB_PAGES) : null
-}
-
-/** Synthetic Today task `stub-filler-NNN` that pads a session past the fixture pages. */
-const fillerPage = (index: number): StubPage => {
+/** A filler page in a recorded session: a recorded page's keys, every property empty but the title and Status Today. */
+const recordedFillerPage = (variant: RecordingVariant, index: number): StubPage => {
   const number = String(index).padStart(3, '0')
-  return {
-    object: 'page',
-    id: `stub-filler-${number}`,
-    properties: {
-      Name: { title: [{ plain_text: `Füllaufgabe ${number}` }] },
-      Status: { select: { name: 'Today', color: 'blue' } },
-    },
-  }
-}
-
-/** Rewrites a page's `Status` from the fixture's select shape to Notion's native Status shape. */
-const toNativeStatus = (page: StubPage): void => {
-  const current = page.properties['Status'] as { select?: { name?: string; color?: string } | null } | undefined
-  if (!current || !('select' in current)) return
-  page.properties['Status'] = { type: 'status', status: current.select ?? null }
+  return recordedNewPage(variant, `stub-filler-${number}`, {
+    Name: { title: [{ text: { content: `Füllaufgabe ${number}` } }] },
+    Status: { [variant]: { name: 'Today' } },
+  }) as StubPage
 }
 
 const sessionFor = (token?: string): Map<string, StubPage> => {
   const key = token ?? ''
   let session = stubSessions.get(key)
   if (!session) {
-    session = new Map(getStubbedTasks<StubPage[]>().map((page) => [page.id, page]))
-    const total = stubPageCount(token) ?? 0
-    for (let index = 1; session.size < total; index++) {
-      const page = fillerPage(index)
-      session.set(page.id, page)
-    }
-    if (stubSubItems(token)) {
-      for (const page of clone(loadFixture('tasks-subitems') as StubPage[])) session.set(page.id, page)
-    }
-    if (stubNativeStatus(token)) {
-      for (const page of session.values()) toNativeStatus(page)
+    const variant = stubRecordedVariant(token)
+    if (variant) {
+      session = new Map((recordedPages(variant) as StubPage[]).map((page) => [page.id, page]))
+      const total = stubPageCount(token) ?? 0
+      for (let index = 1; session.size < total; index++) {
+        const page = recordedFillerPage(variant, index)
+        session.set(page.id, page)
+      }
+    } else {
+      const subItemPages = stubSubItems(token) ? (loadFixture('tasks-subitems') as StubPage[]) : []
+      session = new Map(initialStubPages(token, getStubbedTasks<StubPage[]>(), subItemPages).map((page) => [page.id, page]))
     }
     stubSessions.set(key, session)
     if (stubSessions.size > MAX_STUB_SESSIONS) {
@@ -259,25 +208,35 @@ const sessionFor = (token?: string): Map<string, StubPage> => {
 /** All stub pages for this token, with any writes applied. Archived pages are not part of the database any more. */
 export const getStubPages = (token?: string): StubPage[] => clone([...sessionFor(token).values()].filter((page) => page.archived !== true))
 
-/** Archives a page like Notion's trash: a data-source query no longer returns it, a retrieve still does. */
+/** The trash flags of a page: `archived`, plus Notion's `in_trash` and a new `last_edited_time` in a recorded session. */
+const trashed = (token: string | undefined, page: StubPage, archived: boolean): StubPage =>
+  stubRecordedVariant(token)
+    ? { ...page, archived, in_trash: archived, last_edited_time: new Date().toISOString() }
+    : { ...page, archived }
+
+/** A recorded session answers a page it does not hold like Notion: the recorded 404 (#995). */
+const assertRecordedPage = (token: string | undefined, page: StubPage | undefined, pageId: string): void => {
+  const variant = stubRecordedVariant(token)
+  if (!page && variant) throw recordedFailureError(variant, 'error-page-not-found', pageId)
+}
+
+/** Archives a page like Notion's trash: a data-source query no longer returns it, a retrieve still does. A recorded session 404s an unknown page. */
 export const archiveStubPage = (token: string | undefined, pageId: string): void => {
   const session = sessionFor(token)
   const current = session.get(pageId)
-  if (current) session.set(pageId, { ...current, archived: true })
+  assertRecordedPage(token, current, pageId)
+  if (current) session.set(pageId, trashed(token, current, true))
 }
 
 /** Takes an archived page out of the trash again. False when the stub has no such page (Notion: 404). */
 export const unarchiveStubPage = (token: string | undefined, pageId: string): boolean => {
   const session = sessionFor(token)
   const current = session.get(pageId)
+  assertRecordedPage(token, current, pageId)
   if (!current) return false
-  session.set(pageId, { ...current, archived: false })
+  session.set(pageId, trashed(token, current, false))
   return true
 }
-
-/** Notion's maximum (and default) `page_size` for a data-source query. */
-const STUB_MAX_PAGE_SIZE = 100
-const STUB_CURSOR_PREFIX = 'stub-cursor:'
 
 /**
  * One page of a data-source query, shaped like Notion's response: `page_size` (default and
@@ -288,47 +247,20 @@ const STUB_CURSOR_PREFIX = 'stub-cursor:'
 export const queryStubPages = (
   token: string | undefined,
   options: { pageSize?: number; startCursor?: string } = {},
-): { results: StubPage[]; has_more: boolean; next_cursor: string | null } => {
-  const pageSize = Math.min(Math.max(Math.trunc(options.pageSize ?? STUB_MAX_PAGE_SIZE) || STUB_MAX_PAGE_SIZE, 1), STUB_MAX_PAGE_SIZE)
-  const pages = getStubPages(token)
-
-  let offset = 0
-  if (options.startCursor !== undefined) {
-    const raw = options.startCursor.startsWith(STUB_CURSOR_PREFIX) ? options.startCursor.slice(STUB_CURSOR_PREFIX.length) : ''
-    offset = /^\d+$/.test(raw) ? Number(raw) : -1
-    if (offset < 0 || offset > pages.length) throw stubFailureError(400)
-  }
-
-  const end = offset + pageSize
-  const hasMore = end < pages.length
+): { results: StubPage[]; has_more: boolean; next_cursor: string | null; [key: string]: unknown } => {
+  const variant = stubRecordedVariant(token)
   return {
-    results: pages.slice(offset, end),
-    has_more: hasMore,
-    next_cursor: hasMore ? `${STUB_CURSOR_PREFIX}${end}` : null,
+    // A recorded session answers in the recorded envelope (`type`, `page_or_data_source`, `request_id`)
+    ...(variant ? recordedQueryEnvelope(variant) : {}),
+    ...queryPageSlice(getStubPages(token), options),
   }
 }
 
-/** One stub page; an unknown id yields an empty page rather than an error. */
-export const getStubPage = (token: string | undefined, pageId: string): StubPage =>
-  clone(sessionFor(token).get(pageId) ?? { object: 'page', id: pageId, properties: {} })
-
-/**
- * Notion answers a written `title` / `rich_text` with `plain_text` on each part; the stub stores the write
- * shape, so a later read (a refresh) would see an empty title. Adds the `plain_text` Notion would return.
- */
-const withPlainText = (properties: Record<string, unknown>): Record<string, unknown> => {
-  const next = clone(properties)
-  for (const value of Object.values(next)) {
-    if (typeof value !== 'object' || value === null) continue
-    for (const key of ['title', 'rich_text'] as const) {
-      const parts = (value as Record<string, unknown>)[key]
-      if (!Array.isArray(parts)) continue
-      for (const part of parts as Array<{ text?: { content?: string }; plain_text?: string }>) {
-        if (part.plain_text === undefined && typeof part.text?.content === 'string') part.plain_text = part.text.content
-      }
-    }
-  }
-  return next
+/** One stub page; an unknown id yields an empty page rather than an error, in a recorded session Notion's 404. */
+export const getStubPage = (token: string | undefined, pageId: string): StubPage => {
+  const page = sessionFor(token).get(pageId)
+  assertRecordedPage(token, page, pageId)
+  return clone(page ?? { object: 'page', id: pageId, properties: {} })
 }
 
 /** Merges written properties (Notion write shape) into the stored page and returns it. */
@@ -338,10 +270,14 @@ export const updateStubPage = (
   properties: Record<string, unknown>,
 ): StubPage => {
   const session = sessionFor(token)
+  assertRecordedPage(token, session.get(pageId), pageId)
   const current = session.get(pageId) ?? { object: 'page', id: pageId, properties: {} }
-  const next: StubPage = { ...current, properties: { ...current.properties, ...withPlainText(properties) } }
+  const variant = stubRecordedVariant(token)
+  const next: StubPage = variant
+    ? { ...current, last_edited_time: new Date().toISOString(), properties: { ...current.properties, ...recordedReadShape(variant, properties) } }
+    : mergeStubPage(current, pageId, properties)
   session.set(pageId, next)
-  mirrorStubSubItems(token, pageId, properties)
+  mirrorSessionSubItems(token, pageId, properties)
   return clone(session.get(pageId) ?? next)
 }
 
@@ -350,15 +286,15 @@ export const createStubPage = (
   token: string | undefined,
   properties: Record<string, unknown>,
 ): StubPage => {
-  const page: StubPage = {
-    object: 'page',
-    id: `stub-page-${crypto.randomUUID()}`,
-    created_time: new Date().toISOString(),
-    last_edited_time: new Date().toISOString(),
-    properties: withPlainText(properties),
+  const variant = stubRecordedVariant(token)
+  if (variant) {
+    const recorded = recordedNewPage(variant, crypto.randomUUID(), properties) as StubPage
+    sessionFor(token).set(recorded.id, recorded)
+    return clone(recorded)
   }
+  const page = newStubPage(`stub-page-${crypto.randomUUID()}`, properties)
   sessionFor(token).set(page.id, page)
-  mirrorStubSubItems(token, page.id, properties)
+  mirrorSessionSubItems(token, page.id, properties)
   return clone(page)
 }
 
@@ -370,42 +306,44 @@ export const createStubPage = (
 // makes every Notion route answer as if Notion had returned that status, through
 // the same `handleNotionError` mapping real errors take.
 
-const FAILURE_CODES: Record<number, string> = {
-  400: 'validation_error',
-  401: 'unauthorized',
-  403: 'restricted_resource',
-  404: 'object_not_found',
-  409: 'conflict_error',
-  429: 'rate_limited',
-  500: 'internal_server_error',
-  502: 'bad_gateway',
-  503: 'service_unavailable',
-}
+/** Named latency presets of the stub (#982): `typical` is what real Notion answers in (0.3-0.5 s per call), `slow` a bad day. */
+export const STUB_LATENCY_PRESETS = { fast: 0, typical: 400, slow: 2500 } as const
 
-/** The status a stub token asks to fail with, or null for a normal stub token. */
-export const stubFailureStatus = (token?: string | null): number | null => {
-  if (!token || !isStubToken(token)) return null
-  const match = /(?:^|:)fail=(\d{3})(?::|$)/.exec(token)
-  return match ? Number(match[1]) : null
+/** Upper bound for `latency=<ms>`, so a typo cannot hang a request for minutes. */
+const MAX_STUB_LATENCY_MS = 10_000
+
+const parseLatency = (value: string | undefined): number | null => {
+  if (!value) return null
+  if (Object.hasOwn(STUB_LATENCY_PRESETS, value)) return STUB_LATENCY_PRESETS[value as keyof typeof STUB_LATENCY_PRESETS]
+  return /^\d+$/.test(value) ? Math.min(Number(value), MAX_STUB_LATENCY_MS) : null
 }
 
 /**
- * The status a stub token asks only `create-task` to fail with (`notion_test_stub:create-fail=400:<session>`),
- * or null. Reads and updates stay healthy, so a board loads and syncs while a create is refused (#321).
+ * The answer delay in ms a stub token asks for: `notion_test_stub:latency=slow:<session>` (a preset name or a number
+ * of ms, capped). Without the option the `NOTION_STUB_LATENCY` environment variable (same values, e.g.
+ * `NOTION_STUB_LATENCY=typical npm run dev:e2e`) sets it server-wide; the default is 0, so specs stay as fast as before.
  */
-export const stubCreateFailureStatus = (token?: string | null): number | null => {
-  if (!token || !isStubToken(token)) return null
-  const match = /(?:^|:)create-fail=(\d{3})(?::|$)/.exec(token)
-  return match ? Number(match[1]) : null
+export const stubLatencyMs = (token?: string | null): number => {
+  if (!token || !isStubToken(token)) return 0
+  const match = /(?:^|:)latency=([a-z0-9]+)(?::|$)/.exec(token)
+  return parseLatency(match?.[1]) ?? parseLatency(process.env.NOTION_STUB_LATENCY) ?? 0
 }
 
-/** An error shaped like the client's `APIResponseError` for the given status. */
-export const stubFailureError = (status: number, message?: string): Error =>
-  Object.assign(new Error(message ?? `Simulated Notion failure (${status})`), {
-    name: 'APIResponseError',
-    status,
-    code: FAILURE_CODES[status] ?? 'internal_server_error',
-  })
+/** A recorded Notion error (status, code, message) as the client's `APIResponseError`. */
+const recordedFailureError = (variant: RecordingVariant, name: Parameters<typeof recordedError>[1], subject?: string): Error => {
+  const { status, code, message } = recordedError(variant, name, subject)
+  return stubFailureError(status, message, code)
+}
+
+/**
+ * The error a `fail=<status>` token answers with: in a recorded session the recorded code and message where the
+ * sandbox could provoke that status (`RECORDED_FAILURES`), else the synthetic one.
+ */
+export const stubTokenFailureError = (token: string | undefined, status: number): Error => {
+  const variant = stubRecordedVariant(token)
+  const recorded = RECORDED_FAILURES[status]
+  return variant && recorded ? recordedFailureError(variant, recorded) : stubFailureError(status)
+}
 
 // ---------------------------------------------------------------------------
 // Status property shape validation
@@ -429,14 +367,16 @@ const wrongStatusKey = (value: unknown, expected: 'select' | 'status'): string |
   return hasOther ? other : null
 }
 
-const assertStubStatusFilter = (filter: unknown, expected: 'select' | 'status'): void => {
+const assertStubStatusFilter = (filter: unknown, expected: 'select' | 'status', variant: RecordingVariant | null): void => {
   if (typeof filter !== 'object' || filter === null) return
   const node = filter as { property?: unknown; or?: unknown; and?: unknown }
   for (const group of [node.or, node.and]) {
-    if (Array.isArray(group)) group.forEach((child) => assertStubStatusFilter(child, expected))
+    if (Array.isArray(group)) group.forEach((child) => assertStubStatusFilter(child, expected, variant))
   }
   if (node.property !== STUB_STATUS_PROPERTY) return
   const wrong = wrongStatusKey(node, expected)
+  // The recorded refusal is the one for the other type's key; `both` / `neither` keep the synthetic message
+  if (variant && wrong !== null && wrong !== 'both' && wrong !== 'neither') throw recordedFailureError(variant, 'error-status-filter')
   if (wrong) {
     throw stubFailureError(
       400,
@@ -455,8 +395,11 @@ export const assertStubStatusShape = (
   input: { filter?: unknown; properties?: Record<string, unknown> | null },
 ): void => {
   const expected = stubNativeStatus(token) ? 'status' : 'select'
-  assertStubStatusFilter(input.filter, expected)
-  if (wrongStatusKey(input.properties?.[STUB_STATUS_PROPERTY], expected)) {
+  const variant = stubRecordedVariant(token)
+  assertStubStatusFilter(input.filter, expected, variant)
+  const wrongWrite = wrongStatusKey(input.properties?.[STUB_STATUS_PROPERTY], expected)
+  if (variant && wrongWrite !== null && wrongWrite !== 'both' && wrongWrite !== 'neither') throw recordedFailureError(variant, 'error-status-write')
+  if (wrongWrite) {
     throw stubFailureError(400, `${STUB_STATUS_PROPERTY} is expected to be ${expected}.`)
   }
 }

@@ -9,6 +9,7 @@ Tool, widths and entry URL: the profile. Special cases:
 - seeking animations by hand (`getAnimations()`): set `currentTime = t` on each; it already includes the delay, so never add the delay again (2 min, round 2 of #858)
 - motion (stack collapse and other script animations): `npm run motion:film` (paused, seeked filmstrips plus jump/pop checks; usage in `scripts/motion-film.mts`), in Design and Build alike; it has no nav or app-bar target (#616: use a seeked filmstrip there)
 - completion effects at 390px (headless, #692): the mobile board shows one column page; focusing a card in Erledigt switches to that page (`focusin`). To replay a completion effect on that card, push its id into the board store's transient `confirmingTaskIds` (`store/board.ts`) through the page's Pinia instance; say in the round that the shot replays an already-done card. A real completion on desktop: the drag helpers in `.claude/rules/e2e.md`. Seek motion by timing (e.g. 150/350/600 ms) when `motion:film` has no target.
+- a Playwright script with the repo chromium (no `playwright-cli`) renders English by default: create the context with `locale: 'de-DE'` for German shots
 - WebKit (the desktop app's engine): Playwright WebKit screenshots never paint `backdrop-filter`, so they verify layout and the no-blur fallback only; check blur in Chromium, the real WKWebView look is the user's manual check (#615, 20 min lost)
 
 ## Embedding shots in a PR or an issue comment
