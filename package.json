@@ -44,6 +44,7 @@
     "verify": "npm run lint:ci && npm run typecheck && npm run design:detect && vitest run",
     "release": "node scripts/release.mjs",
     "notion:sandbox": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/notion-sandbox.mts",
+    "todoist:sandbox": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/todoist-sandbox.mts",
     "test:contract": "NOTION_SANDBOX=1 vitest run tests/contract",
     "lint:fix": "eslint . --fix",
     "test": "vitest run",
