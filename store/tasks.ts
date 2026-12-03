@@ -1533,12 +1533,13 @@ export const useTasksStore = defineStore("tasks", () => {
    *   `partialNotPlanned` (`FetchedTasks.partialNotPlanned`, Notion's capped "not planned" list, #357): for a task
    *   held as one of these values `fetchedTasks` is only a part of what the source holds. Such a task that the list
    *   lacks stays as it is, and so does a task with unpushed changes; every other task the list lacks is dropped.
-   *   `doneSubtasksPartial` (`FetchedTasks.doneSubtasksPartial`, #952: Todoist's completed-today read failed): the
-   *   list's completed sub tasks may be missing, so a held row the list lacks stays as it is. `closesSubtasksWithTask`
+   *   `doneTasksPartial` (`FetchedTasks.doneTasksPartial`, #952, #994: Todoist's completed-today read failed): the
+   *   list's completed tasks and sub tasks may be missing, so a task held Done that the list lacks stays as it is
+   *   (#994), and so does a held row the list lacks (#952). `closesSubtasksWithTask`
    *   (`TaskSourceAdapter.closesSubtasksWithTask`, Todoist): a task held Done that the source holds open again was
    *   reopened there; its children show as fetched and a row the list lacks stays, ticked (#952).
    */
-  function mergeTasks(source: SourceId, fetchedTasks: Task[], options: { replaceOthers?: boolean; heldTime?: (seconds: number) => number; timeWritable?: boolean; holdsOnlyOpenDone?: boolean; keepsKanDoFields?: boolean; startsNotPlanned?: boolean; planningByDate?: boolean; partialNotPlanned?: readonly string[]; readInParts?: boolean; confirmedDrop?: boolean; fetchStartedAt?: number; pushing?: (taskId: string) => boolean; doneSubtasksPartial?: boolean; closesSubtasksWithTask?: boolean } = {}): void {
+  function mergeTasks(source: SourceId, fetchedTasks: Task[], options: { replaceOthers?: boolean; heldTime?: (seconds: number) => number; timeWritable?: boolean; holdsOnlyOpenDone?: boolean; keepsKanDoFields?: boolean; startsNotPlanned?: boolean; planningByDate?: boolean; partialNotPlanned?: readonly string[]; readInParts?: boolean; confirmedDrop?: boolean; fetchStartedAt?: number; pushing?: (taskId: string) => boolean; doneTasksPartial?: boolean; closesSubtasksWithTask?: boolean } = {}): void {
     // The page of a create in doubt (#528) belongs to the task that waits for it, not to a card of its own
     adoptLandedPages(source, fetchedTasks, options.pushing);
     const boardStore = useBoardStore();
@@ -1634,12 +1635,12 @@ export const useTasksStore = defineStore("tasks", () => {
           // A task the source holds completed keeps its own list too: Todoist closes the open children with the task, so
           // its list would tick (or, unlisted, drop) every open row; the rows stay as they were and a reopen in kan-do
           // reopens the open ones (`closesSubtasksWithTask`)
-          // #952: a list whose completed sub tasks may be incomplete (`doneSubtasksPartial`) drops no row; a task the
+          // #952: a list whose completed sub tasks may be incomplete (`doneTasksPartial`) drops no row; a task the
           // source reopened itself shows its children as fetched (Todoist leaves the ones it closed with the task closed)
           // and keeps the ones it no longer lists ticked (closed with the task, before today or, on a partial list, today);
           // the reopen wins over a partial list: a row kept open there would be dropped by the next full list
           const reopenedAtSource = options.closesSubtasksWithTask === true && existingTask.status === TaskStatus.Done;
-          const unlisted = reopenedAtSource ? 'ticked' : options.doneSubtasksPartial === true ? 'all' : undefined;
+          const unlisted = reopenedAtSource ? 'ticked' : options.doneTasksPartial === true ? 'all' : undefined;
           const rows = source !== 'local' && sourceCan(source, 'subtasks') && fetchedTask.status !== TaskStatus.Done
             ? mergeFetchedSubtasks(existingTask.subtasks, fetchedTask.subtasks, { unlisted })
             : existingTask.subtasks;
@@ -1764,6 +1765,10 @@ export const useTasksStore = defineStore("tasks", () => {
     // A task with unpushed changes stays too: its page may be past the cap while the change that takes it out of
     // there (a plan made offline) still waits. Everything else the list lacks is gone at the source (the board
     // query is never capped).
+    // A list whose done part may be incomplete (`doneTasksPartial`, #994: Todoist's read of today's completed tasks
+    // failed) lacks every task completed today: a task held Done that it lacks stays as it is, for as long as the
+    // lists stay partial (a retired endpoint fails every time, so keep-once would drop it at the second fetch); the
+    // first complete list decides. Its open part is complete: an open task it lacks goes as above.
     if (source !== 'local') {
       const partial = options.partialNotPlanned ?? [];
       const lackedBefore = lackedByLastMerge.get(source);
@@ -1773,6 +1778,8 @@ export const useTasksStore = defineStore("tasks", () => {
         if (local.source !== source || local.externalId === null || mergedIds.has(local.id)) continue;
         const heldPastCap = local.sourceNotPlanned !== undefined && partial.includes(local.sourceNotPlanned);
         if (partial.length > 0 && (heldPastCap || local.pendingSync !== undefined)) {
+          mergedTasks.push(local);
+        } else if (options.doneTasksPartial === true && local.status === TaskStatus.Done) {
           mergedTasks.push(local);
         } else if (lackedBefore?.has(local.id) !== true && ((options.readInParts === true && options.confirmedDrop !== true) || writtenSinceFetch(local.id))) {
           mergedTasks.push(local);

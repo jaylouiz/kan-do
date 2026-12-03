@@ -178,11 +178,11 @@ export class TodoistIntegration {
 
   /**
    * Same as `fetchActiveBoardTasks`, and says whether the read of today's completed tasks failed (#952):
-   * `doneSubtasksPartial` is then true, since a sub task completed today is missing from the list and must not read as
-   * deleted (`FetchedTasks.doneSubtasksPartial`).
+   * `doneTasksPartial` is then true, since a task or sub task completed today is missing from the list and must not
+   * read as deleted (`FetchedTasks.doneTasksPartial`, #994).
    * @throws Like `fetchActiveBoardTasks`
    */
-  async fetchActiveBoardList(): Promise<{ tasks: Task[]; doneSubtasksPartial: boolean }> {
+  async fetchActiveBoardList(): Promise<{ tasks: Task[]; doneTasksPartial: boolean }> {
     if (!this.apiToken) {
       throw new Error('No Todoist API token configured');
     }
@@ -203,7 +203,7 @@ export class TodoistIntegration {
         const rows = rowsByTask.get(task.externalId ?? '');
         return rows ? { ...task, subtasks: rows } : task;
       }),
-      doneSubtasksPartial: completed === null,
+      doneTasksPartial: completed === null,
     };
   }
 

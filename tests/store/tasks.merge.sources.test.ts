@@ -230,3 +230,55 @@ describe('one topic vocabulary across sources (#321)', () => {
   })
 })
 
+
+// #994: a Todoist list whose read of today's completed tasks failed (`doneTasksPartial`) lacks every task completed
+// today. A held Done card it lacks is not gone at the source: it stays as it is until a complete list decides
+describe('mergeTasks with a partial done list (#994)', () => {
+  let store: ReturnType<typeof useTasksStore>
+  const done = (id: string, overrides: Partial<Task> = {}) =>
+    makeTask({ id, source: 'todoist', status: TaskStatus.Done, timeSpentSeconds: 600, ...overrides })
+
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    store = useTasksStore()
+  })
+
+  it('keeps a held Done card the partial list lacks, unchanged', () => {
+    const card = done('d1')
+    store.setTasks([card, makeTask({ id: 'o1', source: 'todoist' })])
+    store.mergeTasks('todoist', [makeTask({ id: 'o1', source: 'todoist' })], { doneTasksPartial: true })
+    expect(store.task('d1')).toEqual(card)
+    expect(store.task('d1')!.pendingSync).toBeUndefined()
+  })
+
+  it('keeps it through partial lists in a row, and the next complete list without it drops it', () => {
+    store.setTasks([done('d1')])
+    store.mergeTasks('todoist', [], { doneTasksPartial: true })
+    store.mergeTasks('todoist', [], { doneTasksPartial: true })
+    store.mergeTasks('todoist', [], { doneTasksPartial: true })
+    expect(store.task('d1')?.status).toBe(TaskStatus.Done)
+    store.mergeTasks('todoist', [], { doneTasksPartial: false })
+    expect(store.task('d1')).toBeNull()
+  })
+
+  it('a complete list after a partial one keeps the card it lists', () => {
+    store.setTasks([done('d1')])
+    store.mergeTasks('todoist', [], { doneTasksPartial: true })
+    store.mergeTasks('todoist', [done('d1')], { doneTasksPartial: false })
+    expect(store.task('d1')?.status).toBe(TaskStatus.Done)
+  })
+
+  it('still drops an open card the partial list lacks: only the done part is partial', () => {
+    store.setTasks([done('d1'), makeTask({ id: 'o1', source: 'todoist' }), makeTask({ id: 'w1', source: 'todoist', status: TaskStatus.Waiting })])
+    store.mergeTasks('todoist', [], { doneTasksPartial: true })
+    expect(store.task('o1')).toBeNull()
+    expect(store.task('w1')).toBeNull()
+    expect(store.task('d1')).not.toBeNull()
+  })
+
+  it('a complete list drops a Done card it lacks, as before', () => {
+    store.setTasks([done('d1')])
+    store.mergeTasks('todoist', [])
+    expect(store.task('d1')).toBeNull()
+  })
+})
