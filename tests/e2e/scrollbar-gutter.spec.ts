@@ -174,19 +174,46 @@ for (const viewport of [{ name: 'desktop', width: 1280, height: 700 }, { name: '
   })
 }
 
-// The day close shares the stage: the gutter is gone while it covers the window and is back once it is dismissed (#965)
-test('the day close stage reaches the right edge with a classic bar, and the gutter returns when it leaves', async ({ page, context }) => {
+// The day close shares the stage. `scrollbar-gutter: auto` drops the *reserved* gutter, never a real bar (#987): a board whose
+// document scrolls keeps its real bar the whole time, so nothing moves when the stage opens (scrollbar-shift.spec.ts, "day-close
+// stage"); the next case. Here the board fits: Chromium (Linux) then reserves no pixels for `stable` on a visible root, so the rule
+// itself is asserted (computed `scrollbar-gutter`: stable on the board, auto under the stage, stable again) beside the width
+test('the day close stage drops the reserved gutter while it covers the window and gives it back when it leaves', async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 700 })
+  await seedLocalBoard(context, SEED_TASKS) // a few cards: the document does not scroll, so no real bar exists
+  await forceClassicScrollbar(page)
+  await page.goto('/tasks')
+  await expect(page.locator('.task-wrapper').first()).toBeVisible()
+  const gutter = () => page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)
+  const reserve = () => page.evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight), { message: 'the board fits: no real bar' }).toBe(true)
+  await expect.poll(reserve, { message: 'the board reserves its gutter' }).toBe('stable')
+  await openDayClose(page)
+  await expect(page.getByRole('region', { name: 'Tag abschließen' })).toBeVisible()
+  await expect.poll(reserve, { message: 'no reservation under the stage' }).toBe('auto')
+  expect(await gutter(), 'no gutter under the stage').toBe(0)
+  expect(await page.evaluate(() => document.querySelector('.recap-stage__photo')!.getBoundingClientRect().right), 'the photo reaches the right edge').toBe(1280)
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('day-close-stage')).toHaveCount(0)
+  await expect.poll(reserve, { message: 'the reservation is back' }).toBe('stable')
+})
+
+test('the day close stage over a board that scrolls keeps its real bar, so nothing moves when it opens or leaves', async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 700 })
   await seedLocalBoard(context, [...SEED_TASKS, ...fillerTasks(30, 0)])
   await forceClassicScrollbar(page)
   await page.goto('/tasks')
   await expect(page.locator('.task-wrapper').first()).toBeVisible()
   const gutter = () => page.evaluate(() => window.innerWidth - document.documentElement.clientWidth)
-  expect(await gutter(), 'the board keeps its gutter').toBeGreaterThan(0)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight > window.innerHeight), { message: 'the board scrolls: a real bar' }).toBe(true)
+  const bar = await gutter()
+  expect(bar, 'the board has its bar').toBeGreaterThan(0)
   await openDayClose(page)
   await expect(page.getByRole('region', { name: 'Tag abschließen' })).toBeVisible()
-  await expect.poll(gutter, { message: 'no gutter under the stage' }).toBe(0)
+  await expect(page.locator('html')).toHaveAttribute('data-recap-stage', '')
+  expect(await gutter(), 'the real bar stays under the stage').toBe(bar)
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('day-close-stage')).toHaveCount(0)
-  await expect.poll(gutter, { message: 'the gutter is back' }).toBeGreaterThan(0)
+  await expect(page.locator('html')).not.toHaveAttribute('data-recap-stage', '')
+  expect(await gutter(), 'the same bar after the stage left').toBe(bar)
 })
