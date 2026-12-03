@@ -217,6 +217,13 @@ export default defineAppConfig({
           false: { content: 'shadow-(--shadow-overlay)' },
         },
       },
+      // A centred dialog is centred without `translate` (#991): any translate makes the dialog the reference box of the
+      // fixed toast list that renders inside it (ToastLayer) and its `overflow-hidden` clips it, so a toast would sit at
+      // the dialog's corner instead of the window's. `inset-0 m-auto h-fit` centres it the same way; `scale-in` animates
+      // `transform`, which only briefly applies while the dialog opens.
+      compoundVariants: [
+        { scrollable: false, fullscreen: false, class: { content: 'inset-0 m-auto h-fit translate-none' } },
+      ],
     },
     // Task sheet sits above the app bar (z-40); popovers and tooltips opened inside it go above the sheet, toasts above both.
     slideover: {
@@ -298,7 +305,8 @@ export default defineAppConfig({
         size: 'lg'
       }
     },
-    // Toasts (e.g. a failed save) must stay visible above the open task sheet.
+    // Toasts (e.g. a failed save) must stay visible above the open task sheet; while a modal is open the toaster renders
+    // inside it (`ToastLayer`, #991), so the keyboard and a screen reader reach the toast's action.
     // `kando-toaster` lifts them above the phone app bar (assets/css/mobile-nav.css).
     toaster: {
       slots: {
