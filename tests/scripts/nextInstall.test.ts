@@ -14,11 +14,13 @@ describe('pinnedNpm', () => {
   it('names the npm the built ref pins, else the repo\'s current pin', () => {
     expect(pinnedNpm('{"packageManager":"npm@11.7.0"}')).toBe('npm@11.7.0')
     expect(pinnedNpm('{"packageManager":"npm@11.19.0+sha512.abc"}')).toBe('npm@11.19.0')
+    expect(pinnedNpm('{"packageManager":"npm@11.20.0-rc.1+sha512.abc"}')).toBe('npm@11.20.0-rc.1')
     for (const text of [null, '{}', 'not json', '{"packageManager":"pnpm@9.0.0"}']) expect(pinnedNpm(text)).toBe(`npm@${NPM_FALLBACK_VERSION}`)
   })
 
   it('keeps the fallback in step with the pin of this repo (#1041: the machine npm 11.6 rejects the lock the pinned npm wrote)', () => {
     const { packageManager } = JSON.parse(readFileSync('package.json', 'utf8'))
+    // on a failure: bump NPM_FALLBACK_VERSION in scripts/next-install/core.mjs together with `packageManager`
     expect(packageManager).toBe(`npm@${NPM_FALLBACK_VERSION}`)
   })
 })
@@ -256,7 +258,7 @@ describe('buildOnce', () => {
       'git fetch origin next main',
       'git worktree prune',
       `git worktree add --detach ${P.worktree} ${SHA}`,
-      'npx --yes npm@11.19.0 ci --no-audit --no-fund',
+      `npx --yes npm@${NPM_FALLBACK_VERSION} ci --no-audit --no-fund`,
       `cargo ${BUILD_ARGS.join(' ')}`,
       `plutil -extract CFBundleIdentifier raw ${P.built}/Contents/Info.plist`,
       `osascript -e tell application id "${NEXT_IDENTIFIER}" to quit`,
@@ -310,7 +312,7 @@ describe('buildOnce', () => {
     m.files[`${P.worktree}/package-lock.json`] = 'L1'
     m.calls.length = 0
     await expect(buildOnce(parseArgs([]), m.deps)).rejects.toThrow()
-    expect(m.calls).toContain('npx --yes npm@11.19.0 ci --no-audit --no-fund')
+    expect(m.calls).toContain(`npx --yes npm@${NPM_FALLBACK_VERSION} ci --no-audit --no-fund`)
     expect(m.files[P.deps]?.trim()).toBe(sha256('L1'))
   })
 

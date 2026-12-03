@@ -112,7 +112,7 @@ export function buildEnv(base, targetDir, buildInfoPath = null) {
  */
 export function pinnedNpm(packageJsonText) {
   try {
-    const pin = /^npm@(\d+\.\d+\.\d+)/.exec(JSON.parse(packageJsonText ?? '{}').packageManager ?? '')
+    const pin = /^npm@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/.exec(JSON.parse(packageJsonText ?? '{}').packageManager ?? '')
     return `npm@${pin ? pin[1] : NPM_FALLBACK_VERSION}`
   } catch {
     return `npm@${NPM_FALLBACK_VERSION}`
