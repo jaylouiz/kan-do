@@ -49,6 +49,9 @@
   every one ticked the line stays as "Alle Teilaufgaben erledigt" (#948 test round 1). The card keeps its height: the title is
   cut to one line under a topic, else two (`titleClamp`; an important utility, because the title's own clamp rules in this file are
   unlayered). No line on a done card or for a source without sub tasks
+- Sub-item hint (#949): while a Notion connection's sub-item choice is open, a parent card outside Erledigt shows "{n}
+  Unterelemente in Notion" in the next step's slot (muted, a tree icon, one line; the title is cut as for the next step). Not a
+  button: the card opens the sheet as usual, where the "Teilaufgaben" tab asks
 - No activity badge on the card: the activity is for grouping and statistics, the task sheet shows it. Cards and stacks in a column sit `--task-list-gap` (0.75rem) apart
 -->
 <template>
@@ -110,6 +113,15 @@
       :static="preview || readonly || draft"
       @tick="tickSubtask"
     />
+    <!-- Sub-item hint (#949): the Notion page has sub-items that can become its checklist; the sheet's tab asks -->
+    <p
+      v-else-if="subItemCount > 0"
+      class="task-next-step mt-0.5 flex min-w-0 items-center gap-1.5 text-sm text-muted"
+      data-testid="task-sub-item-hint"
+    >
+      <UIcon name="i-ph-tree-view" class="size-4 shrink-0" aria-hidden="true" />
+      <span class="truncate">{{ t('notionSubItems.cardHint', { n: subItemCount }, subItemCount) }}</span>
+    </p>
     <!-- In-card done confirmation (#124): fades in over the card, holds, fades out to its content.
          Visual only: the undo toast and the drop announcement carry the words. -->
     <span
@@ -239,6 +251,7 @@ import TopicMark from "~/components/topic/TopicMark.vue";
 import { integrationLabel, isIntegrationSourceId, sourceCan } from "~/lib/taskSources";
 import { liveTimeSpent } from "~/lib/liveTime";
 import TaskCardNextStep from "~/components/task/TaskCardNextStep.vue";
+import { useNotionConfigStore } from "~/store/notionConfig";
 import { subtaskProgress } from "~/lib/subtasks";
 import { useTaskSync } from "~/composables/useTaskSync";
 
@@ -308,8 +321,13 @@ const textRoom = computed(() => ({
  */
 const subtasks = computed(() => subtaskProgress(sourceCan(props.task.source, 'subtasks') ? props.task.subtasks : undefined));
 const hasSubtaskLine = computed(() => !isDone.value && subtasks.value.total > 0);
+/** Notion sub-items while the connection's choice is open (#949): their count for the hint, 0 when there is none to show */
+const notionConfig = useNotionConfigStore();
+const subItemCount = computed(() => (!isDone.value && notionConfig.subItems.kind === 'open' && notionConfig.foundSubItemRelation !== null
+  ? props.task.sourceSubItems?.length ?? 0
+  : 0));
 /** The title makes room for the line: one line under a topic, else two (the card's height is fixed) */
-const titleClamp = computed(() => (hasSubtaskLine.value ? (props.task.topic ? 'line-clamp-1!' : 'line-clamp-2!') : undefined));
+const titleClamp = computed(() => (hasSubtaskLine.value || subItemCount.value > 0 ? (props.task.topic ? 'line-clamp-1!' : 'line-clamp-2!') : undefined));
 function tickSubtask(id: string) {
   const rows = props.task.subtasks ?? [];
   if (!rows.some((row) => row.id === id && !row.done)) return;

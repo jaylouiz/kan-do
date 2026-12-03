@@ -2044,5 +2044,37 @@
   "kandoNext": {
     "reloadFailed": "The test data couldn't be reloaded. Try again.",
     "reloadBlocked": "The test data can't be reloaded right now. Check Settings → Data & storage."
+  },
+  "notionSubItems": {
+    "cardHint": "1 sub-item in Notion | {n} sub-items in Notion",
+    "tabDot": "Question open",
+    "question": {
+      "title": "Show sub-items as subtasks?",
+      "text": "This task has 1 sub-item in Notion. As subtasks, they're in this list instead of on the board as cards. This applies to every task from this Notion database. | This task has {n} sub-items in Notion. As subtasks, they're in this list instead of on the board as cards. This applies to every task from this Notion database.",
+      "leavingHeading": "This card leaves the board: | These {n} cards leave the board:",
+      "leavingRow": "{title} ({column})",
+      "jetztLine": "The time on the card in Now is saved, in Notion too.",
+      "notionLine": "Your Notion pages stay as they are.",
+      "yes": "Show as subtasks",
+      "no": "Keep as cards"
+    },
+    "preview": {
+      "label": "Sub-items in Notion",
+      "card": "Card in {column}",
+      "notPlanned": "not planned",
+      "done": "done"
+    },
+    "toast": {
+      "yesTitle": "Sub-items are now subtasks.",
+      "noTitle": "Sub-items stay cards.",
+      "description": "You can change this in the Notion settings."
+    },
+    "settings": {
+      "label": "Subtasks",
+      "help": "A task's sub-items appear in its Subtasks list in Kan-do instead of as cards of their own.",
+      "consequenceTitle": "After saving",
+      "on": "Sub-items appear as subtasks under their task.",
+      "off": "Sub-items become tasks of their own again. You'll find them in All and can plan them for today from there."
+    }
   }
 }

@@ -2044,5 +2044,37 @@
   "kandoNext": {
     "reloadFailed": "Die Testdaten konnten nicht neu geladen werden. Versuche es erneut.",
     "reloadBlocked": "Die Testdaten können gerade nicht neu geladen werden. Sieh unter Einstellungen → Daten & Speicher nach."
+  },
+  "notionSubItems": {
+    "cardHint": "1 Unterelement in Notion | {n} Unterelemente in Notion",
+    "tabDot": "Frage offen",
+    "question": {
+      "title": "Unterelemente als Teilaufgaben zeigen?",
+      "text": "Diese Aufgabe hat in Notion 1 Unterelement. Als Teilaufgaben stehen sie hier in der Liste statt als Karten auf dem Board. Das gilt für alle Aufgaben aus dieser Notion-Datenbank. | Diese Aufgabe hat in Notion {n} Unterelemente. Als Teilaufgaben stehen sie hier in der Liste statt als Karten auf dem Board. Das gilt für alle Aufgaben aus dieser Notion-Datenbank.",
+      "leavingHeading": "Diese Karte verlässt dann das Board: | Diese {n} Karten verlassen dann das Board:",
+      "leavingRow": "{title} ({column})",
+      "jetztLine": "Die Zeit der Karte in Jetzt wird gespeichert, auch in Notion.",
+      "notionLine": "Die Seiten in Notion bleiben, wie sie sind.",
+      "yes": "Als Teilaufgaben zeigen",
+      "no": "Als Karten lassen"
+    },
+    "preview": {
+      "label": "Unterelemente in Notion",
+      "card": "Karte in {column}",
+      "notPlanned": "nicht geplant",
+      "done": "erledigt"
+    },
+    "toast": {
+      "yesTitle": "Unterelemente sind jetzt Teilaufgaben.",
+      "noTitle": "Unterelemente bleiben Karten.",
+      "description": "Ändern kannst du das in den Notion-Einstellungen."
+    },
+    "settings": {
+      "label": "Teilaufgaben",
+      "help": "Unterelemente einer Aufgabe stehen in Kan-do in ihrer Liste „Teilaufgaben“ statt als eigene Karten.",
+      "consequenceTitle": "Nach dem Speichern",
+      "on": "Unterelemente stehen als Teilaufgaben bei ihrer Aufgabe.",
+      "off": "Unterelemente werden wieder eigene Aufgaben. Du findest sie unter „Alle“ und planst sie von dort für heute ein."
+    }
   }
 }

@@ -41,6 +41,59 @@ export const isNotionStubEnabled = (token?: string): boolean => {
 export const stubNativeStatus = (token?: string | null): boolean =>
   !!token && isStubToken(token) && /(?:^|:)status=native(?::|$)/.test(token)
 
+/**
+ * True for a stub token carrying `subitems` (`notion_test_stub:subitems:<session>`, #949): the data source then has
+ * Notion's sub-item relation pair (`Sub-item` / `Parent item`), the session adds the `tasks-subitems` fixture pages
+ * (a parent with three sub-items, one with a sub-item of its own), and a write of either side updates the other, as
+ * Notion keeps a dual relation in step.
+ */
+export const stubSubItems = (token?: string | null): boolean =>
+  !!token && isStubToken(token) && /(?:^|:)subitems(?::|$)/.test(token)
+
+const STUB_SUB_ITEM = 'Sub-item'
+const STUB_PARENT_ITEM = 'Parent item'
+
+/** The sub-item relation pair of a data source, in Notion's schema shape (a dual relation on itself). */
+const stubSubItemSchema = (dataSourceId: string): Record<string, unknown> => ({
+  [STUB_SUB_ITEM]: { id: 'prop-sub-item', name: STUB_SUB_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_PARENT_ITEM } } },
+  [STUB_PARENT_ITEM]: { id: 'prop-parent-item', name: STUB_PARENT_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_SUB_ITEM } } },
+})
+
+const relationOf = (page: StubPage | undefined, name: string): string[] => {
+  const list = (page?.properties[name] as { relation?: Array<{ id?: string }> } | undefined)?.relation
+  return Array.isArray(list) ? list.flatMap((entry) => (typeof entry?.id === 'string' ? [entry.id] : [])) : []
+}
+
+const setRelation = (session: Map<string, StubPage>, pageId: string, name: string, ids: string[]): void => {
+  const page = session.get(pageId)
+  if (!page) return
+  session.set(pageId, { ...page, properties: { ...page.properties, [name]: { type: 'relation', relation: ids.map((id) => ({ id })), has_more: false } } })
+}
+
+/** Keeps the other side of the sub-item pair in step after `pageId` was written with `properties` (stub `subitems` only). */
+const mirrorStubSubItems = (token: string | undefined, pageId: string, properties: Record<string, unknown>): void => {
+  if (!stubSubItems(token)) return
+  const session = sessionFor(token)
+  if (STUB_PARENT_ITEM in properties) {
+    const parents = relationOf(session.get(pageId), STUB_PARENT_ITEM)
+    for (const page of session.values()) {
+      const children = relationOf(page, STUB_SUB_ITEM)
+      const listed = children.includes(pageId)
+      const wanted = parents.includes(page.id)
+      if (listed && !wanted) setRelation(session, page.id, STUB_SUB_ITEM, children.filter((id) => id !== pageId))
+      if (!listed && wanted) setRelation(session, page.id, STUB_SUB_ITEM, [...children, pageId])
+    }
+  }
+  if (STUB_SUB_ITEM in properties) {
+    const children = relationOf(session.get(pageId), STUB_SUB_ITEM)
+    for (const page of session.values()) {
+      const parents = relationOf(page, STUB_PARENT_ITEM)
+      if (children.includes(page.id) && !parents.includes(pageId)) setRelation(session, page.id, STUB_PARENT_ITEM, [pageId])
+      if (!children.includes(page.id) && parents.includes(pageId)) setRelation(session, page.id, STUB_PARENT_ITEM, parents.filter((id) => id !== pageId))
+    }
+  }
+}
+
 const loadFixture = (name: string): unknown => {
   if (!fixtureCache.has(name)) {
     const filePath = join(FIXTURE_ROOT, `${name}.json`)
@@ -117,7 +170,10 @@ export const getStubbedDataSource = <T = StubDataSource>(id: string, token?: str
       id: source.id,
       title: [{ plain_text: source.name ?? '' }],
       parent: { type: 'database_id', database_id: source.databaseId ?? database.id },
-      properties: getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined),
+      properties: {
+        ...getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined),
+        ...(stubSubItems(token) ? stubSubItemSchema(source.id) : {}),
+      },
     } as T
   }
   throw stubFailureError(404)
@@ -184,6 +240,9 @@ const sessionFor = (token?: string): Map<string, StubPage> => {
     for (let index = 1; session.size < total; index++) {
       const page = fillerPage(index)
       session.set(page.id, page)
+    }
+    if (stubSubItems(token)) {
+      for (const page of clone(loadFixture('tasks-subitems') as StubPage[])) session.set(page.id, page)
     }
     if (stubNativeStatus(token)) {
       for (const page of session.values()) toNativeStatus(page)
@@ -282,7 +341,8 @@ export const updateStubPage = (
   const current = session.get(pageId) ?? { object: 'page', id: pageId, properties: {} }
   const next: StubPage = { ...current, properties: { ...current.properties, ...withPlainText(properties) } }
   session.set(pageId, next)
-  return clone(next)
+  mirrorStubSubItems(token, pageId, properties)
+  return clone(session.get(pageId) ?? next)
 }
 
 /** Adds a page built from written properties (Notion write shape) and returns it. */
@@ -298,6 +358,7 @@ export const createStubPage = (
     properties: withPlainText(properties),
   }
   sessionFor(token).set(page.id, page)
+  mirrorStubSubItems(token, page.id, properties)
   return clone(page)
 }
 

@@ -235,6 +235,12 @@ export interface TaskSourceAdapter {
   removeSubtask?(externalId: string): Promise<void>
 
   /**
+   * Writes the order of `parent`'s rows in one write (#949: Notion holds it as the parent's sub-item relation). Present
+   * only on a source that holds the order on the parent; without it the push writes each row's position (`updateSubtask`).
+   */
+  orderSubtasks?(parent: Task, externalIds: readonly string[]): Promise<void>
+
+  /**
    * Whether archiving a task is a status write on the source's side (Notion with an archive status mapped, or
    * not configured: the write then fails as not configured and is reported once).
    */

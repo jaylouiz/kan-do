@@ -36,6 +36,8 @@ export interface NotionPropertyType {
   url?: unknown;
   email?: unknown;
   phone_number?: unknown;
+  /** A relation (#949): its target and, for a dual relation such as Notion's sub-items, the other side's name. */
+  relation?: { data_source_id?: string; database_id?: string; type?: string; dual_property?: { synced_property_name?: string } };
 }
 
 /**
@@ -135,6 +137,13 @@ export interface NotionPropertyMapping {
    * Optional; when not configured, all tasks default to planned.
    */
   unplanned?: UnplannedMapping | null;
+  /**
+   * Notion sub-items as sub tasks (#949, D4): the database's sub-item relation ("Teilaufgaben" in the settings) when
+   * the user turned them on, `null` when the user said no ("Kein Feld"), absent while nobody answered (the board asks
+   * on the first parent). Read through `subItemChoice` (`utils/notionSubItems.ts`): any other value reads as absent.
+   * Additive: a mapping stored before #949 has none and reads as "open".
+   */
+  subtasks?: string | null;
 }
 
 /**

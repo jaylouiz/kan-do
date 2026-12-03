@@ -605,6 +605,10 @@ export const useTaskSync = () => {
           const externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
           createRequests.delete(attempt);
           tasksStore.noteSubtaskWrite(taskId, write, { externalId });
+        } else if (adapter.orderSubtasks) {
+          // A source that holds the order on the parent (Notion's sub-item relation, #949): one write
+          await adapter.orderSubtasks(live, write.externalIds);
+          tasksStore.noteSubtaskWrite(taskId, write);
         } else {
           for (const [index, externalId] of write.externalIds.entries()) {
             target = externalId;

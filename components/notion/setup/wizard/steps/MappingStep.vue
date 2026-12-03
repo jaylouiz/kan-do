@@ -16,6 +16,7 @@
       ref="propertyMapper"
       :database-schema="databaseSchema"
       :default-mapping="defaultMapping"
+      :source-ids="sourceIds"
       @saved="$emit('saved', $event)"
     />
   </div>
@@ -31,6 +32,7 @@ defineOptions({ name: 'NotionMappingStep' });
 defineProps<{
   /** Database schema containing available Notion properties */ databaseSchema: NotionDatabaseSchema;
   /** Optional initial mapping configuration */ defaultMapping?: NotionPropertyMapping;
+  /** The selected database and data source (#949: Notion's sub-item relation is a relation on itself) */ sourceIds?: { dataSourceId?: string | null; databaseId?: string | null };
 }>();
 
 defineEmits<{
