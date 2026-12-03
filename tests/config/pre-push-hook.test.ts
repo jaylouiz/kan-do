@@ -38,7 +38,7 @@ describe('.githooks/pre-push', () => {
     })
 
     it.each([undefined, 'fast'])('next-based branch (mode file %s): the light set against origin/next and tests/config', (modeFile) => {
-      expect(push({ sprint: true, modeFile })).toEqual([...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests', 'npx vitest run tests/config'])
+      expect(push({ sprint: true, modeFile })).toEqual([...LIGHT_CHECKS, 'npx vitest run --changed origin/next --passWithNoTests', 'npx vitest run tests/config tests/scripts/e2e-gate.test.ts'])
     })
   })
 
