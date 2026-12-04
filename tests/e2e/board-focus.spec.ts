@@ -162,9 +162,14 @@ test.describe('topic focus placement (#608)', () => {
     }
     // Back to real time so the row settles, then read the end value
     await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
-    await expect.poll(async () => (await card(page, 'a1').boundingBox())!.y - before).toBeGreaterThan(30)
-    await page.waitForTimeout(400)
-    const full = (await card(page, 'a1').boundingBox())!.y - before
+    let last = -1
+    await expect.poll(async () => {
+      const y = (await card(page, 'a1').boundingBox())!.y - before
+      const settled = y === last
+      last = y
+      return settled && y > 30
+    }).toBe(true)
+    const full = last
     expect(heights.some(h => h > 0 && h < full - 4), `the columns moved in one step: ${heights.join(', ')}`).toBe(true)
     expect(heights, 'the columns never move back while the row grows').toEqual([...heights].sort((x, y) => x - y))
   })
