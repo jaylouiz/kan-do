@@ -253,6 +253,24 @@ describe('fetch: sub-items of a parent off the board (#1073)', () => {
     expect(back[0]!.subtasks!.map((r) => r.externalId)).toEqual(['a1'])
   })
 
+  it('an off-board page owns no rows: its own sub-item stays a card (#949 D2), and the off-board pages are reported (review #1079)', async () => {
+    // arch (archived) > b1 (board) > c1 (board): b1 leaves the board, c1 is a sub-item of a sub-item and stays a card
+    const board = [page('b1', 'Heute', ['c1'], ['arch']), page('c1', 'Heute', [], ['b1']), page('top', 'Heute')]
+    mockProxy(board, [], SCHEMA, undefined, { parents: [page('arch', 'Archiv', ['b1'])] })
+    const sut = makeHeldSut('Sub-item')
+    const tasks = await sut.fetchActiveBoardTasks()
+    expect(tasks.map((t) => t.id)).toEqual(['c1', 'top'])
+    expect(tasks.every((t) => t.subtasks === undefined)).toBe(true)
+    expect(sut.subItemsOffBoard).toEqual(['b1'])
+  })
+
+  it('nothing off the board: the list reports none', async () => {
+    mockProxy(ORPHANS, [], SCHEMA, undefined, { parents: [] })
+    const sut = makeHeldSut('Sub-item')
+    await sut.fetchActiveBoardTasks()
+    expect(sut.subItemsOffBoard).toEqual([])
+  })
+
   it('more than 100 candidates: one lookup per 100', async () => {
     const many = Array.from({ length: 101 }, (_, i) => page(`o${i}`, 'Heute', [], ['arch']))
     const { queries } = mockProxy(many, [], SCHEMA, undefined, { parents: [page('arch', 'Archiv', [])] })

@@ -19,10 +19,11 @@ vi.mock('~/composables/useNotionDataSource', () => ({
   useNotionDataSource: () => ({ ensureDataSourceConfigured: vi.fn().mockResolvedValue(true) }),
 }))
 const fetchNotion = vi.fn<() => Promise<Task[]>>()
+let offBoard: string[] = []
 vi.mock('~/composables/useNotionIntegration', () => ({
   useNotionIntegration: () => ({
     isConfigured: { value: true },
-    createInstance: () => ({ fetchActiveBoardTasks: fetchNotion, listReadInParts: false, heldTimeSeconds: (seconds: number) => seconds, timeIsWritable: () => Promise.resolve(true) }),
+    createInstance: () => ({ fetchActiveBoardTasks: fetchNotion, listReadInParts: false, subItemsOffBoard: offBoard, heldTimeSeconds: (seconds: number) => seconds, timeIsWritable: () => Promise.resolve(true) }),
   }),
 }))
 vi.mock('~/store/notionConfig', () => ({
@@ -58,6 +59,7 @@ describe('useIntegrationManager: a card the fetch lists as a row (#949 D5)', () 
     resetSyncValidation()
     vi.clearAllMocks()
     pushing.clear()
+    offBoard = []
     setSourceSubtasks('notion', true)
     useBoardStore().setSources({ connected: ['notion'], default: 'notion' })
     stopTaskTimer.mockImplementation((id) => {
@@ -87,6 +89,17 @@ describe('useIntegrationManager: a card the fetch lists as a row (#949 D5)', () 
     expect(syncTaskToIntegration.mock.calls[0]![0]).toMatchObject({ id: 'c1', timerId: null, timeSpentSeconds: 600 })
     expect(tasks.task('c1')).not.toBeNull()
     expect(tasks.task('c2')).toBeNull()
+  })
+
+  it('a Jetzt card the list holds as a row of a parent off the board (#1073: an archived parent) stops and pushes its time too', async () => {
+    const tasks = useTasksStore()
+    tasks.setTasks([task('b1', { status: TaskStatus.Progress, timerId: 7 as unknown as Task['timerId'], timeSpentSeconds: 300 }), task('top')])
+    offBoard = ['b1']
+    fetchNotion.mockResolvedValue([task('top')])
+    await useIntegrationManager().fetchTasks()
+    expect(stopTaskTimer).toHaveBeenCalledWith('b1')
+    expect(syncTaskToIntegration.mock.calls[0]![0]).toMatchObject({ id: 'b1', timerId: null, timeSpentSeconds: 300 })
+    expect(tasks.task('b1')).not.toBeNull()
   })
 
   it('leaves a Jetzt card the list still holds as a task, and one no parent lists, alone', async () => {

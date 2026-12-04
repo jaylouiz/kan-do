@@ -67,7 +67,8 @@ export class NotionSource implements TaskSourceAdapter {
     this.deps.onNotPlannedLimit?.(notion.notPlannedLimited)
     if (notion.subItemRelationFound !== undefined) this.deps.onSubItemRelation?.(notion.subItemRelationFound)
     if (notion.subItemRowsByRelation !== undefined) this.deps.onSubItemRows?.(notion.subItemRowsByRelation)
-    return { tasks, partialNotPlanned: notion.notPlannedPartial, readInParts: notion.listReadInParts }
+    const rowsOffList = notion.subItemsOffBoard ?? []
+    return { tasks, partialNotPlanned: notion.notPlannedPartial, readInParts: notion.listReadInParts, ...(rowsOffList.length > 0 ? { rowsOffList } : {}) }
   }
 
   /** Planning is written to Notion only once the user mapped a "not planned" status (#357). */

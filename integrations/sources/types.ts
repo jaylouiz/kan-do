@@ -60,6 +60,12 @@ export interface FetchedTasks {
    * task the source lists.
    */
   doneTasksPartial?: boolean
+  /**
+   * The external ids of pages the source holds as sub task rows of a task the list does not hold (#1073: Notion
+   * sub-items of an archived parent). Such a page is in no task's `subtasks` and leaves the board with the merge, so a
+   * Jetzt card among them stops its timer and pushes its time first, like a card that became a row. Absent: none.
+   */
+  rowsOffList?: readonly string[]
 }
 
 /** What `create` may need to know about the board (#528). */

@@ -275,6 +275,12 @@ export class NotionIntegration {
    */
   subItemRowsByRelation: Record<string, string[]> | undefined = undefined;
 
+  /**
+   * The board pages the last `fetchActiveBoardTasks` left out as sub-items of a kan-do page off the board (#1073,
+   * `subItemsOfHeldParents`): rows of a task the list does not hold. A Jetzt card among them saves its time before the
+   * merge takes it off (`FetchedTasks.rowsOffList`). Empty when there are none or the choice is not yes.
+   */
+  subItemsOffBoard: string[] = [];
   /** Whether the last `fetchActiveBoardTasks` left "not planned" pages out because Notion has more than the limit. */
   get notPlannedLimited(): boolean {
     return this.notPlannedPartial.length > 0;
@@ -1232,6 +1238,7 @@ export class NotionIntegration {
     const choice = subItemChoice(this.propertyMapping);
     this.subItemRelationFound = undefined;
     this.subItemRowsByRelation = undefined;
+    this.subItemsOffBoard = [];
     if (!this.dataSourceId) return tasks;
     // While nobody chose, a list without any relation property has no sub-items to show: no schema read
     const hasRelation = pages.some((page) => Object.values(page.properties ?? {}).some((value) => (value as { type?: string } | undefined)?.type === 'relation'));
@@ -1263,8 +1270,11 @@ export class NotionIntegration {
     }
 
     const board = new Map(pages.map((page) => [page.id, relationIds(page.properties?.[relation.subItems])]));
-    const split = splitSubItems(board);
+    let split = splitSubItems(board);
     const offBoard = choice.kind === 'yes' ? await this.subItemsOfHeldParents(pages, board, split.rowPages, relation) : new Set<string>();
+    if (choice.kind === 'yes') this.subItemsOffBoard = [...offBoard];
+    // A page off the board is a row of its parent, so it is no parent itself: its own sub-items stay cards (D2)
+    if (offBoard.size > 0) split = splitSubItems(new Map([...board].filter(([pageId]) => !offBoard.has(pageId))));
     if (split.rowsOf.size === 0 && offBoard.size === 0) return tasks;
 
     const pageById = new Map(pages.map((page) => [page.id, page]));
