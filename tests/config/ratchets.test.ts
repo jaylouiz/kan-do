@@ -20,8 +20,9 @@ describe('count ratchets on the repository (#78)', () => {
       expect(checkRatchet(root, name)).toEqual([])
     })
     it(`${name}: scans the real sources`, () => {
-      expect(Object.keys(countRatchet(root, name)).length).toBeGreaterThan(5)
-      expect(Object.keys(readRatchetBaseline(root, name)).length).toBeGreaterThan(5)
+      // a sanity floor (the scan finds files, the baseline file is read), not a size to keep: a ratchet that is paid down may fall below any fixed number (#1009 took ui-class-look from 6 files to 5)
+      expect(Object.keys(countRatchet(root, name)).length).toBeGreaterThan(2)
+      expect(Object.keys(readRatchetBaseline(root, name)).length).toBeGreaterThan(2)
     })
   }
 })

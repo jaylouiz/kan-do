@@ -46,3 +46,18 @@ export function clippedBy(locator: Locator) {
     return cuts
   })
 }
+
+/**
+ * The head and the sheet are one block centred in the stage's column (#1044): the free space above the head (under the app bar) equals the
+ * free space below the sheet. Only meaningful while the block fits; a taller block starts at the top (`safe center`).
+ */
+export async function expectStageCentred(stage: Locator) {
+  const gaps = await stage.evaluate((el) => {
+    const column = el.querySelector('.recap-stage__column')!.getBoundingClientRect()
+    const head = el.querySelector('.recap-stage__head')!.getBoundingClientRect()
+    const sheet = el.querySelector('.recap-stage__sheet')!.getBoundingClientRect()
+    return { above: head.top - column.top, below: column.bottom - sheet.bottom }
+  })
+  expect(gaps.above, 'free space above the head').toBeGreaterThan(8)
+  expect(Math.abs(gaps.above - gaps.below), `above ${gaps.above}, below ${gaps.below}`).toBeLessThanOrEqual(2)
+}
