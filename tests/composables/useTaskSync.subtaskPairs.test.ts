@@ -885,6 +885,25 @@ describe('the sub task sync with Notion, every action pair (#1083)', () => {
     expect(tasks().tasks.filter((task) => task.title === 'Frisch')).toHaveLength(2)
   })
 
+  it('a push whose create answered and whose sub task step lost its answer hands over no card (#1093 review)', async () => {
+    // f3's create is on its way; f1's create answers at once, then its sub task create is held
+    tasks().addTask({ ...fake.board()[0]!, id: 'f3', externalId: null, title: 'Frisch', subtasks: undefined, pendingSync: { since: now, attempts: 0, lastError: null, upstreamDone: false } })
+    tasks().addTask({ ...fake.board()[0]!, id: 'f1', externalId: null, title: 'Anders', subtasks: undefined, pendingSync: { since: now, attempts: 0, lastError: null, upstreamDone: false } })
+    const gateA = fake.hold('createTask'); const pushA = sync().syncTaskToIntegration(tasks().task('f3')!); await reached(gateA)
+    const gateB = fake.hold('createSubItem'); const pushF1 = sync().editSubtasks('f1', [{ id: 'r1', title: 'Teil', done: false }]); await reached(gateB)
+    // f3's page lands and a fetch makes a card of it; then f2 waits with a doubt of that title
+    await gateA.land(); fetchNotion()
+    tasks().addTask({ ...fake.board()[0]!, id: 'f2', externalId: null, title: 'Frisch', subtasks: undefined, pendingSync: { since: now, attempts: 0, lastError: null, upstreamDone: false, createUncertain: { since: now, at: now, title: 'Frisch' } } })
+    // f1's sub task create loses its answer: f1's own create had answered, so nothing of its window is handed over
+    gateB.lose(); await pushF1
+    expect(tasks().task('f2')?.externalId).toBeNull()
+    gateA.answer(); await pushA
+    later(); await sync().syncPendingChanges()
+    expect(tasks().task('f2')?.externalId).not.toBeNull()
+    expect(tasks().task('f2')?.externalId).not.toBe(tasks().task('f3')?.externalId)
+    expect(fake.count('Frisch')).toBe(2)
+  })
+
   it('a sub task create whose lookup fails puts the earlier doubt back unchanged (#1084)', async () => {
     const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
     gate.lose(); await push
