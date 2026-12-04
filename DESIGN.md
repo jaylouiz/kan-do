@@ -195,7 +195,7 @@ One answer per state, on every control, whoever built it.
 | Focus | One ring on every control, whatever its role colour: 3 px, forest green at 70 %, no offset (`focus-ring`, `--focus-ring-*`, the unlayered `:where(:focus-visible)` rule in `main.css`); a field keeps its 1 px inner ring as well. At least 3:1 on the white sheet and on the paper (WCAG 2.2 1.4.11 / 2.4.13, `focus-ring-contrast.test.ts`). Owner, 2026-12-03 (#1019 D2): replaces the 25 % halo of 2026-11-11 |
 | Disabled | 50 % opacity, `not-allowed`, no hover answer. A group of disabled parts (the segments of `SegmentedChoice`) dims once, as a group, never 50 % of 50 % |
 | Loading | the disabled look plus a spinner; the control is locked |
-| Selected | a fill (chip, switch, checkbox, tab, place); never a shadow. A ticked checkbox is the primary fill, set once in `app.config.ts`: no call site sets a colour |
+| Selected | a fill (chip, switch, checkbox, tab, place); never a shadow. A ticked checkbox is the primary fill, set once in `app.config.ts`: no call site sets a colour; an unchecked checkbox draws its outline in `--ui-text-muted`, 3:1 on the sheet (#1057) |
 | Card | its sheet one step darker (`--task-card-hover-bg`) on hover and while pressed, on touch too; it never moves and its shadow stays (owner, 2026-11-12) |
 | Drag | the card rises out of its resting pose (2 % larger, the 2 degree tilt, the in-hand shadow, 150 ms), neighbours make room in 200 ms, the drop glides 200 ms and the card is set down in 200 ms |
 
