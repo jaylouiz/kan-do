@@ -1068,7 +1068,9 @@ export const useTaskSync = () => {
         tasksStore.forgetDeletedPage(page.externalId!);
         continue;
       }
-      tasksStore.markPendingDeleteSent(pending.taskId);
+      // Only the task's own page counts (#1076 review): a removal of a move origin alone leaves the task's page at the
+      // source, and its restore stays the local cancel it was
+      if (page === own) tasksStore.markPendingDeleteSent(pending.taskId);
       try {
         await adapterFor(page.source).remove(page);
       } catch (error) {
@@ -1307,6 +1309,9 @@ export const useTaskSync = () => {
         if (ownsGuard) restoresInFlight.delete(taskId);
       }
       restored = withRestoredSubtaskRecord(restored, sentPages ?? entry.task);
+      // A move that was still outstanding stays with the task (#1076 review): its origin removal has not run, or the next
+      // flush would leave the origin copy behind, hidden as deleted
+      if (sentPages?.pendingMove) restored = { ...restored, pendingMove: sentPages.pendingMove };
     }
 
     // One synchronous step from here: nothing may interleave between the guard release and the board

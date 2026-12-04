@@ -323,6 +323,33 @@ describe('deleting a Notion task with sub tasks (#1076)', () => {
       expect(tasks().pendingDeletes['p1']).toBeUndefined()
     })
 
+    it('a queued, sent delete of a task with a move outstanding keeps the move on restore: its origin removal still runs (#1076 review)', async () => {
+      const move = { fromSource: 'notion' as const, fromExternalId: 'page-origin', toSource: 'notion' as const }
+      deleted(parent({ pendingMove: move }))
+      notion.archiveTask.mockImplementation(async (id) => {
+        if (id === 'page-origin') throw statusError(0)
+      })
+      await expect(useTaskSync().commitTaskDelete('p1')).resolves.toBe('queued')
+      expect(tasks().pendingDeletes['p1']?.sent).toBe(true)
+
+      await useTaskSync().restoreTask(trash().entry('p1')!)
+
+      expect(notion.unarchiveTask.mock.calls.map(([id]) => id)).toEqual(['page-p1', 'sub-1', 'sub-2'])
+      expect(tasks().task('p1')?.pendingMove).toEqual(move)
+    })
+
+    it('a removal of only the move origin does not mark the delete sent: its restore cancels locally, as before', async () => {
+      const move = { fromSource: 'notion' as const, fromExternalId: 'page-origin', toSource: 'notion' as const }
+      deleted(parent({ externalId: null, subtasks: undefined, pendingMove: move }))
+      notion.archiveTask.mockRejectedValue(statusError(0))
+      await expect(useTaskSync().commitTaskDelete('p1')).resolves.toBe('queued')
+      expect(tasks().pendingDeletes['p1']?.sent).toBeUndefined()
+
+      await useTaskSync().restoreTask(trash().entry('p1')!)
+      expect(notion.unarchiveTask).not.toHaveBeenCalled()
+      expect(tasks().task('p1')?.pendingMove).toEqual(move)
+    })
+
     it('a malformed sent marker (stored data) reads as nothing sent: cancelled locally', async () => {
       deleted(parent(), 'queued')
       tasks().addPendingDelete({ ...tasks().pendingDeletes['p1']!, sent: 'yes' as unknown as true })
