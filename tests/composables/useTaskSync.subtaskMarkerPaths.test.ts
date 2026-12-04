@@ -294,6 +294,27 @@ describe('the marker paths keep and send pending sub task writes (#1072)', () =>
       expect(stored('a').pendingSync).toBeUndefined()
     })
 
+    it.each([
+      ['a sub task tick (editSubtasks)', () => useTaskSync().editSubtasks('a', [row('s1', 'Kartons', undefined, true), row('s2', 'Klebeband', undefined, true)])],
+      ['a flush of the waiting changes (syncPendingChanges)', () => retry()],
+      ['the archive push (syncArchiveStatusForTasks)', () => useTaskSync().syncArchiveStatusForTasks(['a'])],
+    ])('%s while the move sends its rows waits for the move: each sub-item is created once', async (_name, concurrent) => {
+      const create = deferred<string>()
+      notion.createSubItem.mockReturnValueOnce(create.promise)
+
+      const move = useTaskSync().commitTaskMove('a')
+      await vi.waitFor(() => expect(notion.createSubItem).toHaveBeenCalledTimes(1))
+      const other = concurrent()
+      await flushPromises()
+      expect(notion.createSubItem).toHaveBeenCalledTimes(1)
+
+      create.resolve('sub-1')
+      await Promise.all([move, other])
+      expect(notion.createSubItem).toHaveBeenCalledTimes(2) // Kartons and Klebeband, once each
+      expect(rowsOf('a')).toEqual([['Kartons', 'sub-1'], ['Klebeband', 'sub-new-1']])
+      expect(stored('a').pendingSync).toBeUndefined()
+    })
+
     it('a fetch that lands between the page create and the row creates keeps the rows', async () => {
       const create = deferred<string>()
       notion.createSubItem.mockReturnValueOnce(create.promise)

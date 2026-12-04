@@ -52,8 +52,11 @@ const deletesInFlight = new Set<string>();
 /** Trash entries whose restore is under way: a fetch must not hand them a landed page meanwhile (#545). */
 const restoresInFlight = new Set<string>();
 
-/** Pending moves whose upstream calls are in flight (one per task, across composable instances). */
-const movesInFlight = new Set<string>();
+/**
+ * Pending moves whose upstream calls are in flight (one per task, across composable instances), with the commit's
+ * promise: a push of the task waits for it (`runSync`), so the move's sub task step is the only one on its record (#1072).
+ */
+const movesInFlight = new Map<string, Promise<MoveCommitResult>>();
 
 /**
  * Upstream status writes in flight, one chain per task, shared by every composable instance of a
@@ -679,10 +682,15 @@ export const useTaskSync = () => {
     // One push per task at a time: a later one waits and then sends the task as it is, with the id a
     // create that just finished gave it (updates are idempotent, creates are not)
     const earlier = pushesInFlight.get(task.id);
+    // A move whose commit runs (`useTaskMove` calls it directly) sends the task and its checklist itself (#1072): a push
+    // that ran beside it would send the same rows again (a Notion sub-item has no request id), so it waits too
+    const moving = movesInFlight.get(task.id);
     const push = (async (): Promise<boolean> => {
       let target = task;
-      if (earlier) {
-        await earlier.catch(() => undefined);
+      if (earlier || moving) {
+        await earlier?.catch(() => undefined);
+        // Read again: a commit may have started while the earlier push ran
+        await movesInFlight.get(task.id)?.catch(() => undefined);
         const live = tasksStore.task(task.id);
         // Deleted while the earlier push ran: nothing left to push
         if (!live) return true;
@@ -987,7 +995,7 @@ export const useTaskSync = () => {
     const bySource = new Map<SourceId, Task[]>();
     for (const task of tasksStore.pendingSyncTasks) {
       if (task.source === "local" || (only && task.source !== only)) continue;
-      if (statusWritesInFlight.has(task.id) || deletesInFlight.has(task.id) || pushesInFlight.has(task.id)) continue;
+      if (statusWritesInFlight.has(task.id) || deletesInFlight.has(task.id) || pushesInFlight.has(task.id) || movesInFlight.has(task.id)) continue;
       bySource.set(task.source, [...(bySource.get(task.source) ?? []), task]);
     }
 
@@ -1297,15 +1305,18 @@ export const useTaskSync = () => {
   const commitTaskMove = async (taskId: string): Promise<MoveCommitResult> => {
     const task = tasksStore.task(taskId);
     if (!task?.pendingMove || tasksStore.isMoveHeld(taskId) || movesInFlight.has(taskId)) return 'skipped';
-    movesInFlight.add(taskId);
-    try {
+    const commit = (async (): Promise<MoveCommitResult> => {
       if (task.source !== 'local' && task.externalId === null) {
         const created = await createMovedTask(task);
         if (created !== 'created') return created;
       }
-      return await removeMoveOrigin(taskId);
+      return removeMoveOrigin(taskId);
+    })();
+    movesInFlight.set(taskId, commit);
+    try {
+      return await commit;
     } finally {
-      movesInFlight.delete(taskId);
+      if (movesInFlight.get(taskId) === commit) movesInFlight.delete(taskId);
     }
   };
 
