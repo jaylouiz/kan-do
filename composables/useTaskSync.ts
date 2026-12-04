@@ -461,6 +461,8 @@ export const useTaskSync = () => {
     // Put aside without a request because the source cannot be reached (browser offline, source known offline)
     let deferredUnreachable = false;
     let createAttemptedAt = 0;
+    // The cards on the board before the create went out (#1086)
+    let cardsBefore: ReadonlySet<string> = new Set();
     // Removals of the source's pages wait while its create is in flight, until the page sits on the board (#578)
     let endWrite: () => void = () => {};
     let notPlanned: boolean;
@@ -482,6 +484,7 @@ export const useTaskSync = () => {
         created = { ...(await adapterFor('local').create(draft)), source };
       } else {
         createAttemptedAt = Date.now();
+        cardsBefore = boardCards();
         endWrite = beginSourceWrite(source);
         try {
           created = await adapterFor(source).create(draft);
@@ -517,6 +520,8 @@ export const useTaskSync = () => {
       // The create may have made the page (a timeout, a 5xx, #528): the next push looks for it before it creates
       if (deferredError !== null && createOutcomeUnknown(deferredError)) {
         tasksStore.markCreateUncertain(created.id, createAttemptedAt, draft.title || 'Untitled');
+        // A fetch that landed meanwhile may have made a card of that page (#1086)
+        adoptStrayCardsSince(source, cardsBefore, created.id, 0);
       }
       if (deferredError === null || !isIntegrationSourceId(source)) {
         tasksStore.recordPendingSyncFailure(created.id, deferredReason);
@@ -656,20 +661,24 @@ export const useTaskSync = () => {
           // A source that takes no request id (Notion) gets the row's doubt instead (#1058): an earlier create of it ended
           // with an unknown outcome, so the item may exist and is looked up first, never one another row or card holds
           const requestId = tasksStore.subtaskRequestId(taskId, write.row.id);
-          const doubt = live.pendingSync?.subtaskCreatesUncertain?.[write.row.id];
           const claimed = tasksStore.claimedPages(live.source);
           for (const entry of [...(live.subtasks ?? []), ...held]) if (entry.externalId !== undefined) claimed.add(entry.externalId);
           const attemptedAt = Date.now();
+          // The doubt is on the marker before the create goes out (#1084): an app closed before the answer leaves it, and
+          // the push after the restart looks the item up. The lookup itself goes by the earlier attempt's doubt
+          const doubt = tasksStore.beginSubtaskCreate(taskId, write.row.id, attemptedAt, write.row.title);
           let externalId: string;
           try {
             externalId = await adapter.addSubtask(live, write.row, write.order, requestId, {
-              ...(doubt ? { createUncertain: { ...doubt } } : {}),
+              ...(doubt ? { createUncertain: doubt } : {}),
               claimedExternalIds: claimed,
             });
           } catch (error) {
             if ((error as { createRefused?: unknown } | null)?.createRefused === true) tasksStore.dropSubtaskRequest(taskId, write.row.id);
-            // The item may have been made all the same: the next create of the row looks for it first
+            // The item may have been made all the same: the next create of the row looks for it first. An answer that
+            // says nothing was made (or no create was sent) puts the earlier doubt back, so the retry does not wait
             if (createOutcomeUnknown(error)) tasksStore.markSubtaskCreateUncertain(taskId, write.row.id, attemptedAt, write.row.title, under);
+            else tasksStore.takeBackSubtaskCreate(taskId, write.row.id, doubt, under);
             throw error;
           }
           tasksStore.noteSubtaskWrite(taskId, write, { externalId }, under);
@@ -776,6 +785,23 @@ export const useTaskSync = () => {
    */
   const isPushing = (taskId: string): boolean => pushesInFlight.has(taskId) || statusWritesInFlight.has(taskId) || restoresInFlight.has(taskId);
 
+  /** The cards on the board now: a create notes them before it goes out, so a lost answer tells the cards a fetch made meanwhile (#1086). */
+  const boardCards = (): Set<string> => new Set(tasksStore.tasks.map((card) => card.id));
+
+  /**
+   * A create of `source` for `ownerId` ended with an unknown outcome, its doubt noted (#1086): a card a fetch made while it
+   * was on its way (not in `before`) may hold the page it made, which the next lookup would never adopt (a card holds it).
+   * Such cards are offered to the creates in doubt (`tasksStore.adoptStrayCards`). Not while another create or restore of
+   * the source is on its way (`own`: the source writes the caller still holds itself): its answer could be that page, and
+   * its own step drops the card (`dropLandedDuplicates`).
+   */
+  const adoptStrayCardsSince = (source: SourceId, before: ReadonlySet<string>, ownerId: string, own: number): void => {
+    if ((sourceWritesInFlight.get(source) ?? 0) > own) return;
+    const added = tasksStore.tasks.filter((card) => !before.has(card.id)).map((card) => card.id);
+    if (added.length === 0) return;
+    forgetDroppedCards(tasksStore.adoptStrayCards(source, added, (id) => id !== ownerId && isPushing(id)));
+  };
+
   /** `timeEdited` for a write that carries a total the user set (kd#4), even at 0; empty otherwise. */
   const timeEditFlag = (taskId: string): { timeEdited?: true } =>
     tasksStore.pendingTimeUpdates[taskId]?.absolute === true ? { timeEdited: true } : {};
@@ -798,6 +824,9 @@ export const useTaskSync = () => {
     const queuedTime = mapHelpers.has(tasksStore.pendingTimeUpdates, task.id);
     if (queuedTime) tasksStore.markPendingUpdateSyncing(task.id);
     let createAttemptedAt = 0;
+    // The cards on the board before the create went out (#1086)
+    let cardsBefore: ReadonlySet<string> = new Set();
+    let createAnswered = false;
     let endWrite: () => void = () => {};
     let endPageWrite: () => void = () => {};
     // The source the push writes to, read before any request: `task` may be the task on the board, which a move changes
@@ -808,11 +837,14 @@ export const useTaskSync = () => {
       if (task.externalId === null) {
         // Made while the source was unreachable: it creates the task now and gives it its id
         createAttemptedAt = Date.now();
+        cardsBefore = boardCards();
         endWrite = beginSourceWrite(task.source);
         // A delete or a move's origin removal of the task holds until the create answered (#1083)
         const source = createdIn;
         endPageWrite = beginPageWrite(source, null, task.id);
         const created = await adapter.create(task, { claimedExternalIds: tasksStore.claimedPages(source) });
+        // The create answered: a later failure of this push (the checklist) says nothing about the page (#1093 review)
+        createAnswered = true;
         const timeSuperseded = tasksStore.pendingSyncRevision(task.id) !== revision;
         const still = tasksStore.task(task.id);
         const stayed = still?.source === source && still.externalId === null;
@@ -863,7 +895,11 @@ export const useTaskSync = () => {
       if (queuedTime) tasksStore.markPendingUpdateFailed(task.id, error instanceof Error ? error.message : String(error));
       // A create in doubt that may still land (#528): not a failure, the next push looks again
       if (isCreateWaiting(error)) return false;
-      if (createAttemptedAt > 0 && createOutcomeUnknown(error)) tasksStore.markCreateUncertain(task.id, createAttemptedAt, task.title || 'Untitled', createdIn);
+      if (createAttemptedAt > 0 && !createAnswered && createOutcomeUnknown(error)) {
+        tasksStore.markCreateUncertain(task.id, createAttemptedAt, task.title || 'Untitled', createdIn);
+        // A fetch that landed meanwhile may have made a card of that page (#1086): the task (or its move or delete) takes it
+        adoptStrayCardsSince(createdIn, cardsBefore, task.id, 1);
+      }
       reportPushFailure(task, error, `Failed to sync task ${task.id} to ${task.source}`);
       return false;
     } finally {
@@ -1417,6 +1453,8 @@ export const useTaskSync = () => {
         endWrite();
         if ((error as { createRefused?: unknown } | null)?.createRefused === true) trashStore.dropRestoreRequest(taskId);
         // The entry stays in the trash; a create that may have landed is remembered on it (the same rule as a push)
+        // No stray-card hand-over here (#1086, D4): an entry that took the page would restore it by un-archiving, which
+        // skips the rows of the page that is gone for good, where this create would make them anew
         if (createOutcomeUnknown(error)) trashStore.markCreateUncertain(taskId, attemptedAt, base.title || 'Untitled');
         throw error;
       } finally {
@@ -1511,13 +1549,18 @@ export const useTaskSync = () => {
     let externalId: string;
     let live: Task | null;
     const createAttemptedAt = Date.now();
+    const cardsBefore = boardCards();
     const endWrite = beginSourceWrite(target);
     try {
       try {
         created = await adapter.create(task, { claimedExternalIds: tasksStore.claimedPages(target) });
       } catch (error) {
         if (isCreateWaiting(error)) return 'queued';
-        if (createOutcomeUnknown(error)) tasksStore.markCreateUncertain(task.id, createAttemptedAt, task.title || 'Untitled');
+        if (createOutcomeUnknown(error)) {
+          tasksStore.markCreateUncertain(task.id, createAttemptedAt, task.title || 'Untitled');
+          // A fetch that landed meanwhile may have made a card of that page (#1086)
+          adoptStrayCardsSince(target, cardsBefore, task.id, 1);
+        }
         if (createFailureKind(error) === 'transient') {
           deferMove(task, error);
           return 'queued';

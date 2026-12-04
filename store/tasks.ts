@@ -624,7 +624,8 @@ export const useTasksStore = defineStore("tasks", () => {
    * The request id of the create of sub task row `rowId` of a task (#952): the one stored on the task's marker
    * (`pendingSync.subtaskRequests`) while an earlier attempt of the create has not resolved, else a new one, stored before
    * the create goes out, so a retry after a lost answer (also after a restart) sends the same id, which the source runs
-   * once (Todoist: the Sync command's `uuid`, #1028). A task without a marker
+   * once (Todoist: the Sync command's `uuid`, #1028). A source that takes no request id reads the row's doubt instead,
+   * which is noted before the create goes out as well (`beginSubtaskCreate`, #1084). A task without a marker
    * gets a new id that is not stored (a push always runs under a marker; nothing to keep otherwise).
    */
   function subtaskRequestId(taskId: string, rowId: string): string {
@@ -669,6 +670,55 @@ export const useTasksStore = defineStore("tasks", () => {
     const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
     if (!marker) return;
     marker.subtaskCreatesUncertain = { ...marker.subtaskCreatesUncertain, [rowId]: doubtOf(marker.subtaskCreatesUncertain?.[rowId]) };
+  }
+
+  /**
+   * A create of sub task row `rowId` is about to go out (#1084): its doubt is noted on the task's marker first
+   * (`markSubtaskCreateUncertain`, the attempt's time and the title sent), so an app that closes or reloads before the
+   * answer leaves the record a restart reads as "the item may exist" and the next create looks it up instead of making a
+   * second one. The create's answer ends it: a resolved create drops it (`noteSubtaskWrite`), an unknown outcome keeps it,
+   * an answer that says nothing was made puts back what was there before (`takeBackSubtaskCreate`).
+   * @returns the doubt the row held before (an earlier attempt's, to look the item up with), undefined when it held none;
+   *   also undefined, and nothing noted, for a task without a marker or an unknown task
+   */
+  function beginSubtaskCreate(taskId: string, rowId: string, attemptedAt: number, title: string): CreateUncertain | undefined {
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    if (!marker) return undefined;
+    const previous = marker.subtaskCreatesUncertain?.[rowId];
+    markSubtaskCreateUncertain(taskId, rowId, attemptedAt, title);
+    return previous === undefined ? undefined : { ...previous };
+  }
+
+  /**
+   * A create of sub task row `rowId` ended with an answer that says nothing was made (#1084: a refusal, a known failure,
+   * a lookup that failed or waits, so no create was sent): the doubt `beginSubtaskCreate` noted goes, and the doubt the
+   * row held before (`previous`, an earlier attempt's) is back exactly as it was. `under`: the page the create went out
+   * under; a task that left it meanwhile has the doubt on its move or its pending delete (`routeLateWrite`, #1083), which
+   * takes the same step. Not a change of the task: the revision stays.
+   */
+  function takeBackSubtaskCreate(taskId: string, rowId: string, previous: CreateUncertain | undefined, under?: WrittenUnder): void {
+    const putBack = (doubts: Record<string, CreateUncertain> | undefined): Record<string, CreateUncertain> | undefined => {
+      const { [rowId]: _ahead, ...rest } = doubts ?? {};
+      const next = previous === undefined ? rest : { ...rest, [rowId]: { ...previous } };
+      return Object.keys(next).length > 0 ? next : undefined;
+    };
+    if (under && routeLateWrite(taskId, under, {
+      move: ({ fromSubtaskCreatesUncertain: doubts, ...move }) => {
+        const next = putBack(doubts);
+        return next === undefined ? move : { ...move, fromSubtaskCreatesUncertain: next };
+      },
+      task: (task) => {
+        if (!task.pendingSync) return task;
+        const { subtaskCreatesUncertain: doubts, ...marker } = task.pendingSync;
+        const next = putBack(doubts);
+        return { ...task, pendingSync: next === undefined ? marker : { ...marker, subtaskCreatesUncertain: next } };
+      },
+    })) return;
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    if (!marker) return;
+    const next = putBack(marker.subtaskCreatesUncertain);
+    if (next === undefined) delete marker.subtaskCreatesUncertain;
+    else marker.subtaskCreatesUncertain = next;
   }
 
   /**
@@ -894,12 +944,14 @@ export const useTasksStore = defineStore("tasks", () => {
   /**
    * The pages of `source` that belong to something already: a card, a delete still to reach the source (its undo
    * window or the queue), a move's origin page, a page the user deleted. A lookup for the page of a create in doubt
-   * must never adopt one of them (#528).
+   * must never adopt one of them (#528). `exceptCards`: cards whose pages do not count (the stray cards
+   * `adoptStrayCards` hands over, #1086); a page another holder has stays claimed.
    */
-  function claimedPages(source: SourceId): Set<string> {
+  function claimedPages(source: SourceId, exceptCards?: ReadonlySet<string>): Set<string> {
     const claimed = new Set<string>();
     const add = (id: string | null | undefined) => { if (id != null) claimed.add(id); };
     for (const held of tasks.value) {
+      if (exceptCards?.has(held.id)) continue;
       if (held.source === source) add(held.externalId);
       if (held.pendingMove?.fromSource === source) add(held.pendingMove.fromExternalId);
     }
@@ -952,9 +1004,11 @@ export const useTasksStore = defineStore("tasks", () => {
    * And for a trash entry whose restore create was in doubt (#545, `TrashEntry.createUncertain`): the entry takes the page
    * as its `externalId` and a queued delete archives it, so no card appears and the next restore un-archives it instead of
    * creating a second page. An entry whose restore is under way (`pushing`) is left alone.
+   * `strayCards`: the board cards `fetched` are (`adoptStrayCards`, #1086); their own pages do not count as claimed.
+   * @returns the pages handed to a waiter
    */
-  function adoptLandedPages(source: SourceId, fetched: readonly Task[], pushing?: (taskId: string) => boolean): void {
-    if (source === 'local') return;
+  function adoptLandedPages(source: SourceId, fetched: readonly Task[], pushing?: (taskId: string) => boolean, strayCards?: ReadonlySet<string>): string[] {
+    if (source === 'local') return [];
     interface Waiter { doubt: CreateUncertain; take: (id: string) => void; /** the task whose doubt it is; set when the page is archived after it is taken (a delete, a move origin) */ archivedFor?: string }
     const waiters: Waiter[] = [];
     for (const el of tasks.value) {
@@ -1034,9 +1088,10 @@ export const useTasksStore = defineStore("tasks", () => {
         },
       });
     }
-    if (waiters.length === 0) return;
+    if (waiters.length === 0) return [];
     waiters.sort((x, y) => x.doubt.since - y.doubt.since);
-    const claimed = claimedPages(source);
+    const claimed = claimedPages(source, strayCards);
+    const taken: string[] = [];
     const free = fetched
       .map((page) => ({ page, id: page.externalId ?? page.id, createdAtMs: page.createdAt ? new Date(page.createdAt).getTime() : null }))
       .filter((entry) => !claimed.has(entry.id))
@@ -1047,8 +1102,31 @@ export const useTasksStore = defineStore("tasks", () => {
       if (waiter.archivedFor !== undefined && hasCompetingDoubt(source, waiter.doubt.title, waiter.archivedFor)) continue;
       const hit = free.findIndex((entry) => isLandedCandidate({ title: entry.page.title, createdAtMs: entry.createdAtMs }, waiter.doubt));
       if (hit < 0) continue;
-      waiter.take(free.splice(hit, 1)[0]!.id);
+      const page = free.splice(hit, 1)[0]!.id;
+      waiter.take(page);
+      taken.push(page);
     }
+    return taken;
+  }
+
+  /**
+   * A create of a page of `source` ended with an unknown outcome after a fetch made cards meanwhile (#1086): `cardIds`
+   * are the cards that came onto the board while it was on its way. One of them can be the page the create made (it
+   * landed, the fetch read it before the answer, and the answer was lost), and the lookup of the next push would never
+   * adopt it (a card holds it, `claimedPages`). So such a card that holds nothing of its own (no marker, no queued time,
+   * no move: the cards `dropLandedDuplicates` drops) is offered to the creates in doubt the way a fetched page is
+   * (`adoptLandedPages`: same title, created since the doubt, the oldest doubt first; a task, a move, a pending delete or a
+   * trash entry takes it), and a card whose page was taken goes. `pushing`: writes under way, left alone as in a fetch.
+   * @returns the ids of the dropped cards (the caller removes their statistics records)
+   */
+  function adoptStrayCards(source: SourceId, cardIds: readonly string[], pushing?: (taskId: string) => boolean): string[] {
+    if (source === 'local') return [];
+    const strays = tasks.value.filter((el) => (
+      cardIds.includes(el.id) && el.source === source && el.externalId != null && !isSyncPending(el.id) && el.pendingMove === undefined
+    ));
+    if (strays.length === 0) return [];
+    const taken = adoptLandedPages(source, strays.map((el) => ({ ...el })), pushing, new Set(strays.map((el) => el.id)));
+    return taken.flatMap((page) => dropLandedDuplicates(source, page));
   }
 
   /**
@@ -2637,6 +2715,8 @@ export const useTasksStore = defineStore("tasks", () => {
     subtaskRequestId,
     dropSubtaskRequest,
     markSubtaskCreateUncertain,
+    beginSubtaskCreate,
+    takeBackSubtaskCreate,
     unsettledSubtaskCreates,
     settleSubtaskCreate,
     noteSubtaskWrite,
@@ -2657,6 +2737,7 @@ export const useTasksStore = defineStore("tasks", () => {
     forgetDeletedPage,
     blockDeletedPages,
     hasCompetingDoubt,
+    adoptStrayCards,
     reassignSource,
     restoreMoveOrigin,
     completeMoveCreate,
