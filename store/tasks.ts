@@ -1,6 +1,6 @@
 import { defineStore, acceptHMRUpdate  } from "pinia";
 import { ref, computed, type Ref } from "vue";
-import type { CreateUncertain, PendingClear, PendingSync, Subtask, Task } from "@/types/task";
+import type { CreateUncertain, PendingClear, PendingMove, PendingSync, Subtask, Task } from "@/types/task";
 import { TaskStatus } from "~/types/taskStatus";
 import { useBoardStore } from "./board";
 import { useTrashStore } from "./trash";
@@ -22,7 +22,7 @@ import { disarmTaskTimer } from "~/lib/taskTimers";
 import { isLandedCandidate } from "~/lib/createLookup";
 import { discardLiveSeconds, liveSecondsOf } from "~/lib/liveTime";
 import { generateTaskId, legacyTaskSource, normalizePendingDeletes, normalizeTasks, sourceCan, sourceSyncsTime } from "~/lib/taskSources";
-import { applySubtaskWrite, copySubtask, generateSubtaskId, mergeFetchedSubtasks, subtaskPagesOf, type SubtaskWrite } from "~/lib/subtasks";
+import { applySubtaskWrite, copySubtask, generateSubtaskId, mergeFetchedSubtasks, originSubtaskPagesOf, subtaskPagesOf, type SubtaskWrite } from "~/lib/subtasks";
 import { DEFAULT_PRIORITY, normalizePriority } from "~/lib/priority";
 import { startOfLocalDay, wroteOf } from "~/lib/remindersSource";
 import { renameField, type NameKind } from "~/lib/topicNames";
@@ -812,6 +812,14 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
+   * Pages about to go to the source's trash with a page that holds them (#1080: a move origin's sub-item pages, whose
+   * parent relation reads empty once the origin page is in Notion's trash): no fetch makes a card of them from here.
+   */
+  function blockDeletedPages(externalIds: readonly string[]): void {
+    for (const id of externalIds) if (!deletedTaskIds.value.includes(id)) deletedTaskIds.value.push(id);
+  }
+
+  /**
    * A fetch that returns the page a create in doubt made must not add it as a card of its own (#528): the task that
    * waits for it would create a second page at the next push. Hands each such page (same title, created since the
    * doubt, held by nothing else, the oldest first) to the oldest waiting task: it takes the page's id, drops the
@@ -1053,6 +1061,8 @@ export const useTasksStore = defineStore("tasks", () => {
     if (!moved || !move) return;
     moved.source = move.fromSource;
     moved.externalId = move.fromExternalId;
+    // The origin's sub-item pages are its rows again (#1080): an origin removal that was about to trash them blocked them
+    for (const page of originSubtaskPagesOf(moved)) forgetDeletedPage(page);
     if (move.fromSourceNotPlanned !== undefined) moved.sourceNotPlanned = move.fromSourceNotPlanned;
     else delete moved.sourceNotPlanned;
     delete moved.pendingMove;
@@ -1755,10 +1765,13 @@ export const useTasksStore = defineStore("tasks", () => {
     });
     const takenIds = new Set(tasks.value.map(task => task.id));
     // The origin pages of moves that are not finished (#322): the task already lives in another source, so the
-    // page this source still returns for it is not a new task
+    // page this source still returns for it is not a new task. Their sub-item pages neither (#1080): once the origin page
+    // is in Notion's trash they read as top pages until the move's commit trashes them too
     const movedAwayPages = new Set<string>();
     for (const task of tasks.value) {
-      if (task.pendingMove?.fromSource === source && task.pendingMove.fromExternalId !== null) movedAwayPages.add(task.pendingMove.fromExternalId);
+      if (task.pendingMove?.fromSource !== source) continue;
+      if (task.pendingMove.fromExternalId !== null) movedAwayPages.add(task.pendingMove.fromExternalId);
+      for (const rowPage of originSubtaskPagesOf(task)) movedAwayPages.add(rowPage);
     }
 
     // A list is older than every write that ended after the fetch began (strictly: a write that ended in the
@@ -2370,6 +2383,26 @@ export const useTasksStore = defineStore("tasks", () => {
     mapHelpers.set(pendingDeletes.value, taskId, { ...pending, task: { ...pending.task, pendingSync } });
   }
 
+  /**
+   * An origin row whose create was in doubt when the task moved is settled at the origin (#1080, `removeLandedSubtask`):
+   * its doubt leaves the move (`fromSubtaskCreatesUncertain`) of the task, or of its pending delete when the task was
+   * deleted, so a retry does not look it up again. No-op when there is no such doubt.
+   */
+  function settleMoveSubtaskCreate(taskId: string, rowId: string): void {
+    const settled = (move: PendingMove | undefined): PendingMove | null => {
+      if (!move?.fromSubtaskCreatesUncertain || !(rowId in move.fromSubtaskCreatesUncertain)) return null;
+      const { [rowId]: _settled, ...rest } = move.fromSubtaskCreatesUncertain;
+      const { fromSubtaskCreatesUncertain: _all, ...bare } = move;
+      return Object.keys(rest).length > 0 ? { ...bare, fromSubtaskCreatesUncertain: rest } : bare;
+    };
+    const live = tasks.value.find((el) => el.id === taskId);
+    const liveMove = settled(live?.pendingMove);
+    if (live && liveMove) live.pendingMove = liveMove;
+    const pending = mapHelpers.get(pendingDeletes.value, taskId);
+    const pendingMove = settled(pending?.task.pendingMove);
+    if (pending && pendingMove) mapHelpers.set(pendingDeletes.value, taskId, { ...pending, task: { ...pending.task, pendingMove } });
+  }
+
   /** Notes that a removal request of the delete went out (#1076, `PendingTaskDelete.sent`); no-op when it is gone. */
   function markPendingDeleteSent(taskId: string): void {
     const pending = mapHelpers.get(pendingDeletes.value, taskId);
@@ -2468,6 +2501,7 @@ export const useTasksStore = defineStore("tasks", () => {
     claimedPages,
     holdsPage,
     forgetDeletedPage,
+    blockDeletedPages,
     hasCompetingDoubt,
     reassignSource,
     restoreMoveOrigin,
@@ -2530,6 +2564,7 @@ export const useTasksStore = defineStore("tasks", () => {
     addPendingDelete,
     markPendingDeleteSent,
     settleDeletedSubtaskCreate,
+    settleMoveSubtaskCreate,
     removePendingDelete,
     markPendingDeleteQueued,
     setPendingDeleteSlot,
