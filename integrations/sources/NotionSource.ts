@@ -25,6 +25,8 @@ export interface NotionSourceDeps {
   onNotPlannedLimit?: (limited: boolean) => void
   /** Told after a fetch that looked for Notion's sub-item relation (#949, choice open): its name, or `null` for none. */
   onSubItemRelation?: (name: string | null) => void
+  /** Told after a fetch that read the schema with the choice open or no (#1061): per self relation, the board pages that would become rows. */
+  onSubItemRows?: (rows: Record<string, string[]>) => void
   health: () => IntegrationHealth
 }
 
@@ -64,6 +66,7 @@ export class NotionSource implements TaskSourceAdapter {
     const tasks = await notion.fetchActiveBoardTasks()
     this.deps.onNotPlannedLimit?.(notion.notPlannedLimited)
     if (notion.subItemRelationFound !== undefined) this.deps.onSubItemRelation?.(notion.subItemRelationFound)
+    if (notion.subItemRowsByRelation !== undefined) this.deps.onSubItemRows?.(notion.subItemRowsByRelation)
     return { tasks, partialNotPlanned: notion.notPlannedPartial, readInParts: notion.listReadInParts }
   }
 

@@ -169,6 +169,29 @@ describe('fetch', () => {
     expect(sut.subItemRelationFound).toBeNull()
   })
 
+  it('choice open or no: every self relation\'s rows on the board are reported, by the split a yes applies (#1061)', async () => {
+    // A second self relation not named like Notion's sub-items: `Schritte` lists g1 under orphan and c1 under parent
+    const schema = {
+      ...SCHEMA,
+      Schritte: { id: 'st', name: 'Schritte', type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: 'Teil von' } } },
+      'Teil von': { id: 'tv', name: 'Teil von', type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: 'Schritte' } } },
+    }
+    const withSteps = (entry: any, steps: string[]) => ({ ...entry, properties: { ...entry.properties, Schritte: { type: 'relation', relation: steps.map((id) => ({ id })) } } })
+    const board = [withSteps(BOARD[0], []), withSteps(BOARD[1], []), withSteps(BOARD[2], []), withSteps(BOARD[3], ['g1'])]
+    for (const choice of [undefined, null]) {
+      mockProxy(board, EXTRA, schema)
+      const sut = makeSut(choice)
+      await sut.fetchActiveBoardTasks()
+      expect(sut.subItemRelationFound).toBe('Sub-item')
+      expect(sut.subItemRowsByRelation).toEqual({ 'Sub-item': ['c1'], Schritte: ['g1'], 'Teil von': [] })
+    }
+    // A yes reads only its own relation: nothing to report
+    mockProxy(board, EXTRA, schema)
+    const yes = makeSut('Sub-item')
+    await yes.fetchActiveBoardTasks()
+    expect(yes.subItemRowsByRelation).toBeUndefined()
+  })
+
   it('the mapped relation gone from Notion rejects as not configured (repair state), nothing merges', async () => {
     mockProxy(BOARD, EXTRA, { Name: SCHEMA.Name, Status: SCHEMA.Status })
     await expect(makeSut('Sub-item').fetchActiveBoardTasks()).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })

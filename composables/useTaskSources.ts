@@ -51,6 +51,7 @@ export const useTaskSources = () => {
           },
           onNotPlannedLimit: (limited) => notionConfig.setNotPlannedLimited(limited),
           onSubItemRelation: (name) => notionConfig.setSubItemRelation(name),
+          onSubItemRows: (rows) => notionConfig.setSubItemRows(rows),
           health: () => health.statusOf('notion'),
         })
       case 'todoist':

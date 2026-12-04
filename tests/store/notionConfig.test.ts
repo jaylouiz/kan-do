@@ -305,6 +305,19 @@ describe('useNotionConfigStore', () => {
       store.setSubItemsChoice(null)
     })
 
+    it('the rows per relation (#1061) read tolerantly: unknown, malformed or bad entries are no pages', () => {
+      const store = useNotionConfigStore()
+      expect(store.subItemRowsOf('Schritte')).toEqual([])
+      store.setSubItemRows({ Schritte: ['a', 'b'], Leer: [] })
+      expect(store.subItemRowsOf('Schritte')).toEqual(['a', 'b'])
+      expect(store.subItemRowsOf('Leer')).toEqual([])
+      expect(store.subItemRowsOf('toString')).toEqual([])
+      for (const broken of [5, null, 'x', ['a'], { Schritte: 'a' }, { Schritte: [1, '', 'a'] }]) {
+        store.$patch((state) => { state.subItemRows = broken as unknown as Record<string, string[]> })
+        expect(store.subItemRowsOf('Schritte')).toEqual(Array.isArray((broken as { Schritte?: unknown } | null)?.Schritte) ? ['a'] : [])
+      }
+    })
+
     it('the relation found reads tolerantly: anything but a non-empty string is none', () => {
       const store = useNotionConfigStore()
       expect(store.foundSubItemRelation).toBeNull()

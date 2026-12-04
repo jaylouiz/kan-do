@@ -23,6 +23,13 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
    * value that is not a non-empty string reads as `null` (`setSubItemRelation`, and the getter below).
    */
   const subItemRelation = ref<string | null>(null);
+  /**
+   * For every self relation of the database, the board pages the last fetch would have turned into rows under it
+   * (#1061), read while the choice was open or no: the settings name a hand-picked relation's leaving cards from it
+   * before "Speichern". Additive: older data has none (`{}`); a malformed value or entry reads as no pages
+   * (`subItemRowsOf`).
+   */
+  const subItemRows = ref<Record<string, string[]>>({});
 
   // Getters
   const isConfigured = computed(() => {
@@ -163,6 +170,19 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
   const foundSubItemRelation = computed<string | null>(() =>
     typeof subItemRelation.value === 'string' && subItemRelation.value !== '' ? subItemRelation.value : null);
 
+  /** Stores the fetch's rows per self relation (#1061); replaces what an earlier fetch left. */
+  function setSubItemRows(rows: Record<string, string[]>) {
+    subItemRows.value = rows;
+  }
+
+  /** The board pages the last fetch would have turned into rows under `relation` (#1061); none when unknown or malformed. */
+  function subItemRowsOf(relation: string): string[] {
+    const stored: unknown = subItemRows.value;
+    if (typeof stored !== 'object' || stored === null || Array.isArray(stored) || !Object.hasOwn(stored, relation)) return [];
+    const pages: unknown = (stored as Record<string, unknown>)[relation];
+    return Array.isArray(pages) ? pages.filter((id): id is string => typeof id === 'string' && id !== '') : [];
+  }
+
   function setNotPlannedLimited(limited: boolean) {
     if (notPlannedLimited.value !== limited) notPlannedLimited.value = limited;
   }
@@ -177,6 +197,9 @@ export const useNotionConfigStore = defineStore("notionConfig", () => {
     subItemRelation,
     foundSubItemRelation,
     setSubItemRelation,
+    subItemRows,
+    setSubItemRows,
+    subItemRowsOf,
     
     // Getters
     isConfigured,
