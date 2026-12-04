@@ -308,6 +308,15 @@ describe('pendingSync marker (#319)', () => {
     expect(normalizeTasks(old, 'local')).toBe(old)
   })
 
+  it('keeps the origin\'s unresolved row creates of a move (#1074 review) without a write; malformed ones read as none', () => {
+    const base = { fromSource: 'todoist', fromExternalId: 't1', toSource: 'local', fromSubtasksHeld: [] }
+    const full = { ...base, fromSubtaskRequests: { s2: 'req-2' }, fromSubtaskCreatesUncertain: { s3: { since: 10, at: 20, title: 'Folie' } } }
+    const tasks = [{ id: 'm', source: 'local', externalId: null, pendingMove: full }]
+    expect(normalizeTasks(tasks, 'local')).toBe(tasks)
+    const [bad] = normalizeTasks([{ id: 'b', source: 'local', externalId: null, pendingMove: { ...base, fromSubtaskRequests: 'x', fromSubtaskCreatesUncertain: { s3: 'yes' } } }], 'local') as Array<{ pendingMove: Record<string, unknown> }>
+    expect(bad?.pendingMove).toEqual(base)
+  })
+
   it('reads a malformed origin checklist record as none and repairs a partly valid one (#1074)', () => {
     const base = { fromSource: 'todoist', fromExternalId: 't1', toSource: 'local' }
     const [bad, junk, partial] = normalizeTasks([

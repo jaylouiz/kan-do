@@ -39,7 +39,10 @@ function fakeAdapter(id: SourceId) {
     restore: vi.fn(async (task: Task): Promise<Task> => task),
     archivesAsStatus: () => false,
     health: () => 'healthy' as const,
-    addSubtask: vi.fn(async (_parent: Task, row: Subtask) => { calls.push(`addSubtask:${id}:${row.title}`); return `${id}-sub-${++pageCounter}` }),
+    addSubtask: vi.fn(async (_parent: Task, row: Subtask, _order: number, requestId: string) => {
+      calls.push(`addSubtask:${id}:${row.title}:${requestId}`)
+      return `${id}-sub-${++pageCounter}`
+    }),
     updateSubtask: vi.fn(async (externalId: string, change: { title?: string; done?: boolean; order?: number }) => {
       calls.push(`updateSubtask:${id}:${externalId}:${JSON.stringify(change)}`)
     }),
@@ -188,8 +191,11 @@ describe('useTaskSync: committing a move (#322)', () => {
       closeWindow('t1')
       // Queued behind the held commit: the edit is stored and noted on the target's marker
       Object.defineProperty(navigator, 'onLine', { value: false, configurable: true })
-      await editSubtasks('t1', [{ ...rows[0]!, title: 'Kisten' }, { id: 's3', title: 'Klebeband', done: false }])
-      Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+      try {
+        await editSubtasks('t1', [{ ...rows[0]!, title: 'Kisten' }, { id: 's3', title: 'Klebeband', done: false }])
+      } finally {
+        Object.defineProperty(navigator, 'onLine', { value: true, configurable: true })
+      }
       expect(await commitTaskMove('t1')).toBe('reverted')
       expect(tasksStore.task('t1')).toMatchObject({ source: 'todoist', externalId: 'td-1' })
       calls.length = 0
@@ -202,8 +208,31 @@ describe('useTaskSync: committing a move (#322)', () => {
     expect(calls).toEqual(expect.arrayContaining([
       'removeSubtask:todoist:td-sub-2',
       'updateSubtask:todoist:td-sub-1:{"title":"Kisten"}',
-      'addSubtask:todoist:Klebeband',
+      expect.stringMatching(/^addSubtask:todoist:Klebeband:/),
     ]))
+    expect(tasksStore.task('t1')?.pendingSync).toBeUndefined()
+  })
+
+  it('a rejected create sends a row whose origin create had not resolved with its stored request id: no second item (#1074 review)', async () => {
+    const rows: Subtask[] = [{ id: 's1', title: 'Kartons', done: false, externalId: 'td-sub-1' }, { id: 's2', title: 'Klebeband', done: false }]
+    tasksStore.setTasks([makeTask({ id: 't1', source: 'todoist', externalId: 'td-1', subtasks: rows, pendingSync: {
+      since: 1, attempts: 1, lastError: 'timeout', upstreamDone: false, subtasksHeld: [rows[0]!], subtaskRequests: { s2: 'req-s2' },
+    } })])
+    adapters.notion.create.mockRejectedValueOnce(httpError(400))
+    setSourceSubtasks('notion', true)
+    try {
+      const { commitTaskMove, syncPendingChanges } = useTaskSync()
+      move('t1', 'notion')
+      closeWindow('t1')
+      expect(await commitTaskMove('t1')).toBe('reverted')
+      calls.length = 0
+
+      await syncPendingChanges('todoist')
+    } finally {
+      setSourceSubtasks('notion', false)
+    }
+
+    expect(calls.filter((call) => call.startsWith('addSubtask'))).toEqual(['addSubtask:todoist:Klebeband:req-s2'])
     expect(tasksStore.task('t1')?.pendingSync).toBeUndefined()
   })
 

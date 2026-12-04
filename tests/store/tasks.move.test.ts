@@ -217,6 +217,20 @@ describe('tasks store: moving a task between sources (#322)', () => {
         expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual(rows)
       })
 
+      it('a rejected create: the fresh marker takes the origin\'s unresolved row creates back (request ids, doubts)', () => {
+        const doubt = { since: 10, at: 20, title: 'Folie' }
+        const withPending = [...rows, { id: 's2', title: 'Klebeband', done: false }, { id: 's3', title: 'Folie', done: false }]
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: withPending, pendingSync: {
+          since: 1, attempts: 0, lastError: null, subtasksHeld: rows, subtaskRequests: { s2: 'req-2' }, subtaskCreatesUncertain: { s3: doubt },
+        } })])
+        store.reassignSource('t', 'local')
+        expect(store.task('t')?.pendingMove).toMatchObject({ fromSubtaskRequests: { s2: 'req-2' }, fromSubtaskCreatesUncertain: { s3: doubt } })
+
+        store.restoreMoveOrigin('t')
+
+        expect(store.task('t')?.pendingSync).toMatchObject({ subtasksHeld: rows, subtaskRequests: { s2: 'req-2' }, subtaskCreatesUncertain: { s3: doubt } })
+      })
+
       it('a restored marker with a record of its own keeps it', () => {
         const held = [{ id: 's1', title: 'Karton', done: true, externalId: 'td-1' }]
         store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows, pendingSync: { since: 1, attempts: 0, lastError: null, subtasksHeld: held } })])

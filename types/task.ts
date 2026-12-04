@@ -164,6 +164,14 @@ export interface PendingMove {
    * without it comes back without a record, as before.
    */
   fromSubtasksHeld?: Subtask[];
+  /**
+   * The origin marker's sub task creates that had not resolved when the task moved (#1074 review): their request ids
+   * (`PendingSync.subtaskRequests`) and doubts (`subtaskCreatesUncertain`). The fresh marker of a rejected create takes
+   * them back, so such a row is sent again under its id and after the lookup, never as a second item. Undo restores the
+   * whole marker and needs none of them.
+   */
+  fromSubtaskRequests?: Record<string, string>;
+  fromSubtaskCreatesUncertain?: Record<string, CreateUncertain>;
 }
 
 interface Task {
