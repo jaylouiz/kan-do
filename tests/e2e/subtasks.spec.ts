@@ -268,6 +268,48 @@ test.describe('the checklist in the task sheet', () => {
     await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.length)).toBe(4)
   })
 
+  test('the unchecked box outline holds 3:1 on the white sheet (WCAG 1.4.11, #1057)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page, 'seed-open-1')
+    const box = list.getByRole('checkbox', { checked: false }).first()
+    const ratio = await box.evaluate((el) => {
+      // Resolve any CSS colour to sRGB through a canvas pixel, then the WCAG ratio against the white sheet
+      const toRgb = (css: string) => {
+        const ctx = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+        ctx.fillStyle = '#fff'
+        ctx.fillStyle = css
+        ctx.fillRect(0, 0, 1, 1)
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3)
+      }
+      const lum = ([r, g, b]: number[]) => [r, g, b].map((v) => { const c = v / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4 }).reduce((a, c, i) => a + c * [0.2126, 0.7152, 0.0722][i]!, 0)
+      const ring = getComputedStyle(el).getPropertyValue('--tw-ring-color').trim()
+      const probe = document.createElement('i')
+      probe.style.color = ring
+      document.body.append(probe)
+      const resolved = getComputedStyle(probe).color
+      probe.remove()
+      const [a, b] = [lum(toRgb(resolved)), lum([255, 255, 255])]
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+    })
+    expect(ratio).toBeGreaterThanOrEqual(3)
+  })
+
+  test('the open add field shows the focus ring and the muted fill; the resting row has none (#1059)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page, 'seed-open-1')
+    const cta = list.getByRole('button', { name: 'Teilaufgabe hinzufügen' })
+    await cta.click()
+    const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await expect(add).toBeFocused()
+    expect(await ringOf(add)).toEqual(await expectedRing(page))
+    await expect(add).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    // Enter adds a row and the field stays focused, so it still shows the ring
+    await add.fill('Ein Schritt')
+    await add.press('Enter')
+    await expect(add).toBeFocused()
+    expect(await ringOf(add)).toEqual(await expectedRing(page))
+  })
+
   test('a reload keeps the list as it was left', async ({ context, page }) => {
     await seedLocalBoard(context, withRows(), {}, undefined, { once: true })
     const list = await openChecklist(page)

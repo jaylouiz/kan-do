@@ -393,6 +393,16 @@ button[data-slot='base'].task-property-value[aria-haspopup='listbox']:focus-visi
   padding-inline-start: calc(0.5rem + 1px);
 }
 
+/* The open field shows it has the focus (DESIGN.md "States", "Edit a value", #1059): the select's fill and radius, the field's 1 px
+   inner ring and the one 3 px focus ring. The resting row keeps no fill (#948 D6). */
+.subtask-row--add input:focus-visible {
+  border-radius: var(--ui-radius);
+  background: var(--ui-bg-muted);
+  box-shadow: inset 0 0 0 1px var(--ui-primary);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+}
+
 .subtask-add-cta__label {
   padding-inline-start: calc(0.5rem + 1px);
 }

@@ -700,7 +700,8 @@ export default defineAppConfig({
       },
       slots: {
         root: 'max-md:min-h-11 max-md:items-center',
-        base: 'rounded-xs max-md:after:absolute max-md:after:inset-0'
+        // The unchecked outline is the muted ink, as the off switch's (#683): the stock `ring-accented` is 1.6:1 on the white sheet, under the 3:1 of WCAG 1.4.11 (#1057)
+        base: 'rounded-xs ring-(--ui-text-muted) max-md:after:absolute max-md:after:inset-0'
       }
     },
     // Off state of a switch (#683): the stock soft-grey track (neutral-200) is 1.1:1 on the page wash, under the 3:1 of WCAG 1.4.11.
