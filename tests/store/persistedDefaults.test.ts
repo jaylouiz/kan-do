@@ -55,7 +55,7 @@ const OLDER: Record<(typeof PERSISTED_KEYS)[number], { store: string, blob: Reco
   'integration-health-store': { store: 'useIntegrationHealthStore', blob: { sources: { notion: { status: 'unconfigured', lastError: null, lastSuccessfulSync: null }, todoist: { status: 'unconfigured', lastError: null, lastSuccessfulSync: null } } }, loads: false },
   // before the day-end tracking (#537) and the work sessions (#600)
   taskStatistics: { store: 'useTaskStatisticsStore', blob: { completionRecords: [{ taskId: 'old-1', title: 'Old task', completedAt: '2026-01-01T09:00:00.000Z', timeBoxSeconds: 1800, actualTimeSpentSeconds: 1500, estimationAccuracy: 83, topic: 'Work', topicColorCode: null, activity: null, isUnplanned: false }] } },
-  // before the not-planned limit (#357)
+  // before the not-planned limit (#357) and the sub-item relation (#949: `subItemRelation`, `propertyMapping.subtasks` absent = open)
   notionConfig: { store: 'useNotionConfigStore', blob: { config: { token: 'secret_old', databaseId: 'db-old', dataSourceId: 'ds-old', propertyMapping: { title: 'Name', status: 'Status' }, statusMapping: { today: 'Today', doing: 'Doing', done: 'Done' } } } },
   // before the list roles and the done-occurrence ledger (#551)
   remindersConfig: { store: 'useRemindersConfigStore', blob: { lists: { 'list-old': { role: 'off', title: 'Old list' } } } },
