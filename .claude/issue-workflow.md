@@ -1,6 +1,6 @@
 # issue-workflow profile: kan-do
 
-<!-- profile-template: 1 -->
+<!-- profile-template: 2 -->
 
 <!-- Read by aw-ui-design, aw-specify, aw-build, aw-coordinate and aw-retro
      (the maintainer's agent-workflow skills, https://github.com/jaylouiz/agent-workflow, linked as ~/.claude/agent-workflow;
@@ -12,7 +12,7 @@
 ## Labels
 
 - lanes: `needs-design` → `needs-spec` → `ready`
-- hold: `on-hold-after-spec` = stop after Specify, no Build
+- hold: `on-hold-after-spec` = stop after Specify, no Build; `on-hold` stops every stage start and the merge
 - context labels triage may add: `new-feature`, `enhancement`, `polish`, `consistency`, `a11y`, `bug`, `dev-improvement`
 - `inbox`, `rule-candidate` (a design-rule proposal waiting for the user, see "Design feedback") and `wayfinder:*` issues are never in a lane
 
@@ -43,16 +43,8 @@ Full text: .claude/issue-workflow/design-quality.md (read when: a Design step th
 
 ## Default acceptance criteria (UI)
 
-Add these to every UI spec unless they do not apply:
-- [ ] Empty, loading and error states handled (a new or changed state gets its ARIA snapshot in `tests/e2e/state-structure.spec.ts`)
-- [ ] Works at 390px and on desktop (light only, see DESIGN.md)
-- [ ] All UI copy via i18n keys, present in `de.json` and `en.json` (`npm run i18n:check`)
-- [ ] Keyboard and screen-reader behaviour correct; contrast meets WCAG 2.2 AA
-- [ ] Nuxt UI semantic tokens only: no raw hex, palette classes or arbitrary values
-- [ ] A time-scoped group or panel handles its stale case (open past the boundary: midnight, day close)
-- [ ] A create or push path of a synced source: test a fetch landing before the push (no duplicate, no overwrite)
-- [ ] The design review (profile "Design quality", gate) leaves no P0/P1 the PR introduced
-- [ ] (only if the UX decision left a look choice open) variants compared with `/impeccable live`, choice noted in the PR
+Every UI spec gets these unless they do not apply (states, 390px and desktop, i18n, a11y, tokens, stale case, synced-source race, design review).
+Full text: .claude/issue-workflow/default-acs.md (read when: Specify writing the ACs of a UI issue; Design noting the ACs a variant implies)
 
 ## Components
 
@@ -115,6 +107,7 @@ Full text: .claude/issue-workflow/verification.md (read when: Build step 5, Spec
 - E2E: `PORT=<free port> npm run test:e2e -- tests/e2e/<name>.spec.ts`, always the production build, never `nuxt dev`; list the specs you ran as `E2E-specs: a b c` (basenames) in the PR body; the selection check wants every gate-selected spec on that line, which the merge gate runs anyway: run only the specs at risk and say so on a separate `Ran locally:` line (W350, 3rd seen)
 - gate tier before READY: `gh pr view <pr> --json files,body,baseRefName,headRefOid | node scripts/e2e-gate.mjs`, run what its `tier` says (tiers: `.claude/rules/e2e-gate.md`)
 - repeat-run command: `PORT=<free> npx playwright test -c tests/e2e/playwright.config.ts <file> --repeat-each=<n> --retries=0 --workers=4` (`--workers=1` for timing), on a production build: 10 runs for a new timing test, 30 as the flake proof, result in the PR body
+- fast checks (seconds; Build runs them early and again before the PR): `npm run i18n:check`, `npm run design:detect`, `npx vitest run tests/config` (UI classes or components)
 - in the partial, by kind of change: regression tests, build config, visual baselines, flakes, terms, DnD, motion, performance, spacing, Rust
 
 ## Pull requests
