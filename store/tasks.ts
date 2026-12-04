@@ -1049,7 +1049,8 @@ export const useTasksStore = defineStore("tasks", () => {
    * `deletedTaskIds`), a move takes it as `fromExternalId` (the origin removal archives it).
    * And for a trash entry whose restore create was in doubt (#545, `TrashEntry.createUncertain`): the entry takes the page
    * as its `externalId` and a queued delete archives it, so no card appears and the next restore un-archives it instead of
-   * creating a second page. An entry whose restore is under way (`pushing`) is left alone.
+   * creating a second page. An entry whose restore is under way (`pushing`) is left alone, and so is a task, move or
+   * pending delete whose create is under way (its doubt is noted before the request, #1091).
    * `strayCards`: the board cards `fetched` are (`adoptStrayCards`, #1086); their own pages do not count as claimed.
    * @returns the pages handed to a waiter
    */
@@ -1070,7 +1071,9 @@ export const useTasksStore = defineStore("tasks", () => {
         });
       }
       const move = el.pendingMove;
-      if (move?.fromSource === source && move.fromExternalId === null && move.fromCreateUncertain !== undefined) {
+      // A move made while the origin's create is on its way carries that create's doubt from before the request (#1091):
+      // its own answer stores the page (`completeCreate`), a fetch meanwhile hands it none (#1094 review)
+      if (move?.fromSource === source && move.fromExternalId === null && move.fromCreateUncertain !== undefined && pushing?.(el.id) !== true) {
         waiters.push({
           doubt: move.fromCreateUncertain,
           archivedFor: el.id,
@@ -1082,6 +1085,8 @@ export const useTasksStore = defineStore("tasks", () => {
       }
     }
     for (const pending of Object.values(pendingDeletes.value)) {
+      // The same for a task deleted while its create is on its way (#1094 review)
+      if (pushing?.(pending.taskId) === true) continue;
       const doubt = pending.task.pendingSync?.createUncertain;
       if (pending.task.source === source && pending.task.externalId === null && doubt !== undefined) {
         waiters.push({

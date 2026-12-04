@@ -1587,6 +1587,8 @@ export const useTaskSync = () => {
     // The doubt goes onto the marker before the request (#1091); a fetch meanwhile leaves the task alone (`isPushing`)
     const begun = tasksStore.beginCreate(task.id, createAttemptedAt, task.title || 'Untitled');
     moveCreatesInFlight.add(task.id);
+    // A delete of the task holds until the create answered (#1083, #1094 review): the page it makes is removed below
+    const endPageWrite = beginPageWrite(target, null, task.id);
     try {
       try {
         created = await adapter.create(withPriorDoubt(task, begun), { claimedExternalIds: tasksStore.claimedPages(target) });
@@ -1614,6 +1616,7 @@ export const useTaskSync = () => {
       else if (begun !== null) tasksStore.takeBackCreate(task.id, undefined, target);
     } finally {
       moveCreatesInFlight.delete(task.id);
+      endPageWrite();
       endWrite();
     }
 

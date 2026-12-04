@@ -1115,6 +1115,33 @@ describe('the sub task sync with Notion, every action pair (#1083)', () => {
     expect(tasks().task(id)?.externalId === null).toBe(outcome === 'refuse')
   })
 
+  it.each(['delete', 'move to Local'] as const)('a fetch while the page create is on its way hands no page to the %s made meanwhile (#1094 review)', async (action) => {
+    const id = offlineMade(); const gate = fake.hold('createTask'); const push = sync().syncPendingChanges(); await reached(gate)
+    if (action === 'delete') deleteTask(id); else moveToLocal(id)
+    // A same-title page someone made in Notion meanwhile: the write-ahead doubt must not take it
+    fake.page('Frisch', null, 'page-someone'); fetchNotion()
+    const holder = action === 'delete' ? mapHelpers.get(tasks().pendingDeletes, id)?.task : tasks().task(id)
+    expect(action === 'delete' ? holder?.externalId : holder?.pendingMove?.fromExternalId).toBeNull()
+    gate.release(); await push
+    if (action === 'delete') await closeDelete(id); else await sync().commitTaskMove(id)
+    // The page the create made is removed, the foreign one stays
+    expect(fake.pages.get('page-someone')?.trashed).toBe(false)
+    expect(fake.count('Frisch')).toBe(1)
+  })
+
+  it('a delete that commits while the move\'s target create is on its way holds, then removes the page without a lookup (#1094 review)', async () => {
+    tasks().addTask({ ...fake.board()[0]!, id: 'l1', source: 'local', externalId: null, title: 'Lokal', subtasks: undefined })
+    tasks().reassignSource('l1', 'notion')
+    const gate = fake.hold('createTask'); const commit = sync().commitTaskMove('l1'); await reached(gate)
+    deleteTask('l1')
+    expect(await closeDelete('l1')).toBe('queued')
+    expect(fake.calls.map(([method]) => method)).not.toContain('findLandedPage')
+    gate.release(); await commit
+    expect(await sync().commitTaskDelete('l1')).toBe('committed')
+    expect(fake.calls.map(([method]) => method)).not.toContain('findLandedPage')
+    expect(fake.count('Lokal')).toBe(0)
+  })
+
   it('a refused page create takes its doubt back from the pending delete made while it was on its way (#1091)', async () => {
     const id = offlineMade(); const gate = fake.hold('createTask'); const push = sync().syncPendingChanges(); await reached(gate)
     deleteTask(id)
