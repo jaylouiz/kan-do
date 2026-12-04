@@ -5,7 +5,7 @@
  * 2026-11-21 (#707). The content sits below the app bar row (the padding takes its height), the photo runs behind it (#262: no paper band above the photo, and the
  * bar's paper veil steps back while the stage is mounted, bottom of this file).
  * Not modal: the app bar (z-bar) paints above it, the board stays inert behind it (pages/tasks.vue).
- * One shell for both stages (#612): the head anchored under the app bar (the content starts at the top, never centred), one 44 rem
+ * One shell for both stages (#612): the head and the sheet as one block, centred vertically in the area under the app bar (#1044, reverses the top anchor of #612: the stage's padding keeps the bar and the phone bar out of that area; `safe` keeps the top reachable when the block is taller), one 44 rem
  * column, the sheet under it (`.recap-stage__sheet`: a flex column whose scroller shrinks on a short window, so the title stays and the buttons stay at the sheet's
  * foot under a hairline; the stage's bottom padding keeps it above the phone app bar, so on a phone it floats with all corners rounded, unlike `/welcome`'s docked
  * sheet), the same footer buttons (`.recap-stage__actions`: soft way out, solid main, stacked with the main on top below 40 rem, a right-aligned row above).
@@ -45,15 +45,17 @@
     mask-image: linear-gradient(to bottom, var(--ui-bg) calc(100% - var(--recap-feather)), transparent);
   }
 
-  /* The column holds the head and the sheet; it is what fades (enter of the day close, leave of both) */
+  /* The column holds the head and the sheet; it is what fades (enter of the day close, leave of both). It centres them as one
+     block (#1044); `safe` falls back to the top when the block is taller than the column (a short window), so nothing is cut off above */
   .recap-stage__column {
     position: relative;
     display: flex;
     flex-direction: column;
+    justify-content: safe center;
     height: 100%;
   }
 
-  /* The title and the subline lie on the photo, above the sheet, in the sheet's 44 rem column (#707). Anchored at the top: the title sits at the same y on both stages (#612) */
+  /* The title and the subline lie on the photo, above the sheet, in the sheet's 44 rem column (#707). Centred with the sheet (#1044): the two stages' sheets differ in height, so their titles no longer share one y (#612 anchored both at the top) */
   .recap-stage__head {
     flex: none;
     margin: 0 auto;

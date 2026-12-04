@@ -163,7 +163,6 @@
       "blockWeekday": "From {weekday}",
       "blockDate": "From {date}",
       "others": "More tasks",
-      "panelCount": "{n} task | {n} tasks",
       "planAll": "Plan all for today",
       "planAllShort": "Plan all",
       "planAllNamed": "Plan all tasks from “{section}” for today",

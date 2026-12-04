@@ -163,7 +163,6 @@
       "blockWeekday": "Von {weekday}",
       "blockDate": "Vom {date}",
       "others": "Weitere Aufgaben",
-      "panelCount": "{n} Aufgabe | {n} Aufgaben",
       "planAll": "Alle für heute einplanen",
       "planAllShort": "Alle einplanen",
       "planAllNamed": "Alle Aufgaben aus „{section}“ für heute einplanen",

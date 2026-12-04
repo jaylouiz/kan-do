@@ -10,7 +10,8 @@ changes size, so nothing on the page moves while it is looked at.
 @responsibility
 - `hideHeading`: the heading row turns visually hidden (still the section's name) when the phone switcher already says which deck it is (#44)
 - Layout: heading row (`min-h-10`, `h3` of the `sub` role centred above the cards, #242, #428: the page headline is the `h2`), the deck (card height + 1.25rem, whatever the card content or n), the bar (chevron, counter "1 / n", chevron)
-- Cards are view-only, a Wartet card in the regular style (no muted filter or toned title, #242): inert, hidden from the accessibility tree, no task sheet. Front card = newest completion (done) or Jetzt/Offen first (undone)
+- Cards are view-only: inert, hidden from the accessibility tree, no task sheet. Front card = newest completion (done) or Jetzt/Offen first (undone)
+- The `undone` cards are regular Offen cards whatever their status was (#1011, #242): the deck hands `TaskCard` a copy with `status: Offen`, so a task that was in Jetzt shows no timebox bar and no focus cue and a Wartet task no waiting look. The step is for seeing what is open, not for working on it. Display only; the board shows each card by its own status again
 - With 2+ cards the deck is one tab stop: `role="group"`, `tabindex="0"`, roledescription "Stapel", name "{label}, mit Pfeiltasten wechseln"; ←/→ act only while the deck itself has focus. With 0 or 1 card there is nothing to switch to (#478): no `tabindex`, no roledescription, the name is just "{label}"; all three follow `canMove` when the count crosses 1 <-> 2
 - A visually hidden polite live region announces "2 von 4: Titel" after a settled change (the cards are inert, so this is how a screen reader hears the front card); the counter is decorative
 - Geometry: layer d (max 2) at `translateY(d*8px) scale(1 - d*0.04)`, deeper cards hidden; front card follows the pointer with `rotate(dx/24 deg)`
@@ -100,6 +101,7 @@ import { useI18n } from 'vue-i18n'
 import { useIsPhone } from '~/composables/useIsDesktop'
 import TaskCard from '~/components/task/TaskCard.vue'
 import { useSwipeDeck } from '~/composables/useSwipeDeck'
+import { TaskStatus } from '~/types/taskStatus'
 import type { Task } from '~/types/task'
 
 defineOptions({ name: 'RecapDeck' })
@@ -116,8 +118,14 @@ const isPhone = useIsPhone()
 const headingId = `recap-group-${useId()}`
 const label = computed(() => t(props.kind === 'done' ? 'recap.deck.done' : 'recap.deck.undone', { n: props.tasks.length }))
 
-/** Deal order, front card first: the newest completion for the done deck, Jetzt/Offen first for the rest. */
-const cards = computed(() => (props.kind === 'done' ? [...props.tasks].reverse() : props.tasks))
+/**
+ * Deal order, front card first: the newest completion for the done deck, Jetzt/Offen first for the rest. The still-open
+ * cards are drawn as regular Offen cards (#1011): a copy with the Offen status, so no Jetzt bar, no waiting look, no
+ * `data-current` card for the focus overlay and no timer. Display only: the recap's snapshot and the store are not touched.
+ */
+const cards = computed(() => (props.kind === 'done'
+  ? [...props.tasks].reverse()
+  : props.tasks.map(task => ({ ...task, status: TaskStatus.Open }))))
 
 const grabRef = ref<HTMLElement | null>(null)
 const deck = useSwipeDeck({
@@ -188,14 +196,6 @@ function onPointerDown(event: PointerEvent) {
 }
 .recap-deck__heading h3 {
   text-align: center;
-}
-
-/* The recap shows every task the same: a Wartet card keeps the regular look here (#242); the board mutes it */
-.recap-deck :deep(.task-waiting) {
-  filter: none;
-}
-.recap-deck :deep(.task-waiting .task-title-text) {
-  color: var(--ui-text);
 }
 
 /* Height is card height + room for the two layers, whatever the content or n */

@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { fillerTasks, seedLocalBoard, SEED_TASKS, type SeedCarryOver, type SeedTask } from './helpers/seed'
 import { appNav, dayCloseCta, goToPlace, moreButton, openDayClose, openMore } from './helpers/appNav'
 import { settleAnimations } from './helpers/settle'
-import { expectStageFits } from './helpers/recapStage'
+import { expectStageCentred, expectStageFits } from './helpers/recapStage'
 
 /** Issue #98, #237, #480: the day close ("Tag abschließen") is a full-size stage with one calm sheet. Local tasks, no integration. */
 
@@ -245,7 +245,7 @@ test.describe('Day close stage (#480)', () => {
     await expect(page.getByTestId('new-day-note')).toHaveCount(0)
 
     // Jetzt, Offen and Wartet of the closed day: one block, named by that day (#469, #741)
-    await expect(page.getByRole('heading', { level: 3, name: /^Von gestern \d+ Aufgaben?$/ })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 3, name: /^Von gestern$/ })).toBeVisible()
     const group = page.locator('[data-not-planned-id]')
     for (const title of ['Konzept ausarbeiten', 'Dokumentation lesen', 'Review schreiben', 'Blocker klären']) {
       await expect(group.filter({ hasText: title })).toHaveCount(1)
@@ -377,6 +377,15 @@ test.describe('Day close stage (#480)', () => {
     expect((await stage(page).locator('[data-slot="title"]').boundingBox())!.y).toBe(titleY)
     await expect(doneButton(page)).toBeInViewport({ ratio: 1 })
     expect(await stage(page).locator('.recap-stage__column').evaluate(el => el.scrollHeight <= el.clientHeight)).toBe(true)
+  })
+
+  test('the headline and the sheet are centred vertically under the app bar (#1044)', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 1000 })
+    await page.goto('/tasks')
+    await openDayClose(page)
+    await expect(stage(page)).toBeVisible()
+    await settleAnimations(page)
+    await expectStageCentred(stage(page))
   })
 
   for (const viewport of [{ width: 844, height: 300 }, { width: 568, height: 320 }, { width: 1280, height: 360 }]) {
