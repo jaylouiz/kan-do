@@ -81,6 +81,14 @@ export const useTrashStore = defineStore('trash', () => {
     return taken
   }
 
+  /**
+   * A write of the task that was on its way when its delete window closed went through (#1083, `tasksStore.routeLateWrite`):
+   * the entry's snapshot becomes the pending delete's, so a restore brings back what the source holds now. No-op without an entry.
+   */
+  function replaceTask(taskId: string, task: TrashEntry['task']): void {
+    if (entry(taskId)) entries.value = entries.value.map(item => item.taskId === taskId ? { ...item, task } : item)
+  }
+
   function remove(taskId: string): void {
     if (entry(taskId)) entries.value = entries.value.filter(item => item.taskId !== taskId)
   }
@@ -110,7 +118,7 @@ export const useTrashStore = defineStore('trash', () => {
     return changed
   }
 
-  return { entries, count, recent, entry, add, markCreateUncertain, restoreRequestId, dropRestoreRequest, takeLandedPage, remove, clear, purge, renameValue }
+  return { entries, count, recent, entry, add, markCreateUncertain, restoreRequestId, dropRestoreRequest, takeLandedPage, replaceTask, remove, clear, purge, renameValue }
 }, {
   persist: {
     key: 'trash-store',

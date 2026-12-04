@@ -79,6 +79,14 @@ const pushesByStore = new WeakMap<object, Map<string, Promise<boolean>>>();
  */
 const sourceWritesByStore = new WeakMap<object, Map<SourceId, number>>();
 
+/**
+ * Writes in flight under a page of a task, per Pinia app (#1083): the sub task writes under a parent page (keyed
+ * `<source>:<page>`) and the create of a task's own page (keyed `<source>:create:<task id>`). A removal of that page (a
+ * delete, a move's origin removal) holds while one is on its way, so the write's outcome is on the record it reads
+ * (`tasksStore.routeLateWrite`) before it reads it, and nothing is made under a page already in the trash. In memory only.
+ */
+const pageWritesByStore = new WeakMap<object, Map<string, number>>();
+
 /** The writes a plan started (#553, one run per plan call, shared by its tasks): what `whenPlanWritten` waits for. */
 const planWritesInFlight = new Map<string, Promise<void>>();
 
@@ -175,6 +183,28 @@ export const useTaskSync = () => {
   rateLimitsByStore.set(tasksStore, rateLimitedUntil);
   const sourceWritesInFlight = sourceWritesByStore.get(tasksStore) ?? new Map<SourceId, number>();
   sourceWritesByStore.set(tasksStore, sourceWritesInFlight);
+  const pageWritesInFlight = pageWritesByStore.get(tasksStore) ?? new Map<string, number>();
+  pageWritesByStore.set(tasksStore, pageWritesInFlight);
+
+  /** The key of a page's writes in flight (`pageWritesByStore`): a parent page, or the create of a task's own page. */
+  const pageWriteKey = (source: SourceId, page: string | null, taskId: string): string => (page === null ? `${source}:create:${taskId}` : `${source}:${page}`);
+
+  /** A write under a page of a task starts (#1083): its removal holds until the returned function runs (twice is safe). */
+  const beginPageWrite = (source: SourceId, page: string | null, taskId: string): (() => void) => {
+    const key = pageWriteKey(source, page, taskId);
+    pageWritesInFlight.set(key, (pageWritesInFlight.get(key) ?? 0) + 1);
+    let ended = false;
+    return () => {
+      if (ended) return;
+      ended = true;
+      const left = (pageWritesInFlight.get(key) ?? 1) - 1;
+      if (left > 0) pageWritesInFlight.set(key, left);
+      else pageWritesInFlight.delete(key);
+    };
+  };
+
+  /** Whether a write under the page is on its way (`beginPageWrite`): a removal of it holds (#1083). */
+  const pageWriteInFlight = (source: SourceId, page: string | null, taskId: string): boolean => pageWritesInFlight.has(pageWriteKey(source, page, taskId));
 
   /**
    * A create or restore of `source` starts (#578): removals of its pages wait until the returned function runs. Call it
@@ -197,12 +227,12 @@ export const useTaskSync = () => {
    * nothing takes back, so it only ever fires less: 'skip' when another live card holds the page (the waiting task of
    * a write that stored the page a fetch had made a stray card of, #555: the page is its own, and no fetch may skip it
    * as deleted), 'hold' while a create or restore of the source is in flight (the page may be the one it is about to
-   * store), otherwise 'send'.
+   * store) or a sub task write under the page is (#1083: its outcome goes onto the record the removal reads), otherwise 'send'.
    */
   const removalVerdict = (page: Pick<Task, 'source' | 'externalId'>): 'send' | 'hold' | 'skip' => {
     if (page.externalId === null) return 'send';
     if (tasksStore.holdsPage(page.source, page.externalId)) return 'skip';
-    return sourceWritesInFlight.has(page.source) ? 'hold' : 'send';
+    return sourceWritesInFlight.has(page.source) || pageWritesInFlight.has(pageWriteKey(page.source, page.externalId, '')) ? 'hold' : 'send';
   };
 
   /** Whether `source` is inside the window a 429 named (#529): nothing is sent to it, its tasks keep their marker. */
@@ -596,13 +626,17 @@ export const useTaskSync = () => {
         continue;
       }
       let target = write.kind === 'add' || write.kind === 'order' ? undefined : write.externalId;
+      // The page the write goes out under: when the task leaves it before the answer (a move, a delete), the outcome goes
+      // to the page's owner (#1083), and a removal of the page holds until then
+      const under = { source: live.source, page: live.externalId };
+      const endWrite = beginPageWrite(live.source, live.externalId, taskId);
       try {
         if (write.kind === 'remove') {
           await adapter.removeSubtask(write.externalId);
-          tasksStore.noteSubtaskWrite(taskId, write);
+          tasksStore.noteSubtaskWrite(taskId, write, {}, under);
         } else if (write.kind === 'title') {
           await adapter.updateSubtask(write.externalId, { title: write.title });
-          tasksStore.noteSubtaskWrite(taskId, write);
+          tasksStore.noteSubtaskWrite(taskId, write, {}, under);
         } else if (write.kind === 'done') {
           // A tick always goes out: a child Todoist made while the task was closed (a restore, a row added meanwhile) is
           // open there, and a close of a closed child is harmless. An untick waits while the source holds the task
@@ -612,7 +646,7 @@ export const useTaskSync = () => {
           if (!holdsBack) {
             await adapter.updateSubtask(write.externalId, { done: write.done });
           }
-          tasksStore.noteSubtaskWrite(taskId, write);
+          tasksStore.noteSubtaskWrite(taskId, write, {}, under);
         } else if (write.kind === 'add') {
           // One request id per create attempt, kept on the marker until the create resolved (#952), so a retry after a lost
           // answer is the same request, also after a restart: the source runs it once and answers the repeat with the item
@@ -635,28 +669,30 @@ export const useTaskSync = () => {
           } catch (error) {
             if ((error as { createRefused?: unknown } | null)?.createRefused === true) tasksStore.dropSubtaskRequest(taskId, write.row.id);
             // The item may have been made all the same: the next create of the row looks for it first
-            if (createOutcomeUnknown(error)) tasksStore.markSubtaskCreateUncertain(taskId, write.row.id, attemptedAt, write.row.title);
+            if (createOutcomeUnknown(error)) tasksStore.markSubtaskCreateUncertain(taskId, write.row.id, attemptedAt, write.row.title, under);
             throw error;
           }
-          tasksStore.noteSubtaskWrite(taskId, write, { externalId });
+          tasksStore.noteSubtaskWrite(taskId, write, { externalId }, under);
         } else if (adapter.orderSubtasks) {
           // A source that holds the order on the parent (Notion's sub-item relation, #949): one write
           await adapter.orderSubtasks(live, write.externalIds);
-          tasksStore.noteSubtaskWrite(taskId, write);
+          tasksStore.noteSubtaskWrite(taskId, write, {}, under);
         } else {
           for (const [index, externalId] of write.externalIds.entries()) {
             target = externalId;
             await adapter.updateSubtask(externalId, { order: index + 1 });
           }
-          tasksStore.noteSubtaskWrite(taskId, write);
+          tasksStore.noteSubtaskWrite(taskId, write, {}, under);
         }
       } catch (error) {
         if (target === undefined || !isGoneAtSource(error)) throw error;
         // A delete or a tick of an item the source does not hold (any more) has reached its goal (#952): a close answered
         // 404 may mean the child is closed already (closed with its parent) as well as deleted, and a ticked row needs no
         // child either way, so creating it again could only make a second one
-        if (write.kind === 'remove' || (write.kind === 'done' && write.done)) tasksStore.noteSubtaskWrite(taskId, write);
-        else tasksStore.noteSubtaskWrite(taskId, write, { gone: target });
+        if (write.kind === 'remove' || (write.kind === 'done' && write.done)) tasksStore.noteSubtaskWrite(taskId, write, {}, under);
+        else tasksStore.noteSubtaskWrite(taskId, write, { gone: target }, under);
+      } finally {
+        endWrite();
       }
     }
     throw new Error(`The sub tasks of task ${taskId} did not settle after ${cap} writes`);
@@ -763,6 +799,9 @@ export const useTaskSync = () => {
     if (queuedTime) tasksStore.markPendingUpdateSyncing(task.id);
     let createAttemptedAt = 0;
     let endWrite: () => void = () => {};
+    let endPageWrite: () => void = () => {};
+    // The source the push writes to, read before any request: `task` may be the task on the board, which a move changes
+    const createdIn = task.source;
 
     try {
       const adapter = adapterFor(task.source);
@@ -770,12 +809,20 @@ export const useTaskSync = () => {
         // Made while the source was unreachable: it creates the task now and gives it its id
         createAttemptedAt = Date.now();
         endWrite = beginSourceWrite(task.source);
-        const created = await adapter.create(task, { claimedExternalIds: tasksStore.claimedPages(task.source) });
+        // A delete or a move's origin removal of the task holds until the create answered (#1083)
+        const source = createdIn;
+        endPageWrite = beginPageWrite(source, null, task.id);
+        const created = await adapter.create(task, { claimedExternalIds: tasksStore.claimedPages(source) });
         const timeSuperseded = tasksStore.pendingSyncRevision(task.id) !== revision;
+        const still = tasksStore.task(task.id);
+        const stayed = still?.source === source && still.externalId === null;
         // The marker stays until the checklist went out too (#1072): rows added before the create landed are created
-        // under the new page by the sub task step, which needs the page's id
-        forgetDroppedCards(tasksStore.completeCreate(task.id, created, revision, { keepMarker: true }));
+        // under the new page by the sub task step, which needs the page's id. A task that moved away or was deleted
+        // meanwhile hands the page to its move or its delete, which removes it (#1083); nothing more is sent for it
+        forgetDroppedCards(tasksStore.completeCreate(task.id, created, revision, { keepMarker: true, source }));
         endWrite();
+        endPageWrite();
+        if (!stayed) return true;
         // The create wrote the task's status: a failure of the checklist must not make the next push send it again
         tasksStore.noteStatusWritten(task.id, task.status === TaskStatus.Done);
         applySyncedTask(task.id, created, operationVersion, timeSuperseded);
@@ -812,11 +859,12 @@ export const useTaskSync = () => {
       if (queuedTime) tasksStore.markPendingUpdateFailed(task.id, error instanceof Error ? error.message : String(error));
       // A create in doubt that may still land (#528): not a failure, the next push looks again
       if (isCreateWaiting(error)) return false;
-      if (createAttemptedAt > 0 && createOutcomeUnknown(error)) tasksStore.markCreateUncertain(task.id, createAttemptedAt, task.title || 'Untitled');
+      if (createAttemptedAt > 0 && createOutcomeUnknown(error)) tasksStore.markCreateUncertain(task.id, createAttemptedAt, task.title || 'Untitled', createdIn);
       reportPushFailure(task, error, `Failed to sync task ${task.id} to ${task.source}`);
       return false;
     } finally {
       endWrite();
+      endPageWrite();
     }
   };
 
@@ -1047,8 +1095,11 @@ export const useTaskSync = () => {
     const rows = removesRows ? subtaskPagesOf(own).map((externalId) => ({ externalId, verdict: removalVerdict({ source: own.source, externalId }) })) : [];
     // The move origin's sub-item pages go after the origin page the same way (#1080)
     const originPlan = origin && originVerdict ? originRowsOf(pending.task, origin, originVerdict) : null;
-    // A write of the source may be about to store the page on a task: the delete waits, quietly
-    if (ownVerdict === 'hold' || originVerdict === 'hold' || rows.some((row) => row.verdict === 'hold') || originPlan?.rows.some((row) => row.verdict === 'hold')) throw new CreateWaitingError();
+    // A write of the source may be about to store the page on a task: the delete waits, quietly. So it does while the
+    // create of the task's own page or of its move origin's is on its way (#1083): the page it makes is this delete's
+    const createOnItsWay = (pending.task.source !== 'local' && pending.task.externalId === null && pageWriteInFlight(pending.task.source, null, pending.taskId))
+      || (pending.task.pendingMove !== undefined && pending.task.pendingMove.fromExternalId === null && pageWriteInFlight(pending.task.pendingMove.fromSource, null, pending.taskId));
+    if (createOnItsWay || ownVerdict === 'hold' || originVerdict === 'hold' || rows.some((row) => row.verdict === 'hold') || originPlan?.rows.some((row) => row.verdict === 'hold')) throw new CreateWaitingError();
     // Rows whose create is in doubt (#1058, #1065) are settled first: the lookup reads the parent relation, which Notion
     // hides once the parent is in the trash. A lookup that fails or waits keeps the delete queued with nothing removed
     if (removesRows && ownAdapter!.removeLandedSubtask) {
@@ -1518,6 +1569,8 @@ export const useTaskSync = () => {
   const removeMoveOrigin = async (taskId: string): Promise<MoveCommitResult> => {
     const task = tasksStore.task(taskId);
     if (!task?.pendingMove) return 'skipped';
+    // The origin's create is on its way (#1083): the page it makes becomes the origin page (`completeCreate`), removed then
+    if (task.pendingMove.fromExternalId === null && pageWriteInFlight(task.pendingMove.fromSource, null, taskId)) return 'queued';
     const origin = originToRemove(task);
     if (origin) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'queued';

@@ -1,0 +1,664 @@
+/**
+ * #1083, the systematic pass over the sub task sync with Notion (sub-items on): every pair of a request in flight and an
+ * action on the task or its sub tasks that happens meanwhile or follows. One row per pair, each with the end state it
+ * must leave in Notion and on the board after a fetch. The rows run the real `useTaskSync`, tasks store and
+ * `NotionSource` against an in-memory Notion (`FakeNotion`): pages with a title, a done state, a sub-item relation, the
+ * archive status and the trash. A fetch reads it the way Notion does: a sub-item of a trashed parent reads as a top page
+ * (its parent relation is empty while the parent is in the trash, #1076), one of a status-archived parent stays off the
+ * board (#1073). A request "in flight" is held at the fake (`hold`) until the row releases it, loses its answer (the
+ * page is made, the client sees a network error) or fails it.
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+import { TaskStatus } from '~/types/taskStatus'
+import type { Subtask, Task } from '~/types/task'
+import { setSourceSubtasks } from '~/lib/taskSources'
+
+const handleErrorMock = vi.fn()
+vi.mock('~/composables/useErrorHandler', () => ({
+  useErrorHandler: () => ({ handleError: handleErrorMock, handleSuccess: vi.fn() }),
+}))
+const statistics = { recordTaskCompletion: vi.fn(), removeTaskRecord: vi.fn(), updateTaskRecord: vi.fn(), syncExistingDoneTasks: vi.fn(), removeDiscardedTime: vi.fn() }
+vi.mock('~/store/taskStatistics', () => ({ useTaskStatisticsStore: () => statistics }))
+vi.mock('~/composables/useNotionDataSource', () => ({
+  useNotionDataSource: () => ({ ensureDataSourceConfigured: vi.fn().mockResolvedValue(true) }),
+}))
+
+type Method = 'createTask' | 'updateTask' | 'archiveTask' | 'unarchiveTask' | 'createSubItem' | 'updateSubItem' | 'orderSubItems' | 'findLandedSubItem' | 'findLandedPage'
+interface FakePage { id: string; title: string; done: boolean; parent: string | null; trashed: boolean; archived: boolean }
+interface Gate { method: Method; arrived: Promise<void>; signal: () => void; decide: (outcome: 'release' | 'lose' | 'fail' | 'refuse') => void; decision: Promise<'release' | 'lose' | 'fail' | 'refuse'> }
+
+const statusError = (statusCode: number, message = `HTTP ${statusCode}`) => Object.assign(new Error(message), { statusCode })
+
+/** Notion as kan-do sees it through `NotionIntegration`, in memory. */
+class FakeNotion {
+  pages = new Map<string, FakePage>()
+  children = new Map<string, string[]>()
+  calls: Array<[Method, string]> = []
+  private seq = 0
+  private gates: Gate[] = []
+
+  page(title: string, parent: string | null = null, id = `pg-${++this.seq}`): string {
+    this.pages.set(id, { id, title, done: false, parent, trashed: false, archived: false })
+    if (parent) this.children.set(parent, [...(this.children.get(parent) ?? []), id])
+    return id
+  }
+
+  /** The next call of `method` waits at the fake until the row decides its outcome. */
+  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void } {
+    let signal!: () => void
+    let decide!: Gate['decide']
+    const arrived = new Promise<void>((resolve) => { signal = resolve })
+    const decision = new Promise<'release' | 'lose' | 'fail' | 'refuse'>((resolve) => { decide = resolve })
+    this.gates.push({ method, arrived, signal, decide, decision })
+    return { arrived, release: () => decide('release'), lose: () => decide('lose'), fail: () => decide('fail'), refuse: () => decide('refuse') }
+  }
+
+  private async run<T>(method: Method, key: string, effect: () => T): Promise<T> {
+    this.calls.push([method, key])
+    const index = this.gates.findIndex((gate) => gate.method === method)
+    if (index !== -1) {
+      const [gate] = this.gates.splice(index, 1)
+      gate!.signal()
+      const outcome = await gate!.decision
+      if (outcome === 'fail') throw statusError(503)
+      if (outcome === 'refuse') throw statusError(400, 'body failed validation')
+      const result = effect()
+      if (outcome === 'lose') throw statusError(0, 'Network error')
+      return result
+    }
+    return effect()
+  }
+
+  private live(id: string): FakePage {
+    const found = this.pages.get(id)
+    if (!found) throw statusError(404)
+    if (found.trashed) throw statusError(400, "Can't edit block that is archived. You must unarchive the block before editing.")
+    return found
+  }
+
+  /** Sub-items whose parent is the given page, in the relation's order; a trashed parent lists none (#1076). */
+  private relationOf(parentId: string): string[] {
+    if (this.pages.get(parentId)?.trashed) return []
+    return (this.children.get(parentId) ?? []).filter((id) => this.pages.get(id)?.parent === parentId)
+  }
+
+  instance = {
+    createTask: (draft: Partial<Task>) => this.run('createTask', draft.title ?? '', () => {
+      const id = this.page(draft.title ?? 'Untitled')
+      this.pages.get(id)!.done = draft.status === TaskStatus.Done
+      return { ...(draft as Task), id: draft.id ?? id, source: 'notion' as const, externalId: id }
+    }),
+    updateTask: (task: Task) => this.run('updateTask', task.externalId ?? '', () => {
+      const held = this.live(task.externalId!)
+      held.title = task.title
+      held.done = task.status === TaskStatus.Done
+      held.archived = task.archivedAt != null
+      return { ...task }
+    }),
+    archiveTask: (id: string) => this.run('archiveTask', id, () => {
+      const held = this.pages.get(id)
+      if (!held) throw statusError(404)
+      // A second archive is answered 400 by Notion; `NotionIntegration.archiveTask` takes it as done
+      held.trashed = true
+    }),
+    unarchiveTask: (id: string) => this.run('unarchiveTask', id, () => {
+      const held = this.pages.get(id)
+      if (!held) throw statusError(404)
+      held.trashed = false
+    }),
+    createSubItem: (parentId: string, title: string) => this.run('createSubItem', title, () => this.page(title, parentId)),
+    updateSubItem: (id: string, change: { title?: string; done?: boolean }) => this.run('updateSubItem', id, () => {
+      const held = this.live(id)
+      if (change.title !== undefined) held.title = change.title
+      if (change.done !== undefined) held.done = change.done
+    }),
+    orderSubItems: (parentId: string, ids: readonly string[]) => this.run('orderSubItems', parentId, () => {
+      this.live(parentId)
+      const rest = (this.children.get(parentId) ?? []).filter((id) => !ids.includes(id))
+      this.children.set(parentId, [...ids, ...rest])
+    }),
+    findLandedSubItem: (parentId: string, title: string, _since: number, claimed: ReadonlySet<string> = new Set()) => this.run('findLandedSubItem', title, () =>
+      this.relationOf(parentId).find((id) => !claimed.has(id) && !this.pages.get(id)!.trashed && this.pages.get(id)!.title === title) ?? null),
+    findLandedPage: (title: string, _since: number, claimed: ReadonlySet<string> = new Set()) => this.run('findLandedPage', title, () =>
+      [...this.pages.values()].find((page) => !page.trashed && page.parent === null && page.title === title && !claimed.has(page.id))?.id ?? null),
+    heldTimeSeconds: (seconds: number) => seconds,
+    timeIsWritable: async () => true,
+  }
+
+  /** What a fetch of the board reads now: the top pages with their sub-items as rows. */
+  board(): Task[] {
+    const isTop = (page: FakePage): boolean => page.parent === null || this.pages.get(page.parent)?.trashed !== false
+    return [...this.pages.values()]
+      .filter((page) => !page.trashed && !page.archived && isTop(page))
+      .map((page) => {
+        const rows: Subtask[] = this.relationOf(page.id)
+          .filter((id) => !this.pages.get(id)!.trashed)
+          .map((id) => ({ id: `notion_${id}`, title: this.pages.get(id)!.title, done: this.pages.get(id)!.done, externalId: id }))
+        return {
+          id: page.id, source: 'notion', externalId: page.id, title: page.title, notes: null,
+          status: page.done ? TaskStatus.Done : TaskStatus.Open, priority: 1, timeBoxSeconds: 0, timeSpentSeconds: 0,
+          topicColorCode: null, topic: null, timerId: null, activity: null,
+          ...(rows.length > 0 ? { subtasks: rows } : {}),
+        } as Task
+      })
+  }
+
+  /** The live (not trashed) pages by title, sorted; archived pages count as live. */
+  liveTitles(): string[] {
+    return [...this.pages.values()].filter((page) => !page.trashed).map((page) => page.title).sort()
+  }
+
+  count(title: string): number {
+    return [...this.pages.values()].filter((page) => !page.trashed && page.title === title).length
+  }
+}
+
+let fake = new FakeNotion()
+const notionConfig = { isConfigured: true, hasDataSourceSelected: true, config: { token: 't', statusMapping: { archive: 'Archiviert' as string | null } } }
+vi.mock('~/composables/useNotionIntegration', () => ({
+  useNotionIntegration: () => ({ isConfigured: { value: true }, createInstance: () => fake.instance }),
+}))
+vi.mock('~/store/notionConfig', () => ({ useNotionConfigStore: () => notionConfig }))
+
+/* eslint-disable import/first -- order-sensitive: mocks must be registered before the SUT is imported */
+import { useTaskSync } from '~/composables/useTaskSync'
+import { useTasksStore } from '~/store/tasks'
+import { useBoardStore } from '~/store/board'
+import { useTrashStore } from '~/store/trash'
+import { mapHelpers } from '~/utils/mapHelpers'
+import { subtaskPagesOf } from '~/lib/subtasks'
+/* eslint-enable import/first */
+
+const T0 = Date.parse('2026-12-04T10:00:00.000Z')
+let now = T0
+const tasks = () => useTasksStore()
+const sync = () => useTaskSync()
+const flush = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)) }
+
+/** The board of Notion task "Umzug" (row "Kartons") and an unrelated card "Andere", as kan-do and Notion hold it. */
+const seed = (): void => {
+  const parentPage = fake.page('Umzug', null, 'page-p1')
+  fake.page('Kartons', parentPage, 'sub-1')
+  fake.page('Andere', null, 'page-other')
+  tasks().setTasks(fake.board().map((task) => (task.externalId === 'page-p1' ? { ...task, id: 'p1', subtasks: task.subtasks!.map((entry) => ({ ...entry, id: 's1' })) } : task)))
+}
+
+/** A Notion fetch landing now (read and merged at once), with the options of a real one. */
+const fetchNotion = (read: Task[] = fake.board(), startedAt = now): void => {
+  tasks().mergeTasks('notion', read, { fetchStartedAt: startedAt, pushing: sync().isPushing })
+}
+
+const rowsOf = (taskId = 'p1'): Subtask[] => tasks().task(taskId)?.subtasks ?? []
+const addRow = (title = 'Neu'): Promise<boolean> => sync().editSubtasks('p1', [...rowsOf(), { id: 's-new', title, done: false }])
+const tickRow = (rowId: string, done = true): Promise<boolean> => sync().editSubtasks('p1', rowsOf().map((entry) => (entry.id === rowId ? { ...entry, done } : entry)))
+const dropRow = (rowId: string): Promise<boolean> => sync().editSubtasks('p1', rowsOf().filter((entry) => entry.id !== rowId))
+const reorder = (): Promise<boolean> => sync().editSubtasks('p1', [...rowsOf()].reverse())
+
+/** A Notion task made while Notion was unreachable: on the board with its marker, its page not created yet. */
+const offlineMade = (): string => {
+  tasks().addTask({ ...fake.board()[0]!, id: 'f1', externalId: null, title: 'Frisch', subtasks: undefined, pendingSync: { since: now, attempts: 0, lastError: null, upstreamDone: false } })
+  return 'f1'
+}
+
+/** Phase 1 of a move to Local (the undo window is the caller's); returns what an undo needs. */
+const moveToLocal = (taskId = 'p1') => tasks().reassignSource(taskId, 'local')!
+const undoMove = (previous: ReturnType<typeof moveToLocal>): void => tasks().restoreMoveOrigin('p1', previous)
+
+/** The delete window: the task off the board with its pending delete (`useTaskDeletion.deleteTaskWithUndo`). */
+const deleteTask = (taskId = 'p1'): void => {
+  const task = tasks().task(taskId)!
+  tasks().addPendingDelete({ taskId, task: { ...task }, carryOver: null, state: 'waiting', requestedAt: now, fromStatus: task.status })
+  tasks().removeTask(taskId)
+}
+/** The window closed: the trash entry, then the commit (`useTaskDeletion.closeDelete`). */
+const closeDelete = async (taskId = 'p1') => {
+  const pending = mapHelpers.get(tasks().pendingDeletes, taskId)!
+  useTrashStore().add({ taskId, task: pending.task, deletedAt: now, fromStatus: pending.task.status, carryOver: null })
+  return sync().commitTaskDelete(taskId)
+}
+/** Undo inside the window (`useTaskDeletion.undoDelete`). */
+const undoDelete = (taskId = 'p1'): void => {
+  const pending = mapHelpers.get(tasks().pendingDeletes, taskId)!
+  tasks().removePendingDelete(taskId)
+  tasks().undeleteTask(taskId, pending.task.externalId, pending.task.pendingMove?.fromExternalId, subtaskPagesOf(pending.task))
+  if (!tasks().task(taskId)) tasks().addTask(pending.task)
+}
+const restoreFromTrash = async (taskId = 'p1'): Promise<void> => {
+  const entry = useTrashStore().entries.find((candidate) => candidate.taskId === taskId)!
+  await sync().restoreTask(entry)
+}
+const archive = async (): Promise<void> => {
+  tasks().archiveTasks(['p1'])
+  await sync().syncArchiveStatusForTasks(['p1'])
+}
+
+/** The board after a fetch: every card with its rows (title, done), sorted by title. */
+const boardAfterFetch = (): Array<[string, string]> => {
+  fetchNotion()
+  return tasks().tasks
+    .filter((task) => !task.archivedAt)
+    .map((task): [string, string] => [task.title, (task.subtasks ?? []).map((entry) => `${entry.title}${entry.done ? '✓' : ''}`).join(',')])
+    .sort(([a], [b]) => a.localeCompare(b))
+}
+
+interface Row {
+  /** The request in flight. */
+  inFlight: string
+  /** What happens meanwhile or after. */
+  action: string
+  run: () => Promise<void>
+  /** Live (not trashed) Notion pages by title, sorted, at the end. */
+  notion: string[]
+  /** The board after a fetch at the end: [card title, rows]. */
+  board: Array<[string, string]>
+}
+
+/** Waits until a held request has reached the fake. */
+const reached = async (gate: { arrived: Promise<void> }): Promise<void> => { await gate.arrived }
+/** Time passes beyond the window in which a create with an unknown outcome may still land. */
+const later = (): void => { now += 10 * 60_000 }
+
+const ROWS: Row[] = [
+  // ── A sub task create in flight ──────────────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'sub task create', action: 'move to Local, the create answers, then the move commits (#1083)',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      moveToLocal(); gate.release(); await push
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'move to Local, the move commits before the create answers',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      moveToLocal(); const commit = sync().commitTaskMove('p1'); await flush(); gate.release(); await push; await commit
+      await sync().commitPendingMoves()
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, answer lost', action: 'move to Local, the move commits',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      moveToLocal(); gate.lose(); await push
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'move to Local, undo the move, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const previous = moveToLocal(); gate.release(); await push
+      undoMove(previous); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, answer lost', action: 'move to Local, undo the move, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const previous = moveToLocal(); gate.lose(); await push
+      undoMove(previous); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'delete, the create answers, the delete commits',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); gate.release(); await push
+      await closeDelete()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'sub task create', action: 'delete, the delete commits before the create answers',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); const commit = closeDelete(); await flush(); gate.release(); await push; await commit
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'sub task create, answer lost', action: 'delete, the delete commits',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); gate.lose(); await push
+      await closeDelete()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'sub task create', action: 'delete, undo the delete, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); gate.release(); await push
+      undoDelete(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, answer lost', action: 'delete, undo the delete, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); gate.lose(); await push
+      undoDelete(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'delete, the delete commits, restore from the trash',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); gate.release(); await push
+      await closeDelete(); await restoreFromTrash(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'archive the task (archive status)',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const archived = archive(); gate.release(); await push; await archived
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'sub task create', action: 'a fetch reads Notion after the create landed and merges before the answer',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const startedAt = now
+      // The page exists at Notion before the answer reaches kan-do: run the effect, read, then answer
+      gate.release(); const read = await (async () => { await flush(); return fake.board() })()
+      fetchNotion(read, startedAt); await push
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'a reconnect flush runs meanwhile',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const flushed = sync().syncPendingChanges(); gate.release(); await push; await flushed
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'the user deletes that row meanwhile (#1065)',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const dropped = dropRow('s-new'); gate.release(); await push; await dropped
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'sub task create', action: 'the user ticks that row meanwhile',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      const ticked = tickRow('s-new'); gate.release(); await push; await ticked
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu✓']],
+  },
+  {
+    inFlight: 'sub task create', action: 'move to Local, delete the moved task, the create answers, the delete commits',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      moveToLocal(); deleteTask(); gate.release(); await push
+      await closeDelete()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'sub task create, answer lost', action: 'a reconnect flush (the task stays)',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      gate.lose(); await push
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, refused (hazard: the removal goes on)', action: 'move to Local, the move commits',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      moveToLocal(); const commit = sync().commitTaskMove('p1'); await flush(); gate.refuse(); await push; await commit
+      expect(await sync().commitTaskMove('p1')).toBe('committed')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, refused (hazard: the removal goes on)', action: 'delete, the delete commits',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); gate.refuse(); await push
+      expect(await closeDelete()).toBe('committed')
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'sub task create', action: 'move to Local and undo it before the answer, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      undoMove(moveToLocal()); gate.release(); await push
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create', action: 'delete and undo it before the answer, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+      deleteTask(); undoDelete(); gate.release(); await push
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  // ── A tick in flight ─────────────────────────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'tick', action: 'move to Local, the move commits',
+    run: async () => {
+      const gate = fake.hold('updateSubItem'); const push = tickRow('s1'); await reached(gate)
+      moveToLocal(); gate.release(); await push
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Kartons✓']],
+  },
+  {
+    inFlight: 'tick', action: 'delete, the delete commits',
+    run: async () => {
+      const gate = fake.hold('updateSubItem'); const push = tickRow('s1'); await reached(gate)
+      deleteTask(); gate.release(); await push
+      await closeDelete()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'tick', action: 'delete, undo the delete, flush',
+    run: async () => {
+      const gate = fake.hold('updateSubItem'); const push = tickRow('s1'); await reached(gate)
+      deleteTask(); gate.release(); await push
+      undoDelete(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons✓']],
+  },
+  {
+    inFlight: 'tick, request fails', action: 'move to Local, undo the move, flush',
+    run: async () => {
+      const gate = fake.hold('updateSubItem'); const push = tickRow('s1'); await reached(gate)
+      const previous = moveToLocal(); gate.fail(); await push
+      undoMove(previous); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons✓']],
+  },
+  {
+    inFlight: 'tick', action: 'archive the task (archive status)',
+    run: async () => {
+      const gate = fake.hold('updateSubItem'); const push = tickRow('s1'); await reached(gate)
+      const archived = archive(); gate.release(); await push; await archived
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', '']],
+  },
+  // ── An edit of the task itself in flight ─────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'task edit (title)', action: 'move to Local, the move commits',
+    run: async () => {
+      const gate = fake.hold('updateTask'); const push = sync().editTask('p1', { title: 'Umzug neu' }); await reached(gate)
+      moveToLocal(); gate.release(); await push
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug neu', 'Kartons']],
+  },
+  {
+    inFlight: 'task edit (title)', action: 'delete, the delete commits',
+    run: async () => {
+      const gate = fake.hold('updateTask'); const push = sync().editTask('p1', { title: 'Umzug neu' }); await reached(gate)
+      deleteTask(); gate.release(); await push
+      await closeDelete()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'task edit, then a sub task create in the same push', action: 'move to Local between the two, the move commits',
+    run: async () => {
+      const gate = fake.hold('updateTask'); const push = sync().editTask('p1', { title: 'Umzug neu' }); await reached(gate)
+      const added = addRow(); moveToLocal(); gate.release(); await push; await added
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug neu', 'Kartons,Neu']],
+  },
+  // ── A row removal in flight ──────────────────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'row removal', action: 'move to Local, the move commits',
+    run: async () => {
+      const gate = fake.hold('archiveTask'); const push = dropRow('s1'); await reached(gate)
+      moveToLocal(); gate.release(); await push
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', '']],
+  },
+  {
+    inFlight: 'row removal', action: 'move to Local, undo the move, flush',
+    run: async () => {
+      const gate = fake.hold('archiveTask'); const push = dropRow('s1'); await reached(gate)
+      const previous = moveToLocal(); gate.release(); await push
+      undoMove(previous); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Umzug'], board: [['Andere', ''], ['Umzug', '']],
+  },
+  {
+    inFlight: 'row removal', action: 'delete, the delete commits, restore from the trash',
+    run: async () => {
+      const gate = fake.hold('archiveTask'); const push = dropRow('s1'); await reached(gate)
+      deleteTask(); gate.release(); await push
+      await closeDelete(); await restoreFromTrash(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Umzug'], board: [['Andere', ''], ['Umzug', '']],
+  },
+  // ── An order write in flight ─────────────────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'order write', action: 'move to Local, the move commits',
+    run: async () => {
+      const second = fake.page('Zweite', 'page-p1', 'sub-2')
+      tasks().setTasks(tasks().tasks.map((task) => (task.id === 'p1' ? { ...task, subtasks: [...task.subtasks!, { id: 's2', title: 'Zweite', done: false, externalId: second }] } : task)))
+      const gate = fake.hold('orderSubItems'); const push = reorder(); await reached(gate)
+      moveToLocal(); gate.release(); await push
+      await sync().commitTaskMove('p1')
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Zweite,Kartons']],
+  },
+  // ── The task's own create in flight ──────────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'create of a task made offline (a row added while it is on its way)', action: 'move to Local, the move commits',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      const edited = sync().editSubtasks(id, [{ id: 'f-row', title: 'Teil', done: false }])
+      moveToLocal(id); gate.release(); await created; await edited
+      await sync().commitTaskMove(id)
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Frisch', 'Teil'], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'create of a task made offline (a row added while it is on its way)', action: 'delete, the delete commits',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      const edited = sync().editSubtasks(id, [{ id: 'f-row', title: 'Teil', done: false }])
+      deleteTask(id); gate.release(); await created; await edited
+      await closeDelete(id)
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  // ── A removal in flight ──────────────────────────────────────────────────────────────────────────────────────
+  {
+    inFlight: 'delete commit (parent archive)', action: 'a fetch lands meanwhile',
+    run: async () => {
+      deleteTask(); const gate = fake.hold('archiveTask'); const commit = closeDelete(); await reached(gate)
+      gate.release(); await flush(); fetchNotion(); await commit
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'move commit (origin archive)', action: 'a fetch lands meanwhile',
+    run: async () => {
+      moveToLocal(); const gate = fake.hold('archiveTask'); const commit = sync().commitTaskMove('p1'); await reached(gate)
+      gate.release(); await flush(); fetchNotion(); await commit
+    },
+    notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'move commit, origin archive fails', action: 'delete the moved task, the delete commits',
+    run: async () => {
+      moveToLocal(); const gate = fake.hold('archiveTask'); const commit = sync().commitTaskMove('p1'); await reached(gate)
+      gate.fail(); await commit
+      deleteTask(); await closeDelete()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
+  },
+  {
+    inFlight: 'restore (parent un-archive)', action: 'a fetch lands meanwhile',
+    run: async () => {
+      deleteTask(); await closeDelete()
+      const gate = fake.hold('unarchiveTask'); const restore = restoreFromTrash(); await reached(gate)
+      gate.release(); await flush(); fetchNotion(); await restore
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+]
+
+describe('the sub task sync with Notion, every action pair (#1083)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+    fake = new FakeNotion()
+    handleErrorMock.mockReset()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    now = T0
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    setSourceSubtasks('notion', true)
+    useBoardStore().setSources({ connected: ['notion'], default: 'notion' })
+    seed()
+  })
+  afterEach(() => {
+    setSourceSubtasks('notion', false)
+    vi.restoreAllMocks()
+  })
+
+  it.each(ROWS)('$inFlight × $action', async (row) => {
+    await row.run()
+    later()
+    // Whatever still waits (a doubt that waited for a late create, a queued removal) goes out now
+    await sync().syncPendingChanges()
+    expect(fake.liveTitles()).toEqual(row.notion)
+    expect(boardAfterFetch()).toEqual(row.board)
+    // No row is held twice in Notion
+    for (const title of new Set(fake.liveTitles())) expect(fake.count(title), title).toBe(1)
+  })
+})
