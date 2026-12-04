@@ -331,6 +331,69 @@ describe('the marker paths keep and send pending sub task writes (#1072)', () =>
     })
   })
 
+  describe('the way back of a move (#1074)', () => {
+    /** Phase 1 of a move to `target` and its open undo window, as `useTaskMove` does them; returns the Undo. */
+    function moveWithUndo(target: 'local' | 'todoist'): () => void {
+      const previous = useTasksStore().reassignSource('p1', target)
+      expect(previous).not.toBeNull()
+      useTasksStore().holdMove('p1')
+      return () => {
+        useTasksStore().releaseMove('p1')
+        useTasksStore().restoreMoveOrigin('p1', previous!)
+      }
+    }
+    const edit = () => useTaskSync().editSubtasks('p1', [row('s1', 'Kisten', 'sub-1'), row('s2', 'Klebeband'), row('s3', 'Folie', 'sub-3', true)])
+
+    beforeEach(() => {
+      useTasksStore().setTasks([parent({ status: TaskStatus.Open, subtasks: [row('s1', 'Kartons', 'sub-1'), row('s3', 'Folie', 'sub-3'), row('s4', 'Schnur', 'sub-4')] })])
+    })
+
+    it.each(['local', 'todoist'] as const)('a sub task edit inside the undo window of a move to %s reaches the origin after Undo', async (target) => {
+      const undo = moveWithUndo(target)
+      await edit()
+      undo()
+      expect(stored()).toMatchObject({ source: 'notion', externalId: 'page-p1' })
+      expect(stored().pendingSync?.subtasksHeld).toEqual([row('s1', 'Kartons', 'sub-1'), row('s3', 'Folie', 'sub-3'), row('s4', 'Schnur', 'sub-4')])
+
+      await retry()
+      expect(notion.updateSubItem).toHaveBeenCalledWith('sub-1', { title: 'Kisten' })
+      expect(notion.updateSubItem).toHaveBeenCalledWith('sub-3', { done: true })
+      expect(notion.archiveTask).toHaveBeenCalledWith('sub-4')
+      expect(notion.createSubItem).toHaveBeenCalledWith('page-p1', 'Klebeband')
+      expect(rowsOf()).toEqual([['Kisten', 'sub-1'], ['Klebeband', 'sub-new-1'], ['Folie', 'sub-3']])
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('a record the origin marker held before the move stays: what was unsent then and the window\'s edit both go', async () => {
+      notion.archiveTask.mockRejectedValueOnce(statusError(502))
+      await useTaskSync().editSubtasks('p1', [row('s1', 'Kartons', 'sub-1'), row('s3', 'Folie', 'sub-3')])
+      expect(stored().pendingSync?.subtasksHeld).toEqual([row('s1', 'Kartons', 'sub-1'), row('s3', 'Folie', 'sub-3'), row('s4', 'Schnur', 'sub-4')])
+      notion.archiveTask.mockClear()
+
+      const undo = moveWithUndo('local')
+      await useTaskSync().editSubtasks('p1', [row('s1', 'Kisten', 'sub-1'), row('s3', 'Folie', 'sub-3')])
+      undo()
+
+      await retry()
+      expect(notion.archiveTask).toHaveBeenCalledWith('sub-4')
+      expect(notion.updateSubItem).toHaveBeenCalledWith('sub-1', { title: 'Kisten' })
+      expect(rowsOf()).toEqual([['Kisten', 'sub-1'], ['Folie', 'sub-3']])
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('an Undo without a sub task edit sends no sub task write (regression)', async () => {
+      const undo = moveWithUndo('local')
+      await useTaskSync().editTask('p1', { title: 'Umzug planen' })
+      undo()
+
+      await retry()
+      expect(notion.updateTask).toHaveBeenCalled()
+      expect(notion.updateSubItem).not.toHaveBeenCalled()
+      expect(notion.createSubItem).not.toHaveBeenCalled()
+      expect(stored().pendingSync).toBeUndefined()
+    })
+  })
+
   describe('the restore of a deleted task (restoreTask)', () => {
     const entryOf = (task: Task): TrashEntry => ({ taskId: task.id, task, deletedAt: Date.now() - 1000, fromStatus: task.status, carryOver: null })
     /** A task deleted at Notion while its rename of `sub-1` and its new row had not gone out. */

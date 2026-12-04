@@ -89,6 +89,38 @@ describe('tasks store: moving a task between sources (#322)', () => {
       expect(store.task('a')?.pendingSync?.subtasksHeld).toBeUndefined()
     })
 
+    describe('the origin\'s checklist record for the way back (#1074)', () => {
+      const rows = [{ id: 's1', title: 'Kartons', done: false, externalId: 'td-1' }, { id: 's2', title: 'Klebeband', done: true }]
+
+      it('is the rows the origin holds (those with an id) when the origin had no record', () => {
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows })])
+        store.reassignSource('t', 'local')
+        expect(store.task('t')?.pendingMove?.fromSubtasksHeld).toEqual([rows[0]])
+      })
+
+      it('is the origin marker\'s record when it had one, as a copy', () => {
+        const held = [{ id: 's1', title: 'Kisten', done: false, externalId: 'td-1' }]
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows, pendingSync: { since: 1, attempts: 0, lastError: null, subtasksHeld: held } })])
+        store.reassignSource('t', 'local')
+        expect(store.task('t')?.pendingMove?.fromSubtasksHeld).toEqual(held)
+        expect(store.task('t')?.pendingMove?.fromSubtasksHeld).not.toBe(held)
+      })
+
+      it('is an empty record for an origin with sub tasks and no rows (a row added meanwhile is then created)', () => {
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p' })])
+        store.reassignSource('t', 'local')
+        expect(store.task('t')?.pendingMove?.fromSubtasksHeld).toEqual([])
+      })
+
+      it('is absent for a Local origin and an origin without sub tasks', () => {
+        store.setTasks([makeTask({ id: 'a', subtasks: rows }), makeTask({ id: 'n', source: 'notion', externalId: 'page-1' })])
+        store.reassignSource('a', 'todoist')
+        store.reassignSource('n', 'local')
+        expect(store.task('a')?.pendingMove).not.toHaveProperty('fromSubtasksHeld')
+        expect(store.task('n')?.pendingMove).not.toHaveProperty('fromSubtasksHeld')
+      })
+    })
+
     it('to Local carries a pendingMove from the integration and no marker', () => {
       store.setTasks([makeTask({ id: 'n', source: 'notion', externalId: 'page-1' })])
 
@@ -148,6 +180,67 @@ describe('tasks store: moving a task between sources (#322)', () => {
       store.restoreMoveOrigin('n')
 
       expect(store.task('n')?.pendingSync).toMatchObject({ attempts: 0 })
+    })
+
+    describe('a sub task edit since the move (#1074)', () => {
+      const rows = [{ id: 's1', title: 'Kartons', done: false, externalId: 'td-1' }]
+      const edited = [{ id: 's1', title: 'Kisten', done: false, externalId: 'td-1' }, { id: 's2', title: 'Klebeband', done: false }]
+
+      it('Undo: the marker of the way back takes the origin\'s record, not the target\'s', () => {
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows })])
+        const previous = store.reassignSource('t', 'local')!
+        store.holdMove('t')
+        store.holdSubtasks('t')
+        store.updateTask('t', { subtasks: edited })
+        store.releaseMove('t')
+
+        store.restoreMoveOrigin('t', previous)
+
+        expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual(rows)
+        expect(store.task('t')?.pendingMove).toBeUndefined()
+      })
+
+      it('a rejected create: the fresh marker takes the origin\'s record (the target\'s empty one goes)', () => {
+        setSourceSubtasks('notion', true)
+        try {
+          store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows })])
+          store.reassignSource('t', 'notion')
+          expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual([])
+          store.holdSubtasks('t')
+          store.updateTask('t', { subtasks: edited })
+
+          store.restoreMoveOrigin('t')
+        } finally {
+          setSourceSubtasks('notion', false)
+        }
+
+        expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual(rows)
+      })
+
+      it('a restored marker with a record of its own keeps it', () => {
+        const held = [{ id: 's1', title: 'Karton', done: true, externalId: 'td-1' }]
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows, pendingSync: { since: 1, attempts: 0, lastError: null, subtasksHeld: held } })])
+        const previous = store.reassignSource('t', 'local')!
+        store.holdMove('t')
+        store.updateTask('t', { subtasks: edited })
+
+        store.restoreMoveOrigin('t', previous)
+
+        expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual(held)
+      })
+
+      it('an Undo without a change leaves no marker; a move stored without the record comes back without one', () => {
+        store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows })])
+        const previous = store.reassignSource('t', 'local')!
+        store.restoreMoveOrigin('t', previous)
+        expect(store.task('t')?.pendingSync).toBeUndefined()
+
+        store.reassignSource('t', 'local')
+        delete store.task('t')!.pendingMove!.fromSubtasksHeld
+        store.restoreMoveOrigin('t')
+        expect(store.task('t')?.pendingSync).toBeDefined()
+        expect(store.task('t')?.pendingSync?.subtasksHeld).toBeUndefined()
+      })
     })
 
     // #781 review: the marker the way back makes records what the origin holds, never the local status

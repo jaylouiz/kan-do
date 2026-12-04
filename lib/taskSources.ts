@@ -204,7 +204,9 @@ function normalizeClears(raw: unknown): PendingClear[] | undefined {
 /**
  * A stored `pendingMove`, or `undefined` when it is not one. Every optional field is additive and a malformed value
  * reads as none: `fromSourceNotPlanned` (#357) survives the read, `fromCreateUncertain` (#538) only while the origin
- * page has no id, and `fromUpstreamDone` (#781, the origin's done state for the way back) reads as "not completed".
+ * page has no id, `fromUpstreamDone` (#781, the origin's done state for the way back) reads as "not completed", and
+ * `fromSubtasksHeld` (#1074, the origin's checklist for the way back) is read as a marker's `subtasksHeld` is (a list
+ * without a valid row reads as none: the way back then has no record, as a move stored before it).
  */
 function normalizePendingMove(raw: unknown): PendingMove | undefined {
   if (!isRecord(raw) || !isSourceId(raw.fromSource) || !isSourceId(raw.toSource)) return undefined
@@ -212,18 +214,22 @@ function normalizePendingMove(raw: unknown): PendingMove | undefined {
   const fromSourceNotPlanned = typeof raw.fromSourceNotPlanned === 'string' ? raw.fromSourceNotPlanned : undefined
   // #781: what the origin held the task as; a malformed value reads as none ("not completed" on the way back)
   const fromUpstreamDone = typeof raw.fromUpstreamDone === 'boolean' ? raw.fromUpstreamDone : undefined
+  const fromSubtasksHeld = Array.isArray(raw.fromSubtasksHeld)
+    ? (raw.fromSubtasksHeld.length === 0 ? raw.fromSubtasksHeld as [] : normalizeSubtasks(raw.fromSubtasksHeld))
+    : undefined
   // #538: the doubt of an origin create is kept only while the origin page has no id; a malformed value reads as none
   const held = fromExternalId === null ? normalizeCreateUncertain(raw.fromCreateUncertain) : undefined
   const doubt = held === undefined ? undefined : { since: held.since, ...(held.at === undefined ? {} : { at: held.at }), title: held.title }
   const exact = raw.fromExternalId === fromExternalId && raw.fromSourceNotPlanned === fromSourceNotPlanned
-    && raw.fromUpstreamDone === fromUpstreamDone
+    && raw.fromUpstreamDone === fromUpstreamDone && raw.fromSubtasksHeld === fromSubtasksHeld
     && (doubt === undefined || held === undefined ? raw.fromCreateUncertain === undefined : (held === raw.fromCreateUncertain && Object.keys(held).length === Object.keys(doubt).length))
     && Object.keys(raw).length === 3 + (fromSourceNotPlanned === undefined ? 0 : 1) + (doubt === undefined ? 0 : 1)
-      + (fromUpstreamDone === undefined ? 0 : 1)
+      + (fromUpstreamDone === undefined ? 0 : 1) + (fromSubtasksHeld === undefined ? 0 : 1)
   return exact ? (raw as unknown as PendingMove) : {
     fromSource: raw.fromSource, fromExternalId, toSource: raw.toSource,
     ...(fromSourceNotPlanned === undefined ? {} : { fromSourceNotPlanned }),
     ...(fromUpstreamDone === undefined ? {} : { fromUpstreamDone }),
+    ...(fromSubtasksHeld === undefined ? {} : { fromSubtasksHeld }),
     ...(doubt === undefined ? {} : { fromCreateUncertain: doubt }),
   }
 }

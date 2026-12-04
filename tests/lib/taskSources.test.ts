@@ -299,6 +299,27 @@ describe('pendingSync marker (#319)', () => {
     expect(normalizeTasks(old, 'todoist')).toBe(old)
   })
 
+  it('keeps the origin\'s checklist record of a move (#1074) without a write; an older move loads without it', () => {
+    const withRecord = { fromSource: 'todoist', fromExternalId: 't1', toSource: 'local', fromSubtasksHeld: [{ id: 's1', title: 'Kartons', done: false, externalId: 'sub-1' }] }
+    const empty = { fromSource: 'todoist', fromExternalId: 't2', toSource: 'local', fromSubtasksHeld: [] }
+    const tasks = [{ id: 'm', source: 'local', externalId: null, pendingMove: withRecord }, { id: 'n', source: 'local', externalId: null, pendingMove: empty }]
+    expect(normalizeTasks(tasks, 'local')).toBe(tasks)
+    const old = [{ id: 'o', source: 'local', externalId: null, pendingMove: { fromSource: 'todoist', fromExternalId: 't1', toSource: 'local' } }]
+    expect(normalizeTasks(old, 'local')).toBe(old)
+  })
+
+  it('reads a malformed origin checklist record as none and repairs a partly valid one (#1074)', () => {
+    const base = { fromSource: 'todoist', fromExternalId: 't1', toSource: 'local' }
+    const [bad, junk, partial] = normalizeTasks([
+      { id: 'a', source: 'local', externalId: null, pendingMove: { ...base, fromSubtasksHeld: 'yes' } },
+      { id: 'b', source: 'local', externalId: null, pendingMove: { ...base, fromSubtasksHeld: [{ title: 1 }] } },
+      { id: 'c', source: 'local', externalId: null, pendingMove: { ...base, fromSubtasksHeld: [{ id: 's1', title: 'Kartons', done: false, externalId: 'sub-1', extra: 1 }, 'x'] } },
+    ], 'local') as Array<{ pendingMove: Record<string, unknown> }>
+    expect(bad?.pendingMove).toEqual(base)
+    expect(junk?.pendingMove).toEqual(base)
+    expect(partial?.pendingMove).toEqual({ ...base, fromSubtasksHeld: [{ id: 's1', title: 'Kartons', done: false, externalId: 'sub-1' }] })
+  })
+
   it('reads a malformed origin doubt as none, and drops one once the origin page has an id', () => {
     const base = { fromSource: 'notion', toSource: 'todoist' }
     const bad = [
