@@ -25,7 +25,7 @@ defineOptions({ name: 'PrototypeSwitcher' })
 // Query key -> the question it answers and its variants. The first group must use `variant`: the switcher shows
 // when `?variant=` is in the URL (the round's Preview link), the other keys default to `o`.
 const GROUPS: Record<string, { title: string, labels: Record<string, string> }> = {
-  variant: { title: '#1055', labels: { o: 'Today', a: 'Grey tone', b: 'Plain text', c: 'Quiet until needed' } },
+  variant: { title: '#1055', labels: { a: 'Today', b: 'Grey tone', c: 'Plain text', d: 'Quiet until needed' } },
   // v<m>: { title: '#<m>', labels: { o: 'Today', a: '<variant a name>' } },
 }
 const GROUP_KEYS = Object.keys(GROUPS)
@@ -36,7 +36,7 @@ const active = ref(GROUP_KEYS[0])
 const shown = computed(() => typeof route.query.variant === 'string' && route.query.variant in GROUPS.variant.labels)
 function value(key: string) {
   const v = route.query[key]
-  return typeof v === 'string' && v in GROUPS[key].labels ? v : 'o'
+  return typeof v === 'string' && v in GROUPS[key].labels ? v : 'a'
 }
 function step(key: string, dir: 1 | -1) {
   active.value = key
