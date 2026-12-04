@@ -20,6 +20,6 @@ Rejected: a Swift helper binary bundled as a sidecar (a second binary to sign an
 
 ## Consequences
 
-- Swift joins the desktop build toolchain (Xcode's `swiftc`, which the Tauri build already requires through the Xcode command line tools). The binary links the Swift runtime from `/usr/lib/swift` (`libswift_Concurrency` needs macOS 12 or later).
-- A release built with an SDK older than macOS 26 ships without the feature, silently. Whether the release runner has the macOS 26 SDK is a release check (#948, hardening).
+- Swift joins the desktop build toolchain (Xcode's `swiftc`, which the Tauri build already requires through the Xcode command line tools). The binary links the Swift runtime from `/usr/lib/swift` (`libswift_Concurrency` needs macOS 12 or later): the Swift library targets macOS 12, and `bundle.macOS.minimumSystemVersion` says 12.0 so macOS 11 refuses the app instead of crashing at launch (#990 hardening).
+- A release built with an SDK older than macOS 26 ships without the feature, silently. The release job therefore selects the runner's newest Xcode 26 or later (`xcode-select`) and fails when none has FoundationModels (#990 hardening; the `macos-15` image defaults to Xcode 16.4).
 - `cargo test --lib apple_intelligence` covers the pure parts; `-- --ignored` calls the real model on a Mac with Apple Intelligence switched on.

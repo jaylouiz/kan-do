@@ -52,7 +52,7 @@ fn apple_intelligence() {
       "-module-name",
       "KandoAppleIntelligence",
       "-target",
-      &format!("{arch}-apple-macos13.0"),
+      &format!("{arch}-apple-macos12.0"),
       "-sdk",
       &sdk,
       // Weak link, not the autolinked strong one: the app must start where the framework does not exist.
