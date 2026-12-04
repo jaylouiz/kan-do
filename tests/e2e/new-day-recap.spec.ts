@@ -3,7 +3,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { settleAnimations } from './helpers/settle'
 import { appNav, goToPlace, openDayClose, openMore, openSettings } from './helpers/appNav'
 import { expectContrast } from './helpers/contrast'
-import { clippedBy, expectStageFits } from './helpers/recapStage'
+import { clippedBy, expectStageCentred, expectStageFits } from './helpers/recapStage'
 import {
   MIXED_SEED_TASKS, atDaysAgo, dayKeyDaysAgo, newDayBackTasks, newDayTasks, seedAfterMidnight, seedDayRecapStore, seedMixedBoard, seedNewDayBoard,
   type SeedTask,
@@ -182,7 +182,7 @@ test.describe('New-day recap (#385)', () => {
     await expect(summary(page)).toHaveText('Du hast gestern 4 von 6 Aufgaben erledigt.')
   })
 
-  test('deck headings are centred and a Wartet card keeps the regular style (#242)', async ({ page, context }) => {
+  test('deck headings are centred and a Wartet card is drawn regular (#242, #1011)', async ({ page, context }) => {
     await seedNewDayBoard(context)
     await page.goto('/tasks')
     await expect(recap(page)).toBeVisible()
@@ -195,13 +195,28 @@ test.describe('New-day recap (#385)', () => {
       const d = (await deck(page, kind).boundingBox())!
       expect(Math.abs(h.x + h.width / 2 - (d.x + d.width / 2))).toBeLessThan(2)
     }
-    // the Wartet card is the second undone card: the deck's second layer holds it
+    // the Wartet card is the second undone card; the deck draws every still-open card as a regular one (#1011): no waiting look, no Jetzt card
     await nextChevron(page, 'undone').click()
     await expect(counter(page, 'undone')).toHaveText('2 / 2')
     await settleAnimations(page)
-    const waiting = deck(page, 'undone').locator('.task-waiting')
-    await expect(waiting).toHaveCount(1)
-    expect(await waiting.evaluate(el => getComputedStyle(el).filter)).toBe('none')
+    await expect(deck(page, 'undone').locator('.task-waiting')).toHaveCount(0)
+  })
+
+  test('the still-open stack shows every card as a regular one, a Jetzt task too, and the board it skips to has the running card again (#1011)', async ({ page, context }) => {
+    await seedNewDayBoard(context, { tasks: newDayBackTasks() })
+    await page.goto('/tasks')
+    await expect(recap(page)).toBeVisible()
+    await settleAnimations(page)
+    // the Jetzt task leads the deck; none of the cards is a Jetzt or a waiting card, no focus overlay target, no timebox bar
+    await expect(counter(page, 'undone')).toHaveText('1 / 4')
+    await expect(deck(page, 'undone').locator('.task-progress, .task-waiting, [data-current]')).toHaveCount(0)
+    await expect(deck(page, 'undone').locator('[data-testid="task-progress-chip"].chip--now')).toHaveCount(0)
+    await expect(recap(page).locator('[data-current]')).toHaveCount(0)
+    // skip: the board shows each card by its own status again
+    await continueButton(page).click()
+    await expect(recap(page)).toBeHidden()
+    await expect(page.locator('#column-progress .task[data-current]')).toHaveCount(1)
+    await expect(page.locator('#column-waiting .task-waiting')).toHaveCount(1)
   })
 
   test('"Neuen Tag planen" archives the done tasks without a toast and the recap does not reopen', async ({ page, context }) => {
@@ -412,6 +427,17 @@ test.describe('New-day recap (#385)', () => {
     expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(stageBox.y + stageBox.height - 8)
   })
 
+  for (const viewport of [{ width: 1280, height: 800 }, { width: 1280, height: 1000 }]) {
+    test(`the headline and the sheet are centred vertically under the app bar at ${viewport.width}x${viewport.height} (#1044)`, async ({ page, context }) => {
+      await page.setViewportSize(viewport)
+      await seedNewDayBoard(context)
+      await page.goto('/tasks')
+      await expect(recap(page)).toBeVisible()
+      await settleAnimations(page)
+      await expectStageCentred(recap(page))
+    })
+  }
+
   test('a short window keeps the title and the buttons in view: the sheet shrinks and its scroller scrolls, the page and the stage do not (#707)', async ({ page, context }) => {
     await page.setViewportSize({ width: 1280, height: 480 })
     await seedNewDayBoard(context)
@@ -482,7 +508,7 @@ test.describe('New-day recap (#385)', () => {
   })
 
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
-    test(`one stage shell with the day close at ${viewport.width}px: the title at the same y, the sheet at the same x and width (#612, #707)`, async ({ page, context }) => {
+    test(`one stage shell with the day close at ${viewport.width}px: the sheet at the same x and width, each stage centred (#612, #707, #1044)`, async ({ page, context }) => {
       await page.setViewportSize(viewport)
       await seedNewDayBoard(context)
       await page.goto('/tasks')
@@ -491,9 +517,11 @@ test.describe('New-day recap (#385)', () => {
       const measure = async (stage: ReturnType<typeof recap>) => {
         const title = (await stage.locator('[data-slot="title"]').boundingBox())!
         const sheet = (await stage.locator('.recap-stage__sheet').boundingBox())!
-        return { titleY: Math.round(title.y), sheetX: Math.round(sheet.x), sheetW: Math.round(sheet.width) }
+        return { sheetX: Math.round(sheet.x), sheetW: Math.round(sheet.width), titleX: Math.round(title.x + title.width / 2) }
       }
       const fromRecap = await measure(recap(page))
+      // one shell, one rule: each stage centres its own block, so the titles' y differs with the sheets' heights (#1044); a phone's sheet fills the area
+      if (viewport.width >= 768) await expectStageCentred(recap(page))
       // the column is 44 rem at most (704 px), a phone's is the window less the stage's padding
       expect(fromRecap.sheetW).toBe(viewport.width >= 768 ? 704 : viewport.width - 32)
       await continueButton(page).click()
@@ -503,6 +531,7 @@ test.describe('New-day recap (#385)', () => {
       await expect(dayClose).toBeVisible()
       await settleAnimations(page)
       await expect.poll(async () => measure(dayClose)).toEqual(fromRecap)
+      if (viewport.width >= 768) await expectStageCentred(dayClose)
     })
   }
 
@@ -722,6 +751,17 @@ test.describe('New-day recap (#385)', () => {
       return { corner: at(8, innerHeight - 8) }
     })
     expect(top.corner).toBe('new-day-recap')
+  })
+
+  test('at 390px the centred headline and summary still hold AA on the photo (#1044, The Bright Ground Rule)', async ({ page, context }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await seedNewDayBoard(context)
+    await page.goto('/tasks')
+    await expect(recap(page)).toBeVisible()
+    await expect(page.getByTestId('recap-photo')).toHaveCSS('opacity', '1')
+    await settleAnimations(page)
+    await expectContrast(page, recap(page).getByRole('heading', { name: 'Tagesrückblick' }), 4.5)
+    await expectContrast(page, summary(page), 4.5)
   })
 
   test('the photo runs behind the app bar: no paper band, no veil, the brand and labels stay readable (#262)', async ({ page, context }) => {
@@ -979,7 +1019,8 @@ test.describe('A new day starts fresh on the user\'s click (#387)', () => {
     await expect(appNav(page).locator('.app-nav-place')).toHaveText(['Alle', 'Heute', 'Statistik'])
     await expect(page.getByTestId('app-nav-continue')).toHaveCount(0)
     // one block (#741), named by the day the tasks are from (the board was last planned two days ago), with its count
-    await expect(page.getByRole('heading', { level: 3, name: BLOCK_TITLE })).toHaveText(/4 Aufgaben$/)
+    await expect(page.getByRole('heading', { level: 3, name: BLOCK_TITLE })).toHaveText(BLOCK_TITLE)
+    await expect.poll(() => groupIds(page, 'panel')).toHaveLength(4)
     await expect(page.getByRole('group', { name: BLOCK_TITLE })).toBeVisible()
     // the list below it is labelled only while the block stands above it
     await expect(page.getByRole('heading', { level: 3, name: 'Weitere Aufgaben' })).toBeVisible()
@@ -1053,9 +1094,12 @@ test.describe('A new day starts fresh on the user\'s click (#387)', () => {
     await planButton(page).click()
     await settled(page)
     await expect(page.getByRole('heading', { level: 3, name: BLOCK_TITLE })).toBeVisible()
-    await expect(page.getByTestId('nps-group-count')).toHaveText('4')
+    // No count beside the title (#1009): the cards are in view, the label row holds the title and the button only
+    await expect(page.getByTestId('nps-group-count')).toHaveCount(0)
+    await expect(block(page)).not.toContainText(/\d+ (Aufgabe|Aufgaben|task|tasks)/)
+    await expect.poll(() => groupIds(page, 'panel')).toHaveLength(4)
     await side(page).locator('[data-not-planned-id="nd-open-2"]').getByTestId('not-planned-pick').click()
-    await expect(page.getByTestId('nps-group-count')).toHaveText('3')
+    await expect.poll(() => groupIds(page, 'panel')).toHaveLength(3)
     for (const id of ['nd-now-1', 'nd-open-1', 'nd-waiting-1']) await side(page).locator(`[data-not-planned-id="${id}"]`).getByTestId('not-planned-pick').click()
     await expect(block(page)).toHaveCount(0)
     await expect(page.getByRole('heading', { level: 3 })).toHaveCount(0)
@@ -1456,7 +1500,6 @@ test.describe('A new day starts fresh on the user\'s click (#387)', () => {
     await page.getByTestId('focus-trigger').click()
     await page.getByTestId('focus-chip').filter({ hasText: 'Garten' }).click()
     await expect(block(page)).toBeVisible()
-    await expect(page.getByTestId('nps-group-count')).toHaveText('1')
     await expect.poll(() => groupIds(page, 'panel')).toEqual(['nd-waiting-1'])
   })
 

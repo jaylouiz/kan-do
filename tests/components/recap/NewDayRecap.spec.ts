@@ -35,7 +35,7 @@ function setDesktop(matches: boolean) {
 }
 
 const stubs = {
-  TaskCard: { props: ['task'], template: '<div class="task-card">{{ task.title }}</div>' },
+  TaskCard: { props: ['task'], template: '<div class="task-card" :data-status="task.status">{{ task.title }}</div>' },
   UTabs: {
     inheritAttrs: false,
     props: ['modelValue', 'items', 'content', 'variant', 'ui'],
@@ -119,6 +119,17 @@ describe('NewDayRecap', () => {
     expect(q('[data-testid="recap-controls"] .recap-stage__actions')).toBeTruthy()
     expect(q('[data-testid="recap-continue"]').getAttribute('data-variant')).toBe('soft')
     expect(q('[data-testid="recap-plan"]').hasAttribute('data-trailing-icon')).toBe(false)
+  })
+
+  it('draws the still-open cards as regular Offen cards, whatever their status was, and leaves the stored tasks alone (#1011)', async () => {
+    await open([doneAt(1, 'a'), task('j', TaskStatus.Progress), task('w', TaskStatus.Waiting), task('o', TaskStatus.Open)])
+    const undone = [...document.querySelectorAll('[data-testid="recap-deck-undone"] .task-card')]
+    expect(undone.map(el => el.textContent)).toEqual(['j', 'o', 'w'])
+    expect(undone.map(el => el.getAttribute('data-status'))).toEqual(Array(3).fill(String(TaskStatus.Open)))
+    // the done deck is untouched, and the store (what the board reads) keeps every status
+    expect(document.querySelector('[data-testid="recap-deck-done"] .task-card')!.getAttribute('data-status')).toBe(String(TaskStatus.Done))
+    const stored = new Map(useTasksStore().tasks.map(item => [item.id, item.status]))
+    expect([stored.get('j'), stored.get('w'), stored.get('o')]).toEqual([TaskStatus.Progress, TaskStatus.Waiting, TaskStatus.Open])
   })
 
   it('withholds the halo of the focused button until the first key or press (#612)', async () => {
