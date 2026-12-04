@@ -249,6 +249,25 @@ test.describe('the checklist in the task sheet', () => {
     expect(await storedRows(page, 'seed-open-1')).toEqual(ROWS.map((row) => [row.title, true]))
   })
 
+  test('leaving the add field keeps what was typed as a row and closes the field; an empty field adds nothing (#948 D6)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    await list.getByRole('button', { name: 'Teilaufgabe hinzufügen' }).click()
+    const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await add.fill('Quellen prüfen')
+    // Leaving the field (Tab to the next control) is not a discard: the draft becomes a row
+    await add.press('Tab')
+    await expect(add).toHaveCount(0)
+    await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben', 'Quellen prüfen'])
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.at(-1))).toEqual(['Quellen prüfen', false])
+
+    await list.getByRole('button', { name: 'Teilaufgabe hinzufügen' }).click()
+    await expect(add).toBeFocused()
+    await add.press('Tab')
+    await expect(add).toHaveCount(0)
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.length)).toBe(4)
+  })
+
   test('a reload keeps the list as it was left', async ({ context, page }) => {
     await seedLocalBoard(context, withRows(), {}, undefined, { once: true })
     const list = await openChecklist(page)
@@ -522,6 +541,44 @@ test.describe('Notion sub-items as sub tasks (#949)', () => {
     await page.goto('/tasks/sub-parent-1')
     await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
     await expect(page.getByTestId('subtask-rows').getByRole('listitem')).toHaveCount(3)
+  })
+
+  test('settings, Eigenschaften: "Speichern" follows any changed field (#1021); saving "Teilaufgaben" converts as the yes', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toBeVisible()
+    await page.goto('/settings/notion')
+    await page.getByRole('tab', { name: 'Eigenschaften', exact: true }).click()
+    const save = page.getByRole('button', { name: 'Speichern' })
+    await expect(save).toBeDisabled()
+
+    // Any mapped field, not only "Teilaufgaben": a change enables it, setting it back disables it again
+    const timeBox = page.getByRole('combobox', { name: 'Timebox', exact: true })
+    await timeBox.click()
+    await page.getByRole('option', { name: 'Aufwand' }).click()
+    await expect(save).toBeEnabled()
+    await timeBox.click()
+    await page.getByRole('option', { name: 'Timebox' }).click()
+    await expect(save).toBeDisabled()
+    // Disabled, it is out of the tab order (a native disabled button); enabled, the keyboard presses it (below)
+    await expect(save).toHaveAttribute('disabled', '')
+
+    const subtasks = page.getByRole('combobox', { name: 'Teilaufgaben' })
+    await subtasks.click()
+    await page.getByRole('option', { name: 'Sub-item' }).click()
+    await expect(page.getByTestId('notion-mapping-subtasks-consequence').getByRole('listitem')).toHaveCount(3)
+    await expect(save).toBeEnabled()
+    await save.focus()
+    await page.keyboard.press('Enter')
+    await expect(save).toBeDisabled()
+
+    await page.reload()
+    await page.getByRole('tab', { name: 'Eigenschaften', exact: true }).click()
+    await expect(page.getByRole('combobox', { name: 'Teilaufgaben' })).toHaveText(/Sub-item/)
+    await expect(page.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-child-1')).toHaveCount(0)
+    await expect(card(page, 'sub-parent-1').getByTestId('task-next-step')).toBeVisible()
   })
 
   test('no: the cards stay, the line, the dot and the tab go, and the question does not come back', async ({ page, context }) => {

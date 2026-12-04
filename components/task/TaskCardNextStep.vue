@@ -13,6 +13,7 @@
 - A press on the button is never a drag, never opens the sheet and never reaches the card's keys: pointer, click and key events stop at it (as the card's menu button and the plan arrows do)
 - `static` (the drag preview, a trash entry, a draft): the same line with a plain ring instead of the button, nothing to press
 - The count is read as "2 von 5 Teilaufgaben erledigt"; the numerals themselves are hidden from assistive tech
+- A tick is announced in a polite live region ("„{title}“ abgehakt", #990 hardening, the design review's P2 of #1017): the swap itself moves no focus a screen reader would follow
 -->
 <template>
   <div class="task-next-step -ms-1 mt-0.5 flex items-center gap-1.5 text-sm text-toned" data-testid="task-next-step">
@@ -60,6 +61,7 @@
         </div>
       </Transition>
     </div>
+    <span class="sr-only" role="status" aria-live="polite" data-testid="task-next-step-live">{{ announcement }}</span>
     <span class="shrink-0 text-muted tabular-nums" data-testid="task-next-step-count">
       <span aria-hidden="true">{{ t('task.subtasks.count', { done, total }) }}</span>
       <span class="sr-only">{{ t('task.subtasks.countAria', { done, total }) }}</span>
@@ -102,6 +104,8 @@ const { t } = useI18n()
 /** The step just ticked, shown checked until the hold ends */
 const acknowledged = ref<Step | null>(null)
 const shown = computed(() => acknowledged.value ?? props.next)
+/** What the live region last said: the step just ticked */
+const announcement = ref('')
 const lineKey = computed(() => shown.value?.id ?? 'all-done')
 
 let holdTimer: ReturnType<typeof setTimeout> | undefined
@@ -112,6 +116,7 @@ function onTick() {
   const step = props.next
   if (acknowledged.value || !step) return
   acknowledged.value = { ...step }
+  announcement.value = t('task.subtasks.ticked', { title: step.title })
   emit('tick', step.id)
   holdTimer = setTimeout(endHold, ACK_HOLD_MS)
 }

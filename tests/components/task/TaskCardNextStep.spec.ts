@@ -34,6 +34,15 @@ describe('TaskCardNextStep', () => {
     expect(wrapper.get('[data-testid="task-next-step-title"]').classes()).not.toContain('line-through')
   })
 
+  it('announces the tick in a polite live region, which is empty before (#990 hardening)', async () => {
+    const wrapper = render({ next: { id: 's1', title: 'Eins' }, done: 0, total: 2 })
+    const live = () => wrapper.get('[data-testid="task-next-step-live"]')
+    expect(live().attributes('aria-live')).toBe('polite')
+    expect(live().text()).toBe('')
+    await wrapper.get('[data-testid="task-next-step-tick"]').trigger('click')
+    expect(live().text()).toBe('„Eins“ abgehakt')
+  })
+
   it('the last tick leaves the all-done line with the count and nothing to press', async () => {
     const wrapper = render({ next: { id: 's1', title: 'Eins' }, done: 1, total: 2 })
     await wrapper.get('[data-testid="task-next-step-tick"]').trigger('click')

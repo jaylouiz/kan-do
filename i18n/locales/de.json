@@ -528,6 +528,7 @@
       "allDone": "Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?",
       "allDoneCard": "Alle Teilaufgaben erledigt",
       "tick": "„{title}“ abhaken",
+      "ticked": "„{title}“ abgehakt",
       "move": "„{title}“ verschieben",
       "moved": "„{title}“ steht jetzt an Position {position} von {total}."
     }

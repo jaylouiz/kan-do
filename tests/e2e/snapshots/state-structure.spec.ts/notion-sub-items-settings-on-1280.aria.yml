@@ -1,0 +1,11 @@
+- text: Teilaufgaben
+- combobox "Teilaufgaben": Sub-item
+- paragraph: Nach dem Speichern
+- paragraph: Unterelemente stehen als Teilaufgaben bei ihrer Aufgabe.
+- paragraph: "Diese 3 Karten verlassen dann das Board:"
+- list:
+  - listitem: Folien gliedern (Offen)
+  - listitem: Probelauf (Offen)
+  - listitem: Zahlen prüfen (Erledigt)
+- paragraph: Die Seiten in Notion bleiben, wie sie sind.
+- text: Unterelemente einer Aufgabe stehen in Kan-do in ihrer Liste „Teilaufgaben“ statt als eigene Karten.

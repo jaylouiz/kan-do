@@ -528,6 +528,7 @@
       "allDone": "All subtasks are done. Is the task done too?",
       "allDoneCard": "All subtasks done",
       "tick": "Check off “{title}”",
+      "ticked": "Checked off “{title}”",
       "move": "Move “{title}”",
       "moved": "“{title}” is now at position {position} of {total}."
     }

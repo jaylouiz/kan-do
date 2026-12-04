@@ -1,0 +1,6 @@
+- region "Seit 6 Tagen eingeplant. Ist sie wirklich wichtig?":
+  - status
+  - paragraph: Seit 6 Tagen eingeplant. Ist sie wirklich wichtig?
+  - button "Ja, behalten"
+  - button "Unterteilen"
+  - button "Nein, löschen"
