@@ -258,6 +258,68 @@ function dropStaleDeleteMarkers<T>(pending: Record<string, T>): Record<string, T
   return changed ? next : pending;
 }
 
+/**
+ * The page a write went out under (#1083): the task's `source` and `externalId` when the push sent it, null for the create
+ * of the task's own page. A write that resolves after the task left that page goes to the page's owner (`routeLateWrite`).
+ */
+export interface WrittenUnder {
+  source: SourceId;
+  page: string | null;
+}
+
+/** A row create's request id and doubt leave a marker: the create resolved (#952, #1058). */
+const withoutRowCreate = (marker: PendingSync, rowId: string): PendingSync => {
+  const { [rowId]: _request, ...requests } = marker.subtaskRequests ?? {};
+  const { [rowId]: _doubt, ...doubts } = marker.subtaskCreatesUncertain ?? {};
+  const { subtaskRequests: _requests, subtaskCreatesUncertain: _doubts, ...bare } = marker;
+  return {
+    ...bare,
+    ...(Object.keys(requests).length > 0 ? { subtaskRequests: requests } : {}),
+    ...(Object.keys(doubts).length > 0 ? { subtaskCreatesUncertain: doubts } : {}),
+  };
+};
+
+/**
+ * A task (a pending delete's snapshot) after a sub task write went through, the way `noteSubtaskWrite` notes it on a
+ * task on the board: a created row takes its page and its create leaves the marker, the record takes the write. A new object.
+ */
+const withSubtaskWrite = (task: Task, write: SubtaskWrite, result: { externalId?: string; gone?: string }): Task => {
+  let { subtasks, pendingSync } = task;
+  if (write.kind === 'add' && result.externalId !== undefined) {
+    subtasks = subtasks?.map((row) => (row.id === write.row.id ? { ...row, externalId: result.externalId } : row));
+    if (pendingSync) pendingSync = withoutRowCreate(pendingSync, write.row.id);
+  }
+  if (pendingSync?.subtasksHeld !== undefined) {
+    pendingSync = {
+      ...pendingSync,
+      subtasksHeld: result.gone !== undefined ? pendingSync.subtasksHeld.filter((row) => row.externalId !== result.gone) : applySubtaskWrite(pendingSync.subtasksHeld, write, result.externalId),
+    };
+  }
+  return { ...task, ...(subtasks !== undefined ? { subtasks } : {}), ...(pendingSync !== undefined ? { pendingSync } : {}) };
+};
+
+/**
+ * A move after a sub task write of its origin went through once the task had left (#1083): the record of what the origin
+ * holds (`fromSubtasksHeld`) takes it, so the origin removal trashes a page the write made and an undo sends no create
+ * twice; a resolved create leaves `fromSubtaskRequests` and `fromSubtaskCreatesUncertain`. A new object.
+ */
+const withMoveSubtaskWrite = (move: PendingMove, write: SubtaskWrite, result: { externalId?: string; gone?: string }): PendingMove => {
+  let next: PendingMove = { ...move };
+  if (write.kind === 'add' && result.externalId !== undefined) {
+    const { [write.row.id]: _request, ...requests } = move.fromSubtaskRequests ?? {};
+    const { [write.row.id]: _doubt, ...doubts } = move.fromSubtaskCreatesUncertain ?? {};
+    const { fromSubtaskRequests: _requests, fromSubtaskCreatesUncertain: _doubts, ...bare } = next;
+    next = {
+      ...bare,
+      ...(Object.keys(requests).length > 0 ? { fromSubtaskRequests: requests } : {}),
+      ...(Object.keys(doubts).length > 0 ? { fromSubtaskCreatesUncertain: doubts } : {}),
+    };
+  }
+  const held = move.fromSubtasksHeld ?? [];
+  next.fromSubtasksHeld = result.gone !== undefined ? held.filter((row) => row.externalId !== result.gone) : applySubtaskWrite(held, write, result.externalId);
+  return next;
+};
+
 export const useTasksStore = defineStore("tasks", () => {
   // State
   const tasks = ref<Array<Task>>([]);
@@ -594,12 +656,56 @@ export const useTasksStore = defineStore("tasks", () => {
    * last one's, as `markCreateUncertain` does for a task. The next create of the row looks the item up first. Nothing
    * happens for a task without a marker or an unknown task.
    */
-  function markSubtaskCreateUncertain(taskId: string, rowId: string, attemptedAt: number, title: string): void {
+  function markSubtaskCreateUncertain(taskId: string, rowId: string, attemptedAt: number, title: string, under?: WrittenUnder): void {
+    const doubtOf = (held: CreateUncertain | undefined): CreateUncertain =>
+      ({ since: Math.min(attemptedAt, held?.since ?? attemptedAt), at: Math.max(attemptedAt, held?.at ?? held?.since ?? attemptedAt), title });
+    // The task left the page while the create was on its way (#1083): the doubt goes where that page's removal reads it
+    if (under && routeLateWrite(taskId, under, {
+      move: (move) => ({ ...move, fromSubtaskCreatesUncertain: { ...move.fromSubtaskCreatesUncertain, [rowId]: doubtOf(move.fromSubtaskCreatesUncertain?.[rowId]) } }),
+      task: (task) => (task.pendingSync
+        ? { ...task, pendingSync: { ...task.pendingSync, subtaskCreatesUncertain: { ...task.pendingSync.subtaskCreatesUncertain, [rowId]: doubtOf(task.pendingSync.subtaskCreatesUncertain?.[rowId]) } } }
+        : task),
+    })) return;
     const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
     if (!marker) return;
-    const held = marker.subtaskCreatesUncertain?.[rowId];
-    const doubt = { since: Math.min(attemptedAt, held?.since ?? attemptedAt), at: Math.max(attemptedAt, held?.at ?? held?.since ?? attemptedAt), title };
-    marker.subtaskCreatesUncertain = { ...marker.subtaskCreatesUncertain, [rowId]: doubt };
+    marker.subtaskCreatesUncertain = { ...marker.subtaskCreatesUncertain, [rowId]: doubtOf(marker.subtaskCreatesUncertain?.[rowId]) };
+  }
+
+  /**
+   * Where the outcome of a write that went out for a task lands when the task left the page it was made under while the
+   * write was on its way (#1083): the move (`pendingMove`, its `from*` record: the origin removal reads it, an undo puts
+   * it back) or the pending delete (its snapshot, as the task would have taken it: the delete removes what it holds, an
+   * undo or a restore brings it back), of the task or of its pending delete. `under.page` is the page of the task the write
+   * was made under, null for the create of the task's own page. False when the task is still on that page (the caller
+   * notes it as usual) or nothing owns the page any more. `blocks`: a page the write made; a fetch makes no card of it
+   * while a pending delete holds it (it joins `deletedTaskIds`, which every path that takes the task back clears through
+   * `subtaskPagesOf`).
+   */
+  function routeLateWrite(
+    taskId: string,
+    under: WrittenUnder,
+    apply: { move?: (move: PendingMove) => PendingMove; task?: (task: Task) => Task; blocks?: string },
+  ): boolean {
+    const onPage = (task: Pick<Task, 'source' | 'externalId'>): boolean => task.source === under.source && task.externalId === under.page;
+    const fromPage = (move: PendingMove | undefined): move is PendingMove => move !== undefined && move.fromSource === under.source && move.fromExternalId === under.page;
+    const live = tasks.value.find((el) => el.id === taskId);
+    if (live) {
+      if (onPage(live)) return false;
+      if (!fromPage(live.pendingMove) || !apply.move) return false;
+      live.pendingMove = apply.move(live.pendingMove);
+      return true;
+    }
+    const pending = mapHelpers.get(pendingDeletes.value, taskId);
+    if (!pending) return false;
+    let task: Task;
+    if (onPage(pending.task) && apply.task) task = apply.task(pending.task);
+    else if (fromPage(pending.task.pendingMove) && apply.move) task = { ...pending.task, pendingMove: apply.move(pending.task.pendingMove) };
+    else return false;
+    mapHelpers.set(pendingDeletes.value, taskId, { ...pending, task });
+    // The trash entry of a delete whose window closed restores this snapshot
+    useTrashStore().replaceTask(taskId, task);
+    if (apply.blocks !== undefined && !deletedTaskIds.value.includes(apply.blocks)) deletedTaskIds.value.push(apply.blocks);
+    return true;
   }
 
   /** The create of sub task row `rowId` resolved (#1058): its doubt goes. Nothing happens for a row without one. */
@@ -646,9 +752,16 @@ export const useTasksStore = defineStore("tasks", () => {
    * removes it. `gone`: the source no longer holds the row a write was for (404), so it leaves the record and the next
    * push creates it again when the list still has it. A create that resolved drops its request id
    * (`pendingSync.subtaskRequests`, #952) and its doubt (`subtaskCreatesUncertain`, #1058): the next create of that row is
-   * a new attempt. Not a change of the task: the revision stays.
+   * a new attempt. Not a change of the task: the revision stays. `under`: the page the write went out under; a task that
+   * left it meanwhile (moved, deleted) does not take the write, its owner does (`routeLateWrite`, #1083).
    */
-  function noteSubtaskWrite(taskId: string, write: SubtaskWrite, result: { externalId?: string; gone?: string } = {}): void {
+  function noteSubtaskWrite(taskId: string, write: SubtaskWrite, result: { externalId?: string; gone?: string } = {}, under?: WrittenUnder): void {
+    // The task left the page the write was made under while it was on its way (#1083): its owner now takes it
+    if (under && routeLateWrite(taskId, under, {
+      move: (move) => withMoveSubtaskWrite(move, write, result),
+      task: (task) => withSubtaskWrite(task, write, result),
+      blocks: write.kind === 'add' ? result.externalId : undefined,
+    })) return;
     const target = tasks.value.find((el) => el.id === taskId);
     if (!target) return;
     if (write.kind === 'add' && result.externalId !== undefined) {
@@ -760,7 +873,15 @@ export const useTasksStore = defineStore("tasks", () => {
    * title (the last one sent), so the next create looks for the page first and waits for a late one. A task that
    * already has an `externalId` has none.
    */
-  function markCreateUncertain(taskId: string, attemptedAt: number, title: string): void {
+  function markCreateUncertain(taskId: string, attemptedAt: number, title: string, source?: SourceId): void {
+    const doubtOf = (held: CreateUncertain | undefined): CreateUncertain =>
+      ({ since: Math.min(attemptedAt, held?.since ?? attemptedAt), at: Math.max(attemptedAt, held?.at ?? held?.since ?? attemptedAt), title });
+    // The task moved away or was deleted while its create was on its way (#1083): the doubt goes where that page's
+    // removal looks for it (`fromCreateUncertain`, the pending delete's marker), as if it had been there at the move
+    if (source !== undefined && routeLateWrite(taskId, { source, page: null }, {
+      move: (move) => ({ ...move, fromCreateUncertain: doubtOf(move.fromCreateUncertain) }),
+      task: (task) => (task.pendingSync ? { ...task, pendingSync: { ...task.pendingSync, createUncertain: doubtOf(task.pendingSync.createUncertain) } } : task),
+    })) return;
     const target = tasks.value.find((el) => el.id === taskId);
     if (!target?.pendingSync || target.externalId !== null) return;
     const held = target.pendingSync.createUncertain;
@@ -956,9 +1077,27 @@ export const useTasksStore = defineStore("tasks", () => {
    * The source created a task that was made while it was unreachable: the task keeps its `id` and takes the
    * `externalId` the source gave it, then counts as pushed (unless it changed again meanwhile). `keepMarker`: the push
    * has more to send after the create (the checklist, #1072) and clears the marker itself once that went through.
+   * `source`: the source the create went to; a task that moved away or was deleted meanwhile does not take the page,
+   * its move or its pending delete does (`routeLateWrite`, #1083), and its removal trashes it.
    * @returns the ids of the cards a fetch made of that page meanwhile and that were dropped (#555)
    */
-  function completeCreate(taskId: string, created: Pick<Task, 'externalId'>, revision?: number, options: { keepMarker?: boolean } = {}): string[] {
+  function completeCreate(taskId: string, created: Pick<Task, 'externalId'>, revision?: number, options: { keepMarker?: boolean; source?: SourceId } = {}): string[] {
+    // The task moved away or was deleted while its create was on its way (#1083): the page is the move's origin page or
+    // the pending delete's page now, and its removal trashes it (a fetch makes no card of it meanwhile)
+    const page = created.externalId;
+    if (options.source !== undefined && page && routeLateWrite(taskId, { source: options.source, page: null }, {
+      move: ({ fromCreateUncertain: _doubt, ...move }) => ({ ...move, fromExternalId: page }),
+      task: (task) => {
+        if (!task.pendingSync?.createUncertain) return { ...task, externalId: page };
+        const { createUncertain: _doubt, ...marker } = task.pendingSync;
+        return { ...task, externalId: page, pendingSync: marker };
+      },
+      blocks: page,
+    })) {
+      // A fetch that landed while the create was in flight made a card of the page (#555): it goes now, or it would hold
+      // the page and the removal would skip it (`removalVerdict`)
+      return dropLandedDuplicates(options.source, page, taskId);
+    }
     const target = tasks.value.find((el) => el.id === taskId);
     let dropped: string[] = [];
     if (target && target.source !== 'local') {
@@ -1051,9 +1190,10 @@ export const useTasksStore = defineStore("tasks", () => {
    * is called upstream, so there is nothing to revert there. A task changed inside the undo window (`heldChanged`)
    * comes back to an integration origin with a marker, so the next flush sends it what it missed. A marker without a
    * record of the checklist takes what the origin held at the move (`fromSubtasksHeld`, #1074), so a sub task edit made
-   * meanwhile (noted on the target's marker, which goes) is sent too; a restored marker's own record stays. With the record
-   * come the request ids and doubts of the origin's row creates that had not resolved (`fromSubtaskRequests`,
-   * `fromSubtaskCreatesUncertain`), so such a row is not created a second time.
+   * meanwhile (noted on the target's marker, which goes) is sent too; a restored marker takes it as well, since the move's
+   * record also took the origin writes that answered after the move (#1083), and a row whose create answered then takes
+   * its page. With the record come the request ids and doubts of the origin's row creates that had not resolved
+   * (`fromSubtaskRequests`, `fromSubtaskCreatesUncertain`), so such a row is not created a second time.
    */
   function restoreMoveOrigin(taskId: string, previous?: { pendingSync: PendingSync | undefined }): void {
     const moved = tasks.value.find((el) => el.id === taskId);
@@ -1075,12 +1215,26 @@ export const useTasksStore = defineStore("tasks", () => {
     // The origin holds the task as it did when it moved, not as the local status says now (#781): a tick inside the
     // undo window or before a rejected create is then written once; a move stored without it reads as "not completed"
     if (!previous || changedInWindow) markPendingSync(taskId, move.fromUpstreamDone ?? false);
-    if (moved.pendingSync && moved.pendingSync.subtasksHeld === undefined && move.fromSubtasksHeld !== undefined) {
-      moved.pendingSync.subtasksHeld = move.fromSubtasksHeld.map(copySubtask);
-      if (move.fromSubtaskRequests && !moved.pendingSync.subtaskRequests) moved.pendingSync.subtaskRequests = { ...move.fromSubtaskRequests };
-      if (move.fromSubtaskCreatesUncertain && !moved.pendingSync.subtaskCreatesUncertain) {
-        moved.pendingSync.subtaskCreatesUncertain = Object.fromEntries(Object.entries(move.fromSubtaskCreatesUncertain).map(([rowId, doubt]) => [rowId, { ...doubt }]));
+    if (move.fromSubtasksHeld !== undefined) {
+      // A row whose origin create answered after the move (#1083, `withMoveSubtaskWrite`) takes the page it made, so
+      // the next push creates nothing a second time
+      const pageOfRow = new Map(move.fromSubtasksHeld.map((row) => [row.id, row.externalId]));
+      for (const row of moved.subtasks ?? []) {
+        const page = pageOfRow.get(row.id);
+        if (row.externalId === undefined && page !== undefined) row.externalId = page;
       }
+      // A doubt that came up after the move needs a marker to be looked up by the next push
+      if (!moved.pendingSync && Object.keys(move.fromSubtaskCreatesUncertain ?? {}).length > 0) markPendingSync(taskId, move.fromUpstreamDone ?? false);
+    }
+    if (moved.pendingSync && move.fromSubtasksHeld !== undefined) {
+      // The move's record is the newer one: it took the writes of the origin that answered after the move (#1083), the
+      // restored marker was set aside at the move. Equal to it otherwise, and it fills a marker without a record (#1074)
+      moved.pendingSync.subtasksHeld = move.fromSubtasksHeld.map(copySubtask);
+      if (move.fromSubtaskRequests) moved.pendingSync.subtaskRequests = { ...move.fromSubtaskRequests };
+      else delete moved.pendingSync.subtaskRequests;
+      if (move.fromSubtaskCreatesUncertain) {
+        moved.pendingSync.subtaskCreatesUncertain = Object.fromEntries(Object.entries(move.fromSubtaskCreatesUncertain).map(([rowId, doubt]) => [rowId, { ...doubt }]));
+      } else delete moved.pendingSync.subtaskCreatesUncertain;
     }
     // A clear made inside the window goes to the origin (#780); a clear the restored marker held for a field set
     // again inside the window is not written any more
