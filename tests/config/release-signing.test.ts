@@ -220,6 +220,7 @@ describe('release workflow', () => {
     expect(select.run).toContain('FoundationModels.framework')
     expect(select.run).toContain('exit 1')
     expect(select.run).toContain('xcode-select --switch')
+    expect(select.run).toMatch(/grep -viE '[^']*beta/)
     expect(workflow).not.toContain('KANDO_NO_APPLE_INTELLIGENCE')
   })
 

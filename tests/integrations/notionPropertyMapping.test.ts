@@ -22,6 +22,12 @@ describe('propertyMappingDiffers', () => {
     expect(propertyMappingDiffers({ ...saved, unplanned: { mode: 'boolean', propertyName: 'U' } }, saved)).toBe(true)
     expect(propertyMappingDiffers({ ...saved, subtasks: 'Sub-item' }, saved)).toBe(true)
   })
+  it('tells an open sub tasks choice from "Kein Feld": choosing no from open is a change (#990 review)', () => {
+    const open = { ...saved }
+    delete (open as Partial<NotionPropertyMapping>).subtasks
+    expect(propertyMappingDiffers({ ...open, subtasks: null }, open)).toBe(true)
+    expect(propertyMappingDiffers({ ...saved, subtasks: null }, { ...saved, subtasks: null })).toBe(false)
+  })
   it('ignores the additional properties', () => {
     expect(propertyMappingDiffers({ ...saved, customProperties: [{ name: 'x' } as never] }, saved)).toBe(false)
   })

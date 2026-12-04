@@ -19,8 +19,9 @@ vi.mock('~/store/taskStatistics', () => ({
 const stopTaskTimer = vi.fn<(taskId: string) => boolean>()
 vi.mock('~/composables/useTaskTimerDriver', () => ({ stopTaskTimer: (id: string) => stopTaskTimer(id) }))
 const syncTaskToIntegration = vi.fn<(task: Task) => Promise<unknown>>()
-const otherWrites = { editTask: vi.fn(), editSubtasks: vi.fn(), createTask: vi.fn(), deleteTask: vi.fn() }
-vi.mock('~/composables/useTaskSync', () => ({ useTaskSync: () => ({ syncTaskToIntegration, ...otherWrites }) }))
+const createTask = vi.fn<(draft: Partial<Task>, source: string) => Promise<unknown>>()
+const otherWrites = { editTask: vi.fn(), editSubtasks: vi.fn(), deleteTask: vi.fn() }
+vi.mock('~/composables/useTaskSync', () => ({ useTaskSync: () => ({ syncTaskToIntegration, createTask, ...otherWrites }) }))
 
 /* eslint-disable import/first -- order-sensitive: mocks must be registered before the SUT is imported */
 import { useNotionSubItems } from '~/composables/useNotionSubItems'
@@ -93,7 +94,7 @@ describe('useNotionSubItems (#949)', () => {
     expect(stopTaskTimer).toHaveBeenCalledWith('c1')
     expect(syncTaskToIntegration).toHaveBeenCalledTimes(1)
     expect(syncTaskToIntegration.mock.calls[0]![0].id).toBe('c1')
-    for (const write of Object.values(otherWrites)) expect(write).not.toHaveBeenCalled()
+    for (const write of [...Object.values(otherWrites), createTask]) expect(write).not.toHaveBeenCalled()
     expect(notion.subItems).toEqual({ kind: 'yes', relation: 'Unterelement' })
     expect(tasks.task('p')!.subtasks?.map(r => r.externalId)).toEqual(['c1', 'c2', 'c3'])
     expect(tasks.task('q')!.subtasks?.map(r => r.externalId)).toEqual(['d1'])
@@ -129,7 +130,7 @@ describe('useNotionSubItems (#949)', () => {
     expect(toastAdd).toHaveBeenCalledTimes(1)
   })
 
-  it('settings: switching off releases the rows as tasks not planned; switching on converts as the yes', async () => {
+  it('settings: switching off releases the open rows as tasks not planned (a ticked one waits for the fetch); switching on converts as the yes', async () => {
     syncTaskToIntegration.mockResolvedValue(undefined)
     const subItems = useNotionSubItems()
     await subItems.applySetting('Unterelement')
@@ -138,6 +139,29 @@ describe('useNotionSubItems (#949)', () => {
     expect(notion.subItems).toEqual({ kind: 'no' })
     expect(tasks.task('p')!.subtasks).toBeUndefined()
     expect(tasks.task('c2')).toMatchObject({ status: TaskStatus.Open, notPlanned: true })
-    expect(tasks.task('c3')).toMatchObject({ status: TaskStatus.Done })
+    expect(tasks.task('c3')).toBeNull()
+  })
+
+  it('settings off: a row whose create has not gone out becomes a task not planned, not lost (#990 review)', async () => {
+    syncTaskToIntegration.mockResolvedValue(undefined)
+    createTask.mockResolvedValue(undefined)
+    const subItems = useNotionSubItems()
+    await subItems.applySetting('Unterelement')
+    const parent = tasks.task('p')!
+    tasks.updateTask('p', { subtasks: [...parent.subtasks!, { id: 'local-1', title: 'Offline getippt', done: false }] })
+    await subItems.applySetting(null)
+    expect(createTask).toHaveBeenCalledTimes(1)
+    expect(createTask).toHaveBeenCalledWith({ title: 'Offline getippt', status: TaskStatus.Open, notPlanned: true }, 'notion')
+  })
+
+  it('settings on with another relation than the one found: only the choice is stored; no card leaves and none is named (#990 review)', async () => {
+    const subItems = useNotionSubItems()
+    expect(subItems.leavingCardsFor('Andere Relation')).toEqual([])
+    expect(subItems.leavingCardsFor('Unterelement').map(card => card.taskId)).toEqual(['c1', 'd1', 'c2'])
+    const before = JSON.stringify(tasks.tasks)
+    await subItems.applySetting('Andere Relation')
+    expect(notion.subItems).toEqual({ kind: 'yes', relation: 'Andere Relation' })
+    expect(JSON.stringify(tasks.tasks)).toBe(before)
+    expect(stopTaskTimer).not.toHaveBeenCalled()
   })
 })

@@ -80,7 +80,7 @@ describe('Notion sub-items in the tasks store (#949)', () => {
     expect(store.task('c1')).toBeNull()
   })
 
-  it('switching off: the open rows come back as tasks not planned, a ticked one as done; a held page is not doubled', () => {
+  it('switching off: the open rows come back as tasks not planned; a held page is not doubled', () => {
     store.setTasks([
       makeTask('p', { subtasks: [row('a', false, 'c1'), row('b', true, 'c2'), row('c', false, 'kept'), row('d', false)] }),
       makeTask('kept'),
@@ -88,10 +88,18 @@ describe('Notion sub-items in the tasks store (#949)', () => {
     store.releaseSubtasks('notion')
     expect(store.task('p')!.subtasks).toBeUndefined()
     expect(store.task('c1')).toMatchObject({ externalId: 'c1', title: 'Schritt a', status: TaskStatus.Open, notPlanned: true })
-    expect(store.task('c2')).toMatchObject({ status: TaskStatus.Done })
-    expect(store.task('c2')!.notPlanned).toBeUndefined()
     expect(store.tasks.filter((t) => t.externalId === 'kept')).toHaveLength(1)
     expect(useBoardStore().notPlannedOrder).toContain('c1')
+  })
+
+  it('switching off: a ticked row is not put on today\'s Erledigt (the next fetch brings its page as Notion holds it), an unsent row is handed back (#990 review)', () => {
+    store.setTasks([
+      makeTask('p', { subtasks: [row('a', false, 'c1'), row('b', true, 'c2'), row('d', false), row('e', true)] }),
+    ])
+    const unsent = store.releaseSubtasks('notion')
+    expect(store.task('c2')).toBeNull()
+    expect(store.tasks.filter((t) => t.status === TaskStatus.Done)).toHaveLength(0)
+    expect(unsent.map((r) => [r.title, r.done])).toEqual([['Schritt d', false], ['Schritt e', true]])
   })
 
   it('sub-items on: a row added in kan-do whose create waits survives a fetch that landed before the push', () => {

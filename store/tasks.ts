@@ -1,6 +1,6 @@
 import { defineStore, acceptHMRUpdate  } from "pinia";
 import { ref, computed, type Ref } from "vue";
-import type { CreateUncertain, PendingClear, PendingSync, Task } from "@/types/task";
+import type { CreateUncertain, PendingClear, PendingSync, Subtask, Task } from "@/types/task";
 import { TaskStatus } from "~/types/taskStatus";
 import { useBoardStore } from "./board";
 import { useTrashStore } from "./trash";
@@ -1178,23 +1178,31 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
-   * Sub-items turned off in the settings (#949): every row of `source`'s tasks that its source holds becomes a task of its
-   * own again, not planned (under "Alle Aufgaben", #353), unless kan-do already holds its page; a ticked row becomes a
-   * done task. The rows go from their parents. The next fetch fills in what a row does not carry (priority, time box, …).
+   * Sub-items turned off in the settings (#949): every open row of `source`'s tasks that its source holds becomes a task
+   * of its own again, not planned (under "Alle Aufgaben", #353), unless kan-do already holds its page. A ticked row is
+   * not made a task here: put down as done now it would land on today's Erledigt with today's date, so the next fetch
+   * brings its page as Notion holds it (#990 review). The rows go from their parents. The next fetch fills in what a
+   * row does not carry (priority, time box, …).
+   * @returns the rows whose create never went out (no `externalId`): the caller creates them as tasks, or they are lost
    */
-  function releaseSubtasks(source: SourceId): void {
+  function releaseSubtasks(source: SourceId): Subtask[] {
     const held = new Set(tasks.value.filter((task) => task.source === source && task.externalId !== null).map((task) => task.externalId));
     const released: Task[] = [];
+    const unsent: Subtask[] = [];
     for (const task of tasks.value) {
       if (task.source !== source || !task.subtasks) continue;
       for (const row of task.subtasks) {
-        if (!row.externalId || held.has(row.externalId)) continue;
+        if (!row.externalId) {
+          unsent.push(copySubtask(row));
+          continue;
+        }
+        if (row.done || held.has(row.externalId)) continue;
         held.add(row.externalId);
         released.push({
           id: row.externalId,
           source,
           externalId: row.externalId,
-          status: row.done ? TaskStatus.Done : TaskStatus.Open,
+          status: TaskStatus.Open,
           title: row.title,
           activity: null,
           topic: null,
@@ -1204,23 +1212,24 @@ export const useTasksStore = defineStore("tasks", () => {
           timeBoxSeconds: null,
           timeSpentSeconds: 0,
           timerId: null,
-          completedAt: row.done ? new Date() : null,
+          completedAt: null,
           createdAt: null,
           updatedAt: null,
           archivedAt: null,
           isUnplanned: false,
           custom: {},
-          ...(row.done ? {} : { notPlanned: true as const }),
+          notPlanned: true,
         });
       }
       delete task.subtasks;
       if (task.pendingSync?.subtasksHeld !== undefined) delete task.pendingSync.subtasksHeld;
     }
-    if (released.length === 0) return;
+    if (released.length === 0) return unsent;
     tasks.value = [...tasks.value, ...released];
     const boardStore = useBoardStore();
-    boardStore.noteNotPlanned(released.filter((task) => task.notPlanned === true).map((task) => task.id));
+    boardStore.noteNotPlanned(released.map((task) => task.id));
     boardStore.reconcileColumnsWithTasks(tasks.value);
+    return unsent;
   }
 
   function removeTask(id: string) {

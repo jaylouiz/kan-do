@@ -114,7 +114,6 @@ const barInset = (height: number): number => {
   const rect = document.querySelector('[data-app-nav]')?.getBoundingClientRect();
   return rect && rect.top < height / 2 ? rect.bottom : 0;
 };
-/** The window, plus the top inset; no bar at the top of the page, no inset. */
 /** The card's shape (#1016): a probe box sized by the two card properties resolves their rem values and any later card change. */
 const frameRatio = (): number => {
   const probe = document.createElement('div');
@@ -124,6 +123,7 @@ const frameRatio = (): number => {
   probe.remove();
   return cardRatio(width, height);
 };
+/** The window, plus the top inset; no bar at the top of the page, no inset. */
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight, top: barInset(window.innerHeight) });
 const px = (box: SheetBox) => ({ left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
 const boxOf = (el: Element): SheetBox => {

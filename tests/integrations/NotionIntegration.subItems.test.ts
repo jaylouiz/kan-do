@@ -14,7 +14,7 @@ vi.mock('~/composables/useErrorHandler', () => ({
 // eslint-disable-next-line import/first -- order-sensitive: mocks must be defined before importing SUT
 import { NotionIntegration, resetStatusTypeCache } from '~/integrations/NotionIntegration'
 // eslint-disable-next-line import/first -- order-sensitive: mocks must be defined before importing SUT
-import { splitSubItems, subItemChoice, subItemRelationNames } from '~/utils/notionSubItems'
+import { findSubItemRelation, splitSubItems, subItemChoice, subItemRelationNames } from '~/utils/notionSubItems'
 
 const statusMapping = { today: 'Heute', doing: 'Jetzt', waiting: 'Wartet', done: 'Erledigt' }
 const makeSut = (subtasks?: string | null) =>
@@ -40,7 +40,7 @@ const page = (id: string, status: string, children: string[] = [], parent: strin
 })
 
 /** Answers the proxy: the board query, the sub-item query (filtered on the parent relation), the schema, writes. */
-const mockProxy = (board: any[], extra: any[] = [], schema: any = SCHEMA) => {
+const mockProxy = (board: any[], extra: any[] = [], schema: any = SCHEMA, parentRelation: { relation: Array<{ id: string }>, has_more: boolean } = { relation: [], has_more: false }) => {
   const queries: any[] = []
   const writes: Array<{ url: string; body: any }> = []
   vi.stubGlobal('fetch', vi.fn((url: string, init?: { method?: string; body?: string }) => {
@@ -52,6 +52,7 @@ const mockProxy = (board: any[], extra: any[] = [], schema: any = SCHEMA) => {
     }
     if (url.startsWith('/api/notion/data-sources')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'ds-1', properties: schema }) })
     if (url.startsWith('/api/notion/database')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'db1', properties: schema }) })
+    if (url.startsWith('/api/notion/pages?')) return Promise.resolve({ ok: true, json: () => Promise.resolve({ id: 'parent', properties: { 'Sub-item': { type: 'relation', ...parentRelation } } }) })
     writes.push({ url, body })
     return Promise.resolve({ ok: true, json: () => Promise.resolve({ success: true, pageId: 'new-page', page: { id: 'new-page' } }) })
   }))
@@ -85,6 +86,24 @@ describe('subItemChoice / subItemRelationNames / splitSubItems', () => {
     expect(subItemRelationNames(SCHEMA as any, { dataSourceId: 'ds-1', databaseId: 'db1' })).toEqual(['Sub-item'])
     expect(subItemRelationNames(SCHEMA as any, { dataSourceId: 'ds-9', databaseId: 'db9' })).toEqual([])
     expect(subItemRelationNames({ Name: SCHEMA.Name } as any, { dataSourceId: 'ds-1' })).toEqual([])
+  })
+
+  it('Notion\'s dependencies ("Blocked by" / "Blocking") are no sub-items: not offered, not found, nothing preselected (#990 review)', () => {
+    const dual = (other: string) => ({ type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: other } } })
+    const own = { dataSourceId: 'ds-1', databaseId: 'db1' }
+    const dependencies = { Name: SCHEMA.Name, 'Blocked by': dual('Blocking'), Blocking: dual('Blocked by') }
+    expect(subItemRelationNames(dependencies as any, own)).toEqual([])
+    expect(findSubItemRelation(dependencies as any, own)).toBeNull()
+    const german = { Name: SCHEMA.Name, 'Blockiert durch': dual('Blockiert'), Blockiert: dual('Blockiert durch') }
+    expect(findSubItemRelation(german as any, own)).toBeNull()
+    // Beside the sub-item pair, the dependencies change nothing
+    expect(findSubItemRelation({ ...SCHEMA, ...dependencies } as any, own)).toEqual({ subItems: 'Sub-item', parent: 'Parent item' })
+    // A self relation with a name of its own is offered in the settings field, but never found by itself (no question, no preselect)
+    const renamed = { Name: SCHEMA.Name, Schritte: dual('Gehört zu'), 'Gehört zu': dual('Schritte') }
+    expect(subItemRelationNames(renamed as any, own)).toEqual(['Schritte', 'Gehört zu'])
+    expect(findSubItemRelation(renamed as any, own)).toBeNull()
+    expect(findSubItemRelation({ Name: SCHEMA.Name, Unterelement: dual('Übergeordnetes Element'), 'Übergeordnetes Element': dual('Unterelement') } as any, own))
+      .toEqual({ subItems: 'Unterelement', parent: 'Übergeordnetes Element' })
   })
 
   it('D2: only a top task is a parent; a sub-item of a sub-item and a page with a parent outside stay tasks', () => {
@@ -182,14 +201,19 @@ describe('sub-item writes', () => {
     ])
   })
 
-  it('the order is one write of the parent relation; 25 or more rows are not written (D8)', async () => {
-    const { writes } = mockProxy([])
+  it('the order is one write of the parent relation; the sub-items kan-do does not hold keep their link at the end; more than Notion returns is not written (D8)', async () => {
+    const { writes } = mockProxy([], [], SCHEMA, { relation: [{ id: 'c1' }, { id: 'c2' }, { id: 'c3' }, { id: 'c26' }], has_more: false })
     const sut = makeSut('Sub-item')
+    // kan-do holds c3 and c1 (c2 was deleted, c26 is the 26th sub-item a fetch never returned): nothing is unlinked
     await sut.orderSubItems('parent', ['c3', 'c1'])
     expect(writes).toHaveLength(1)
-    expect(writes[0]!.body).toMatchObject({ pageId: 'parent', properties: { 'Sub-item': { relation: [{ id: 'c3' }, { id: 'c1' }] } } })
-    await sut.orderSubItems('parent', Array.from({ length: 25 }, (_, i) => `p${i}`))
-    expect(writes).toHaveLength(1)
+    expect(writes[0]!.body).toMatchObject({ pageId: 'parent', properties: { 'Sub-item': { relation: [{ id: 'c3' }, { id: 'c1' }, { id: 'c2' }, { id: 'c26' }] } } })
+  })
+
+  it('a parent whose relation Notion cuts (has_more) gets no order write (D8, #990 review)', async () => {
+    const { writes } = mockProxy([], [], SCHEMA, { relation: Array.from({ length: 25 }, (_, i) => ({ id: `p${i}` })), has_more: true })
+    await makeSut('Sub-item').orderSubItems('parent', ['p1', 'p0'])
+    expect(writes).toHaveLength(0)
   })
 
   it('a write without a yes rejects as not configured', async () => {

@@ -274,7 +274,7 @@
 import { ref, computed, watch, toRef } from "vue";
 import { useI18n } from "vue-i18n";
 import type { NotionDatabaseSchema, NotionPropertyMapping, CustomPropertyType } from "~/types/notion";
-import { subItemChoice, subItemRelationNames } from "~/utils/notionSubItems";
+import { findSubItemRelation, subItemChoice, subItemRelationNames } from "~/utils/notionSubItems";
 import { useNotionSubItems } from "~/composables/useNotionSubItems";
 // Import removed as it's currently unused
 
@@ -1013,15 +1013,17 @@ watch(
 const subItemRelations = computed(() =>
   subItemRelationNames(props.databaseSchema, props.sourceIds ?? {}).map((name) => ({ label: name, value: name })));
 /** A new connection's setup preselects the relation (D3); an existing mapping keeps its answer */
-watch(subItemRelations, (relations) => {
-  if (!props.defaultMapping && mapping.value.subtasks === undefined && relations[0]) mapping.value.subtasks = relations[0].value;
+// Only a relation named like Notion's sub-items (`findSubItemRelation`): a self relation of another meaning is offered, never preselected
+watch(subItemRelations, () => {
+  const found = findSubItemRelation(props.databaseSchema, props.sourceIds ?? {});
+  if (!props.defaultMapping && mapping.value.subtasks === undefined && found) mapping.value.subtasks = found.subItems;
 }, { immediate: true });
 
 /** What saving the field does (#949, settings only): `on`, `off`, or `null` while it equals the saved answer */
 // Only the settings page says what saving does: the setup runs before the board (and its stores) exist
 const subItemsOnBoard = props.showConsequence ? useNotionSubItems() : null;
-const leavingCards = computed(() => subItemsOnBoard?.leavingCards.value ?? []);
-const leavesJetzt = computed(() => subItemsOnBoard?.leavesJetzt.value ?? false);
+const leavingCards = computed(() => subItemsOnBoard?.leavingCardsFor(mapping.value.subtasks) ?? []);
+const leavesJetzt = computed(() => subItemsOnBoard?.leavesJetztFor(mapping.value.subtasks) ?? false);
 function columnName(status: Parameters<ReturnType<typeof useNotionSubItems>['columnName']>[0]): string {
   return subItemsOnBoard === null ? '' : subItemsOnBoard.columnName(status);
 }

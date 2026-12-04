@@ -11,7 +11,8 @@
  *   other Notion write.
  * - no ("Als Karten lassen"): the choice is stored as `null`, a toast names the settings. The previews stay (the
  *   board shows them only while the choice is open; the settings field lists the cards a later yes takes off).
- * - off (the settings field back to "Kein Feld"): the rows become tasks of their own again, not planned.
+ * - off (the settings field back to "Kein Feld"): the open rows become tasks of their own again, not planned (a row
+ *   whose create never went out is created as one); a ticked row comes back with the next fetch as Notion holds it.
  * The choice itself lives on the connection's mapping (`notionConfig.setSubItemsChoice`, D4).
  */
 import { computed } from 'vue'
@@ -80,6 +81,19 @@ export function useNotionSubItems() {
       .map((task) => ({ taskId: task.id, title: task.title, status: task.status }))
       .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))
   })
+
+  /**
+   * The cards a yes with `relation` takes off: the previews were read with the relation the fetch found, so another
+   * relation (a database with two self relations, chosen in the settings) names none (#990 review).
+   */
+  function leavingCardsFor(relation: string | null | undefined): LeavingCard[] {
+    return relation && relation === notionConfig.foundSubItemRelation ? leavingCards.value : []
+  }
+
+  /** A card `leavingCardsFor(relation)` names is in Jetzt (the settings' consequence says its time is saved). */
+  function leavesJetztFor(relation: string | null | undefined): boolean {
+    return leavingCardsFor(relation).some((card) => card.status === TaskStatus.Progress)
+  }
 
   /** A leaving card is in Jetzt: its time is saved (the question says so). */
   const leavesJetzt = computed(() => leavingCards.value.some((card) => card.status === TaskStatus.Progress))
@@ -150,16 +164,23 @@ export function useNotionSubItems() {
   async function applySetting(next: string | null): Promise<void> {
     const before = notionConfig.subItems
     if (next === null) {
-      if (before.kind === 'yes') tasksStore.releaseSubtasks(SOURCE)
+      const unsent = before.kind === 'yes' ? tasksStore.releaseSubtasks(SOURCE) : []
       notionConfig.setSubItemsChoice(null)
+      // A row typed while its create waited (offline) never reached Notion: it becomes a task of its own, not planned,
+      // as the released rows do (#990 review). A ticked one is done and needs no task.
+      const { createTask } = useTaskSync()
+      await Promise.all(unsent.filter((row) => !row.done).map((row) =>
+        createTask({ title: row.title, status: TaskStatus.Open, notPlanned: true }, SOURCE).catch(() => undefined)))
       return
     }
-    if (before.kind === 'yes') {
+    // Another relation than the one the previews were read with: they are not its sub-items, so only the choice is
+    // stored and the next fetch brings that relation's rows (#990 review)
+    if (before.kind === 'yes' || next !== notionConfig.foundSubItemRelation) {
       notionConfig.setSubItemsChoice(next)
       return
     }
     await turnOn(next)
   }
 
-  return { asking, asksOn, leavingCards, leavesJetzt, previewOf, columnName, answer, applySetting }
+  return { asking, asksOn, leavingCards, leavingCardsFor, leavesJetzt, leavesJetztFor, previewOf, columnName, answer, applySetting }
 }

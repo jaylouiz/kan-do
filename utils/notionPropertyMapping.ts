@@ -3,6 +3,7 @@
  * @description Pure helpers on `NotionPropertyMapping` (#1021). Nothing here calls Notion.
  */
 import type { NotionPropertyMapping } from '~/types/notion'
+import { subItemChoice } from '~/utils/notionSubItems'
 
 /** An unset field reads the same as `null` and the empty string. */
 const normalize = (value: unknown): unknown => {
@@ -19,7 +20,9 @@ const normalize = (value: unknown): unknown => {
 
 /**
  * True when the "Eigenschaften" mapping differs from the saved one in any field. The additional properties
- * (`customProperties`) have their own tab and save, so they are not compared; an unset field equals `null`.
+ * (`customProperties`) have their own tab and save, so they are not compared; an unset field equals `null`, except
+ * the sub tasks field (#949): there absent means "not answered yet" and `null` "Kein Feld", so it compares by
+ * `subItemChoice` (#990 review: "Kein Feld" could not be saved from an open choice).
  */
 export const propertyMappingDiffers = (
   edited: NotionPropertyMapping | null | undefined,
@@ -27,8 +30,8 @@ export const propertyMappingDiffers = (
 ): boolean => {
   if (!edited) return false
   const strip = (mapping: NotionPropertyMapping | null | undefined) => {
-    const { customProperties: _customProperties, ...rest } = mapping ?? ({} as NotionPropertyMapping)
-    return normalize(rest)
+    const { customProperties: _customProperties, subtasks: _subtasks, ...rest } = mapping ?? ({} as NotionPropertyMapping)
+    return [normalize(rest), subItemChoice(mapping)]
   }
   return JSON.stringify(strip(edited)) !== JSON.stringify(strip(saved))
 }

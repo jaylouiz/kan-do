@@ -1338,14 +1338,18 @@ export class NotionIntegration {
   }
 
   /**
-   * Writes the order of a parent's sub-items (#949, D6): the parent's sub-item relation as `pageIds`. A list of 25 or
-   * more is not written (D8: Notion returns at most 25 of a relation on the page, so kan-do may not hold them all and
-   * the write would unlink the rest).
+   * Writes the order of a parent's sub-items (#949, D6): the parent's sub-item relation as `pageIds`, read fresh first.
+   * A sub-item Notion links that `pageIds` lacks (one kan-do never read, or one just moved to the trash) keeps its link
+   * at the end, so the write unlinks nothing; a relation Notion cuts (`has_more`: more than the 25 it returns on a page)
+   * is not written at all (D8: kan-do cannot know the rest; #990 review).
    */
   async orderSubItems(parentId: string, pageIds: readonly string[]): Promise<void> {
-    if (pageIds.length >= 25) return;
     const relation = await this.mappedSubItemRelation();
-    await this.api.updatePage(parentId, { [relation.subItems]: { relation: pageIds.map((id) => ({ id })) } });
+    const parent = await this.api.getPage(parentId);
+    const linked = (parent.properties ?? {})[relation.subItems] as { has_more?: unknown } | undefined;
+    if (linked?.has_more === true) return;
+    const rest = relationIds(linked).filter((id) => !pageIds.includes(id));
+    await this.api.updatePage(parentId, { [relation.subItems]: { relation: [...pageIds, ...rest].map((id) => ({ id })) } });
   }
 
   /** The page's status name as Notion holds it (select or native Status); empty when it has none. */

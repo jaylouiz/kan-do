@@ -53,6 +53,8 @@ function isSelfRelation(relation: RelationDefinition, own: { dataSourceId?: stri
 
 const SUB_ITEM_NAME = /sub|unter|kind|child/i
 const PARENT_NAME = /parent|übergeordnet|uebergeordnet|eltern/i
+/** Notion's dependencies ("Blocked by" / "Blocking", "Blockiert durch" / "Blockiert") are a dual self relation too, but no sub-items (#990 review). */
+const DEPENDENCY_NAME = /block|depend|abhängig|abhaengig|vorgänger|vorgaenger|nachfolger|predecessor|successor/i
 
 /**
  * The names of the schema's self relations that can be the sub-item side, sub-item-like names first (the "Teilaufgaben"
@@ -64,6 +66,7 @@ export function subItemRelationNames(schema: NotionDatabaseSchema | null | undef
     const relation = relationOf(property)
     if (!relation || !isSelfRelation(relation, own)) continue
     if (PARENT_NAME.test(name) && !SUB_ITEM_NAME.test(name)) continue
+    if (DEPENDENCY_NAME.test(name)) continue
     names.push(name)
   }
   return names.sort((a, b) => Number(SUB_ITEM_NAME.test(b)) - Number(SUB_ITEM_NAME.test(a)))
@@ -77,9 +80,14 @@ export function subItemRelationFor(schema: NotionDatabaseSchema | null | undefin
   return { subItems: name, parent: typeof parent === 'string' && parent !== '' && parent !== name ? parent : null }
 }
 
-/** The schema's sub-item relation (the first of `subItemRelationNames`), `null` when it has none. */
+/**
+ * The schema's sub-item relation as Notion's sub-item feature names it ("Sub-item", "Unterelement", …): the first of
+ * `subItemRelationNames` with a sub-item-like name, `null` when none has one. What the board asks about and the setup
+ * preselects (D3). A self relation with a name of its own is only offered in the settings field, where the user picks
+ * it; a guess would take the wrong relation's pages off the board (#990 review).
+ */
 export function findSubItemRelation(schema: NotionDatabaseSchema | null | undefined, own: { dataSourceId?: string | null; databaseId?: string | null }): SubItemRelation | null {
-  const [first] = subItemRelationNames(schema, own)
+  const first = subItemRelationNames(schema, own).find((name) => SUB_ITEM_NAME.test(name))
   return first === undefined ? null : subItemRelationFor(schema, first, own)
 }
 
