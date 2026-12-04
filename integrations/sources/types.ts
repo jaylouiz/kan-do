@@ -81,6 +81,18 @@ export interface RestoreContext extends CreateContext {
   requestId?: string
 }
 
+/**
+ * What a sub task create may need to know (#1058): an earlier create of the same row ended with an unknown outcome, so
+ * the item may exist. A source that runs a request id once (Todoist) has no use for it; one that takes none (Notion)
+ * looks the item up first and adopts it.
+ */
+export interface SubtaskCreateContext {
+  /** The row's earlier create ended with an unknown outcome (`PendingSync.subtaskCreatesUncertain`). */
+  createUncertain?: CreateUncertain
+  /** `externalId`s the store already holds for this source (the task's other rows, cards): items a lookup must not adopt. */
+  claimedExternalIds?: ReadonlySet<string>
+}
+
 export interface TaskSourceAdapter {
   readonly id: SourceId
   /** Whether time spent is written upstream (Notion). Todoist has no such field, Local has no upstream. */
@@ -242,9 +254,12 @@ export interface TaskSourceAdapter {
    * attempt, a new one for a later create of the same row. Never `row.id`. The source must run one id once and answer a
    * repeat after an unknown outcome with the item it created first (Todoist: the Sync command's `uuid`, #1028). A
    * create the source answered without creating anything rejects with `createRefused: true`: `useTaskSync` then drops
-   * the id, so the next push is a new attempt.
+   * the id, so the next push is a new attempt. A source that takes no request id (Notion) uses `ctx.createUncertain`
+   * instead (#1058): it looks for the item the doubtful create may have made, never one of `ctx.claimedExternalIds`,
+   * and resolves to it (with `row`'s title) instead of creating a second one; a lookup that finds nothing while the
+   * create may still land rejects with `CreateWaitingError`, a failed lookup with `CreateLookupError` (no create sent).
    */
-  addSubtask?(parent: Task, row: Subtask, order: number, requestId: string): Promise<string>
+  addSubtask?(parent: Task, row: Subtask, order: number, requestId: string, ctx?: SubtaskCreateContext): Promise<string>
 
   /** Writes a row's title, done state or 1-based position (whichever is given) to the item `externalId`. */
   updateSubtask?(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void>

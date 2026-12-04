@@ -154,7 +154,7 @@ describe('useNotionSubItems (#949)', () => {
     expect(createTask).toHaveBeenCalledWith({ title: 'Offline getippt', status: TaskStatus.Open, notPlanned: true }, 'notion')
   })
 
-  it('settings on with another relation than the one found: only the choice is stored; no card leaves and none is named (#990 review)', async () => {
+  it('settings on with another relation than the one found: only the choice is stored; no card leaves now (#990 review)', async () => {
     const subItems = useNotionSubItems()
     expect(subItems.leavingCardsFor('Andere Relation')).toEqual([])
     expect(subItems.leavingCardsFor('Unterelement').map(card => card.taskId)).toEqual(['c1', 'd1', 'c2'])
@@ -163,5 +163,46 @@ describe('useNotionSubItems (#949)', () => {
     expect(notion.subItems).toEqual({ kind: 'yes', relation: 'Andere Relation' })
     expect(JSON.stringify(tasks.tasks)).toBe(before)
     expect(stopTaskTimer).not.toHaveBeenCalled()
+  })
+
+  describe('a relation picked by hand in the settings (#1061)', () => {
+    it('names the cards the last fetch would turn into rows under it, in column order, without "not planned" ones', () => {
+      tasks.setTasks([
+        ...tasks.tasks,
+        makeTask('s1', { status: TaskStatus.Waiting }),
+        makeTask('s2', { status: TaskStatus.Progress }),
+        makeTask('s3'),
+        makeTask('s4', { notPlanned: true }),
+        makeTask('local-s5', { source: 'local', externalId: null }),
+      ])
+      notion.setSubItemRows({ Unterelement: ['c1'], Schritte: ['s1', 's2', 's3', 's4', 's5', 'gone'] })
+      const subItems = useNotionSubItems()
+      expect(subItems.leavingCardsFor('Schritte')).toEqual([
+        { taskId: 's2', title: 'Task s2', status: TaskStatus.Progress },
+        { taskId: 's3', title: 'Task s3', status: TaskStatus.Open },
+        { taskId: 's1', title: 'Task s1', status: TaskStatus.Waiting },
+      ])
+      expect(subItems.leavesJetztFor('Schritte')).toBe(true)
+      // The found relation keeps its own list (its previews)
+      expect(subItems.leavingCardsFor('Unterelement').map(card => card.taskId)).toEqual(['c1', 'd1', 'c2'])
+    })
+
+    it('a relation without rows on the board, or one the fetch never read, names no card and no Jetzt line', () => {
+      notion.setSubItemRows({ Schritte: [] })
+      const subItems = useNotionSubItems()
+      expect(subItems.leavingCardsFor('Schritte')).toEqual([])
+      expect(subItems.leavingCardsFor('Unbekannt')).toEqual([])
+      expect(subItems.leavesJetztFor('Schritte')).toBe(false)
+    })
+
+    it('follows the board: a card moved to Jetzt or planned out before Speichern is named as it stands', () => {
+      notion.setSubItemRows({ Schritte: ['other', 'd1'] })
+      const subItems = useNotionSubItems()
+      expect(subItems.leavingCardsFor('Schritte').map(card => card.taskId)).toEqual(['d1', 'other'])
+      tasks.updateTask('d1', { status: TaskStatus.Progress })
+      tasks.updateTask('other', { notPlanned: true })
+      expect(subItems.leavingCardsFor('Schritte')).toEqual([{ taskId: 'd1', title: 'Task d1', status: TaskStatus.Progress }])
+      expect(subItems.leavesJetztFor('Schritte')).toBe(true)
+    })
   })
 })

@@ -100,10 +100,19 @@ export const stubSubItems = (token?: string | null): boolean =>
 const STUB_SUB_ITEM = 'Sub-item'
 const STUB_PARENT_ITEM = 'Parent item'
 
-/** The sub-item relation pair of a data source, in Notion's schema shape (a dual relation on itself). */
+/** A second self relation pair not named like Notion's sub-items (#1061): the settings offer it to pick by hand. */
+const STUB_STEPS = 'Schritte'
+const STUB_STEP_OF = 'Übergeordneter Schritt'
+
+/**
+ * The sub-item relation pair of a data source, in Notion's schema shape (a dual relation on itself), and a second self
+ * pair (`Schritte`, #1061: the fixture's grandchild lists the parent under it). Only the first pair is kept in step.
+ */
 const stubSubItemSchema = (dataSourceId: string): Record<string, unknown> => ({
   [STUB_SUB_ITEM]: { id: 'prop-sub-item', name: STUB_SUB_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_PARENT_ITEM } } },
   [STUB_PARENT_ITEM]: { id: 'prop-parent-item', name: STUB_PARENT_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_SUB_ITEM } } },
+  [STUB_STEPS]: { id: 'prop-steps', name: STUB_STEPS, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_STEP_OF } } },
+  [STUB_STEP_OF]: { id: 'prop-step-of', name: STUB_STEP_OF, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_STEPS } } },
 })
 
 /** The schema of data source `dataSourceId` for `token`: `schema`, plus the sub-item pair for a `subitems` token. */

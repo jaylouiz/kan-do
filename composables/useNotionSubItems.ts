@@ -44,6 +44,8 @@ export interface LeavingCard {
 }
 
 const SOURCE = 'notion' as const
+/** The order the leaving cards are named in (the board's columns, Jetzt first). */
+const COLUMN_ORDER = [TaskStatus.Progress, TaskStatus.Open, TaskStatus.Waiting, TaskStatus.Done]
 
 export function useNotionSubItems() {
   const tasksStore = useTasksStore()
@@ -75,19 +77,26 @@ export function useNotionSubItems() {
 
   /** Every sub-item card on today's board (not "not planned") that a yes takes off, in board column order. */
   const leavingCards = computed<LeavingCard[]>(() => {
-    const order = [TaskStatus.Progress, TaskStatus.Open, TaskStatus.Waiting, TaskStatus.Done]
     return [...subItemTasks.value.values()]
       .filter((task) => !isNotPlanned(task))
       .map((task) => ({ taskId: task.id, title: task.title, status: task.status }))
-      .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))
+      .sort((a, b) => COLUMN_ORDER.indexOf(a.status) - COLUMN_ORDER.indexOf(b.status))
   })
 
   /**
-   * The cards a yes with `relation` takes off: the previews were read with the relation the fetch found, so another
-   * relation (a database with two self relations, chosen in the settings) names none (#990 review).
+   * The cards a yes with `relation` takes off. The found relation's are `leavingCards` (its previews); another self
+   * relation picked by hand in the settings (#1061) names the cards on today's board whose pages the last fetch would
+   * have turned into rows under it (`notionConfig.subItemRowsOf`), in the same order.
    */
   function leavingCardsFor(relation: string | null | undefined): LeavingCard[] {
-    return relation && relation === notionConfig.foundSubItemRelation ? leavingCards.value : []
+    if (!relation) return []
+    if (relation === notionConfig.foundSubItemRelation) return leavingCards.value
+    const pages = new Set(notionConfig.subItemRowsOf(relation))
+    if (pages.size === 0) return []
+    return tasksStore.tasks
+      .filter((task) => task.source === SOURCE && task.externalId !== null && pages.has(task.externalId) && !isNotPlanned(task))
+      .map((task) => ({ taskId: task.id, title: task.title, status: task.status }))
+      .sort((a, b) => COLUMN_ORDER.indexOf(a.status) - COLUMN_ORDER.indexOf(b.status))
   }
 
   /** A card `leavingCardsFor(relation)` names is in Jetzt (the settings' consequence says its time is saved). */

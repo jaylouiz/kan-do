@@ -623,6 +623,30 @@ test.describe('Notion sub-items as sub tasks (#949)', () => {
     await expect(card(page, 'sub-parent-1').getByTestId('task-next-step')).toBeVisible()
   })
 
+  test('settings: a self relation picked by hand names its leaving cards before "Speichern", and those are the cards that leave (#1061)', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toBeVisible()
+    await page.goto('/settings/notion')
+    await page.getByRole('tab', { name: 'Eigenschaften', exact: true }).click()
+
+    // "Schritte" is a second self relation, not the one the fetch found: under it the grandchild lists the parent, so
+    // the parent (a card in Offen) becomes the grandchild's row; the list names it before anything is saved
+    await page.getByRole('combobox', { name: 'Teilaufgaben' }).click()
+    await page.getByRole('option', { name: 'Schritte' }).click()
+    const leaving = page.getByTestId('notion-mapping-subtasks-consequence').getByRole('listitem')
+    await expect(leaving).toHaveCount(1)
+    await expect(leaving).toHaveText('Präsentation vorbereiten (Offen)')
+
+    await page.getByRole('button', { name: 'Speichern' }).click()
+    await expect(page.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    await page.goto('/tasks')
+    // The named card is the one that leaves; the found relation's sub-items stay cards under this choice
+    await expect(card(page, 'sub-grandchild-1')).toBeVisible()
+    await expect(card(page, 'sub-parent-1')).toHaveCount(0)
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+  })
+
   test('no: the cards stay, the line, the dot and the tab go, and the question does not come back', async ({ page, context }) => {
     await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
     await page.goto('/tasks')

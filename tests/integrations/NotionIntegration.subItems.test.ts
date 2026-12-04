@@ -169,6 +169,29 @@ describe('fetch', () => {
     expect(sut.subItemRelationFound).toBeNull()
   })
 
+  it('choice open or no: every self relation\'s rows on the board are reported, by the split a yes applies (#1061)', async () => {
+    // A second self relation not named like Notion's sub-items: `Schritte` lists g1 under orphan and c1 under parent
+    const schema = {
+      ...SCHEMA,
+      Schritte: { id: 'st', name: 'Schritte', type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: 'Teil von' } } },
+      'Teil von': { id: 'tv', name: 'Teil von', type: 'relation', relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: { synced_property_name: 'Schritte' } } },
+    }
+    const withSteps = (entry: any, steps: string[]) => ({ ...entry, properties: { ...entry.properties, Schritte: { type: 'relation', relation: steps.map((id) => ({ id })) } } })
+    const board = [withSteps(BOARD[0], []), withSteps(BOARD[1], []), withSteps(BOARD[2], []), withSteps(BOARD[3], ['g1'])]
+    for (const choice of [undefined, null]) {
+      mockProxy(board, EXTRA, schema)
+      const sut = makeSut(choice)
+      await sut.fetchActiveBoardTasks()
+      expect(sut.subItemRelationFound).toBe('Sub-item')
+      expect(sut.subItemRowsByRelation).toEqual({ 'Sub-item': ['c1'], Schritte: ['g1'], 'Teil von': [] })
+    }
+    // A yes reads only its own relation: nothing to report
+    mockProxy(board, EXTRA, schema)
+    const yes = makeSut('Sub-item')
+    await yes.fetchActiveBoardTasks()
+    expect(yes.subItemRowsByRelation).toBeUndefined()
+  })
+
   it('the mapped relation gone from Notion rejects as not configured (repair state), nothing merges', async () => {
     mockProxy(BOARD, EXTRA, { Name: SCHEMA.Name, Status: SCHEMA.Status })
     await expect(makeSut('Sub-item').fetchActiveBoardTasks()).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
@@ -219,5 +242,42 @@ describe('sub-item writes', () => {
   it('a write without a yes rejects as not configured', async () => {
     mockProxy([])
     await expect(makeSut().createSubItem('parent', 'Neu')).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
+  })
+})
+
+describe('findLandedSubItem (#1058)', () => {
+  const SINCE = Date.parse('2026-12-04T10:00:00.000Z')
+  const landed = (id: string, title: string, createdAt: string, parent = 'parent') =>
+    ({ ...page(id, 'Heute', [], [parent]), created_time: createdAt, properties: { ...page(id, 'Heute', [], [parent]).properties, Name: { title: [{ plain_text: title }] } } })
+
+  it('asks for a sub-item of the parent with the title, created since the doubtful create less the clock slack, oldest first', async () => {
+    const { queries } = mockProxy([], [])
+    expect(await makeSut('Sub-item').findLandedSubItem('parent', 'Kartons', SINCE)).toBeNull()
+    const lookup = queries.at(-1)
+    expect(lookup.filter).toEqual({
+      and: [
+        { property: 'Parent item', relation: { contains: 'parent' } },
+        { property: 'Name', title: { equals: 'Kartons' } },
+        { timestamp: 'created_time', created_time: { on_or_after: new Date(SINCE - 5 * 60 * 1000).toISOString() } },
+      ],
+    })
+    expect(lookup.sorts).toEqual([{ timestamp: 'created_time', direction: 'ascending' }])
+  })
+
+  it('returns the oldest match, never a claimed one, another title, an older page or another parent\'s sub-item', async () => {
+    mockProxy([], [
+      landed('later', 'Kartons', '2026-12-04T10:00:30.000Z'),
+      landed('claimed', 'Kartons', '2026-12-04T10:00:01.000Z'),
+      landed('first', 'Kartons', '2026-12-04T10:00:10.000Z'),
+      landed('other-title', 'Umzug', '2026-12-04T10:00:00.000Z'),
+      landed('too-old', 'Kartons', '2026-12-04T09:00:00.000Z'),
+      landed('other-parent', 'Kartons', '2026-12-04T10:00:00.000Z', 'parent-x'),
+    ])
+    expect(await makeSut('Sub-item').findLandedSubItem('parent', 'Kartons', SINCE, new Set(['claimed']))).toBe('first')
+  })
+
+  it('without a yes the lookup rejects as not configured (nothing is created then)', async () => {
+    mockProxy([])
+    await expect(makeSut().findLandedSubItem('parent', 'Kartons', SINCE)).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
   })
 })

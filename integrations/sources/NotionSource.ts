@@ -10,7 +10,7 @@ import { SOURCE_CAPABILITIES, externalIdOf, sourceCan, sourceSyncsTime } from '~
 import type { SourceCapabilities } from '~/types/taskSource'
 import { CreateLookupError, CreateWaitingError } from '~/lib/integrationHealth'
 import { createMayLandUntil } from '~/lib/createLookup'
-import { SourceNotConfiguredError, type CreateContext, type FetchedTasks, type RestoreContext, type TaskSourceAdapter } from './types'
+import { SourceNotConfiguredError, type CreateContext, type FetchedTasks, type RestoreContext, type SubtaskCreateContext, type TaskSourceAdapter } from './types'
 
 export interface NotionSourceDeps {
   isConfigured: () => boolean
@@ -25,6 +25,8 @@ export interface NotionSourceDeps {
   onNotPlannedLimit?: (limited: boolean) => void
   /** Told after a fetch that looked for Notion's sub-item relation (#949, choice open): its name, or `null` for none. */
   onSubItemRelation?: (name: string | null) => void
+  /** Told after a fetch that read the schema with the choice open or no (#1061): per self relation, the board pages that would become rows. */
+  onSubItemRows?: (rows: Record<string, string[]>) => void
   health: () => IntegrationHealth
 }
 
@@ -64,6 +66,7 @@ export class NotionSource implements TaskSourceAdapter {
     const tasks = await notion.fetchActiveBoardTasks()
     this.deps.onNotPlannedLimit?.(notion.notPlannedLimited)
     if (notion.subItemRelationFound !== undefined) this.deps.onSubItemRelation?.(notion.subItemRelationFound)
+    if (notion.subItemRowsByRelation !== undefined) this.deps.onSubItemRows?.(notion.subItemRowsByRelation)
     return { tasks, partialNotPlanned: notion.notPlannedPartial, readInParts: notion.listReadInParts }
   }
 
@@ -193,10 +196,36 @@ export class NotionSource implements TaskSourceAdapter {
    * Sub task writes (#949): a row is a sub-item page of the task's page. An add creates the page with the parent
    * relation (Notion appends it; a following order write puts it in place), a title or done write changes the page
    * (done = the mapped Erledigt status, open = the mapped Offen status), a remove moves it to Notion's trash. Notion
-   * takes no request id, so `requestId` is not sent.
+   * takes no request id, so `requestId` is not sent: an earlier create of the row with an unknown outcome
+   * (`ctx.createUncertain`, #1058) has its sub-item looked up first (`findLandedSubItem`) and adopted, renamed to the
+   * row's title when it was sent under another; nothing found while it may still land waits (`CreateWaitingError`), a
+   * failed lookup or rename rejects without a create (`CreateLookupError`).
    */
-  async addSubtask(parent: Task, row: Subtask, _order: number, _requestId: string): Promise<string> {
-    return this.instance().createSubItem(externalIdOf(parent), row.title)
+  async addSubtask(parent: Task, row: Subtask, _order: number, _requestId: string, ctx?: SubtaskCreateContext): Promise<string> {
+    const notion = this.instance()
+    const parentId = externalIdOf(parent)
+    const doubt = ctx?.createUncertain
+    if (doubt) {
+      let pageId: string | null
+      try {
+        pageId = await notion.findLandedSubItem(parentId, doubt.title, doubt.since, ctx?.claimedExternalIds)
+      } catch (error) {
+        throw new CreateLookupError(error)
+      }
+      if (pageId !== null) {
+        if (row.title !== doubt.title) {
+          try {
+            await notion.updateSubItem(pageId, { title: row.title })
+          } catch (error) {
+            // No create was sent: the doubt stays, so the next try finds the sub-item again
+            throw new CreateLookupError(error)
+          }
+        }
+        return pageId
+      }
+      if (Date.now() < createMayLandUntil(doubt)) throw new CreateWaitingError()
+    }
+    return notion.createSubItem(parentId, row.title)
   }
 
   async updateSubtask(externalId: string, change: { title?: string; done?: boolean; order?: number }): Promise<void> {

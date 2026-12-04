@@ -19,7 +19,7 @@ import { useErrorHandler } from '~/composables/useErrorHandler';
 import { landedPageFrom, isLandedCandidate } from '~/lib/createLookup';
 import { NotionClientAPI } from './NotionClientAPI';
 import { SourceNotConfiguredError } from './sources/types';
-import { findSubItemRelation, relationIds, splitSubItems, subItemChoice, subItemRelationFor, type SubItemRelation } from '~/utils/notionSubItems';
+import { findSubItemRelation, relationIds, splitSubItems, subItemChoice, subItemRelationFor, subItemRelationNames, type SubItemRelation } from '~/utils/notionSubItems';
 
 
 // Define a type for Notion page results
@@ -268,6 +268,12 @@ export class NotionIntegration {
    * stores it as the answer.
    */
   subItemRelationFound: string | null | undefined = undefined;
+  /**
+   * Set by a fetch that read the schema while the sub-item choice is open or no (#1061): for every self relation of the
+   * database, the board pages that would become rows under it (`splitSubItems`, the rule a yes applies). `undefined`
+   * when the fetch did not look.
+   */
+  subItemRowsByRelation: Record<string, string[]> | undefined = undefined;
 
   /** Whether the last `fetchActiveBoardTasks` left "not planned" pages out because Notion has more than the limit. */
   get notPlannedLimited(): boolean {
@@ -1224,20 +1230,32 @@ export class NotionIntegration {
   private async withSubItems(pages: NotionPage[], tasks: Task[]): Promise<Task[]> {
     const choice = subItemChoice(this.propertyMapping);
     this.subItemRelationFound = undefined;
+    this.subItemRowsByRelation = undefined;
     if (!this.dataSourceId) return tasks;
     // While nobody chose, a list without any relation property has no sub-items to show: no schema read
     const hasRelation = pages.some((page) => Object.values(page.properties ?? {}).some((value) => (value as { type?: string } | undefined)?.type === 'relation'));
     if (choice.kind !== 'yes' && !hasRelation) return tasks;
     const own = { dataSourceId: this.dataSourceId, databaseId: this.databaseId };
     let relation: SubItemRelation | null;
+    let schema: NotionDatabaseSchema | undefined;
     try {
-      const schema = await this.subItemSchema();
+      schema = await this.subItemSchema();
       relation = choice.kind === 'yes' ? subItemRelationFor(schema, choice.relation, own) : findSubItemRelation(schema, own);
     } catch (error) {
       if (choice.kind !== 'yes') return tasks;
       throw error;
     }
-    if (choice.kind !== 'yes') this.subItemRelationFound = relation?.subItems ?? null;
+    if (choice.kind !== 'yes') {
+      this.subItemRelationFound = relation?.subItems ?? null;
+      // #1061: the settings may pick another self relation by hand; they name its leaving cards from this
+      const rows: Record<string, string[]> = {};
+      for (const name of subItemRelationNames(schema, own)) {
+        const other = subItemRelationFor(schema, name, own);
+        if (other === null) continue;
+        rows[name] = [...splitSubItems(new Map(pages.map((page) => [page.id, relationIds(page.properties?.[other.subItems])]))).rowPages];
+      }
+      this.subItemRowsByRelation = rows;
+    }
     if (relation === null) {
       if (choice.kind !== 'yes') return tasks;
       throw new SourceNotConfiguredError('notion', `The sub-item relation "${choice.relation}" is not in the Notion data source`);
@@ -1323,6 +1341,42 @@ export class NotionIntegration {
       [relation.parent]: { relation: [{ id: parentId }] },
     });
     return result.id;
+  }
+
+  /**
+   * The sub-item of `parentId` an earlier create with an unknown outcome may have made (#1058), by the rule of
+   * `findLandedPage`: the oldest page linked to the parent through the mapped sub-item relation that has `title`, was
+   * created at or after `since` (less the clock slack) and is not in `claimed` (held by another row or a card). `null`
+   * when there is none. A failed query rejects; the caller must not create then.
+   */
+  async findLandedSubItem(parentId: string, title: string, since: number, claimed: ReadonlySet<string> = new Set()): Promise<string | null> {
+    const relation = await this.mappedSubItemRelation();
+    if (relation.parent === null) throw new SourceNotConfiguredError('notion', 'The sub-item relation has no parent side');
+    const from = new Date(landedPageFrom({ since })).toISOString();
+    const response = await this.api.queryDataSource(this.dataSourceId!, {
+      filter: {
+        and: [
+          { property: relation.parent, relation: { contains: parentId } },
+          { property: this.propertyMapping.title, title: { equals: title } },
+          { timestamp: 'created_time', created_time: { on_or_after: from } },
+        ],
+      },
+      sorts: [{ timestamp: 'created_time', direction: 'ascending' }],
+      maxResults: CREATE_LOOKUP_LIMIT,
+    });
+    // Checked again here as well: a transport that ignores the filter must not hand back a page it did not make
+    const doubt = { since, title };
+    const parentSide = relation.parent;
+    const match = (response.results as NotionPage[])
+      .filter((page) => !claimed.has(page.id) && relationIds(page.properties?.[parentSide]).includes(parentId))
+      .map((page) => ({
+        id: page.id,
+        title: (page.properties?.[this.propertyMapping.title]?.title ?? []).map((part) => part.plain_text ?? '').join(''),
+        createdAtMs: page.created_time ? Date.parse(page.created_time) : null,
+      }))
+      .filter((page) => isLandedCandidate(page, doubt))
+      .sort((x, y) => (x.createdAtMs ?? 0) - (y.createdAtMs ?? 0))[0];
+    return match?.id ?? null;
   }
 
   /** Writes a sub-item's title and/or done state (#949): done = the mapped Erledigt status, open = the mapped Offen status. */
