@@ -122,6 +122,17 @@ describe('NotionSource', () => {
     expect(limitReports).toEqual([true])
   })
 
+  it('the list names the pages it holds as rows of a task it does not list (#1073: sub-items of an archived parent); none: no field', async () => {
+    integration.fetchActiveBoardTasks.mockResolvedValue([task()])
+    const withOffBoard = Object.assign(Object.create(integration), { subItemsOffBoard: ['b1', 'b2'] })
+    const source = new NotionSource({
+      isConfigured: () => true, ensureDataSource: async () => true, createInstance: () => withOffBoard as unknown as NotionIntegration,
+      archiveStatus: () => null, notPlannedStatus: () => null, health: () => 'healthy',
+    })
+    expect((await source.fetchActiveList()).rowsOffList).toEqual(['b1', 'b2'])
+    expect(await build().fetchActiveList()).not.toHaveProperty('rowsOffList')
+  })
+
   it('rejects with SourceNotConfiguredError when Notion is not set up, and with an error without a data source', async () => {
     configured = false
     await expect(build().fetchActive()).rejects.toBeInstanceOf(SourceNotConfiguredError)

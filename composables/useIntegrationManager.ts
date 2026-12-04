@@ -65,13 +65,14 @@ export const useIntegrationManager = () => {
 
   /**
    * A Jetzt card that the fetched list holds as a row of another task, and no longer as a task, leaves the board with
-   * the merge (Notion sub-items switched on with a relation the board's question did not offer, #949 D5, #990 review).
+   * the merge (Notion sub-items switched on with a relation the board's question did not offer, #949 D5, #990 review;
+   * a row of a parent the list does not hold, such as an archived one, `rowsOffList`, #1073).
    * Its running timer stops first and its time is pushed as on any stop; the push keeps the card for this merge
    * (`pushing`), the next fetch takes it off.
    */
-  const saveTimeOfCardsBecomingRows = (source: SourceId, fetched: readonly Task[]): void => {
+  const saveTimeOfCardsBecomingRows = (source: SourceId, fetched: readonly Task[], rowsOffList: readonly string[] = []): void => {
     const asTasks = new Set(fetched.map((task) => task.externalId));
-    const asRows = new Set(fetched.flatMap((task) => (task.subtasks ?? []).map((row) => row.externalId)));
+    const asRows = new Set([...fetched.flatMap((task) => (task.subtasks ?? []).map((row) => row.externalId)), ...rowsOffList]);
     for (const card of tasksStore.tasks) {
       if (card.source !== source || card.status !== TaskStatus.Progress || card.externalId === null) continue;
       if (!asRows.has(card.externalId) || asTasks.has(card.externalId)) continue;
@@ -102,9 +103,11 @@ export const useIntegrationManager = () => {
     let readInParts = false;
     // Its completed tasks and sub tasks may be incomplete (#952, #994, #999): the merge keeps every one the list lacks
     let doneTasksPartial = false;
+    // Pages the list holds as rows of a task it does not list (#1073): a Jetzt card among them saves its time first
+    let rowsOffList: readonly string[] = [];
     const fetchStartedAt = Date.now();
     try {
-      if (adapter.fetchActiveList) ({ tasks, partialNotPlanned, readInParts = false, doneTasksPartial = false } = await adapter.fetchActiveList());
+      if (adapter.fetchActiveList) ({ tasks, partialNotPlanned, readInParts = false, doneTasksPartial = false, rowsOffList = [] } = await adapter.fetchActiveList());
       else tasks = await adapter.fetchActive();
     } catch (error) {
       console.error(`[IntegrationManager] Fetching ${source} failed:`, error);
@@ -147,7 +150,7 @@ export const useIntegrationManager = () => {
     const timeWritable = adapter.timeWritable ? await adapter.timeWritable().catch(() => true) : true;
     // The schema read took a while: the board can have moved on
     if (ticket.isStale()) return [];
-    saveTimeOfCardsBecomingRows(source, tasks);
+    saveTimeOfCardsBecomingRows(source, tasks, rowsOffList);
     tasksStore.mergeTasks(source, tasks, {
       replaceOthers: completesSwitch,
       heldTime: adapter.timeHolding?.(),

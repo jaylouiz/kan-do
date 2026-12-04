@@ -275,6 +275,12 @@ export class NotionIntegration {
    */
   subItemRowsByRelation: Record<string, string[]> | undefined = undefined;
 
+  /**
+   * The board pages the last `fetchActiveBoardTasks` left out as sub-items of a kan-do page off the board (#1073,
+   * `subItemsOfHeldParents`): rows of a task the list does not hold. A Jetzt card among them saves its time before the
+   * merge takes it off (`FetchedTasks.rowsOffList`). Empty when there are none or the choice is not yes.
+   */
+  subItemsOffBoard: string[] = [];
   /** Whether the last `fetchActiveBoardTasks` left "not planned" pages out because Notion has more than the limit. */
   get notPlannedLimited(): boolean {
     return this.notPlannedPartial.length > 0;
@@ -1222,7 +1228,8 @@ export class NotionIntegration {
    * Notion sub-items (#949): the parents' sub-items on the fetched tasks, by the connection's choice (D4). Open or no: a
    * parent with sub-items gets them as its read-only preview (`Task.sourceSubItems`; the board asks only while the
    * choice is open, the settings list the cards a later yes takes off), every page stays a task. Yes: a parent gets them as its `subtasks`, and a sub-item page on the board is a row, not a task (D2,
-   * `splitSubItems`). Sub-items outside the board's statuses (a done one, one not planned past the cap) are read with
+   * `splitSubItems`); a sub-item of a kan-do page off the board (an archived parent, #1073) is no task either
+   * (`subItemsOfHeldParents`). Sub-items outside the board's statuses (a done one, one not planned past the cap) are read with
    * one more query on the parent relation. The mapped relation gone from the schema rejects as not configured (the
    * connection's repair state), so no card or row changes until it is repaired; while the choice is open a schema read
    * that fails only leaves the preview out.
@@ -1231,6 +1238,7 @@ export class NotionIntegration {
     const choice = subItemChoice(this.propertyMapping);
     this.subItemRelationFound = undefined;
     this.subItemRowsByRelation = undefined;
+    this.subItemsOffBoard = [];
     if (!this.dataSourceId) return tasks;
     // While nobody chose, a list without any relation property has no sub-items to show: no schema read
     const hasRelation = pages.some((page) => Object.values(page.properties ?? {}).some((value) => (value as { type?: string } | undefined)?.type === 'relation'));
@@ -1262,8 +1270,12 @@ export class NotionIntegration {
     }
 
     const board = new Map(pages.map((page) => [page.id, relationIds(page.properties?.[relation.subItems])]));
-    const split = splitSubItems(board);
-    if (split.rowsOf.size === 0) return tasks;
+    let split = splitSubItems(board);
+    const offBoard = choice.kind === 'yes' ? await this.subItemsOfHeldParents(pages, board, split.rowPages, relation) : new Set<string>();
+    if (choice.kind === 'yes') this.subItemsOffBoard = [...offBoard];
+    // A page off the board is a row of its parent, so it is no parent itself: its own sub-items stay cards (D2)
+    if (offBoard.size > 0) split = splitSubItems(new Map([...board].filter(([pageId]) => !offBoard.has(pageId))));
+    if (split.rowsOf.size === 0 && offBoard.size === 0) return tasks;
 
     const pageById = new Map(pages.map((page) => [page.id, page]));
     const missing = new Set([...split.rowsOf.values()].flat().filter((id) => !pageById.has(id)));
@@ -1290,12 +1302,54 @@ export class NotionIntegration {
     const result: Task[] = [];
     for (const task of tasks) {
       const pageId = task.externalId ?? task.id;
-      if (choice.kind === 'yes' && split.rowPages.has(pageId)) continue;
+      if (choice.kind === 'yes' && (split.rowPages.has(pageId) || offBoard.has(pageId))) continue;
       const rows = (split.rowsOf.get(pageId) ?? []).flatMap((id) => rowOf(id) ?? []);
       if (rows.length === 0) result.push(task);
       else result.push(choice.kind === 'yes' ? { ...task, subtasks: rows } : { ...task, sourceSubItems: rows });
     }
     return result;
+  }
+
+  /**
+   * The board pages that are sub-items of a kan-do page off the board (#1073): their parent is in a status kan-do maps
+   * but was not fetched (the archive status, a "not planned" status past the cap, a status read late). Under a yes they
+   * belong to that parent and are no task of their own; a page whose parent is in a status kan-do does not map stays
+   * one (D2, #1061). Notion hides a trashed parent from the relation, so a sub-item of a deleted parent is not found
+   * here (#1076). Candidates are the pages that are no row and whose parent relation names no board page (a sub-item
+   * of a sub-item keeps D2); their parents come from one query per 100 on the sub-item relation, matched by each
+   * candidate's own parent relation (a parent's relation may be cut at 25). Writes nothing; a failed query rejects.
+   */
+  private async subItemsOfHeldParents(pages: NotionPage[], board: ReadonlyMap<string, readonly string[]>, rowPages: ReadonlySet<string>, relation: SubItemRelation): Promise<Set<string>> {
+    const offBoard = new Set<string>();
+    const parentSide = relation.parent;
+    if (!parentSide || !this.dataSourceId) return offBoard;
+    const parentsOf = new Map<string, string[]>();
+    for (const page of pages) {
+      if (rowPages.has(page.id)) continue;
+      const parents = relationIds(page.properties?.[parentSide]).filter((id) => id !== page.id);
+      if (parents.length > 0 && !parents.some((id) => board.has(id))) parentsOf.set(page.id, parents);
+    }
+    if (parentsOf.size === 0) return offBoard;
+
+    const asked = new Set([...parentsOf.values()].flat());
+    const held = new Set<string>();
+    const kanDoStatuses = [
+      this.statusMapping.today, this.statusMapping.doing, this.statusMapping.waiting, this.statusMapping.done,
+      this.statusMapping.archive, ...this.notPlannedStatuses(),
+    ].filter((name): name is string => typeof name === 'string' && name !== '');
+    const candidates = [...parentsOf.keys()];
+    for (let start = 0; start < candidates.length; start += 100) {
+      const chunk = candidates.slice(start, start + 100);
+      const response = await this.api.queryDataSource(this.dataSourceId, {
+        filter: { or: chunk.map((id) => ({ property: relation.subItems, relation: { contains: id } })) },
+      });
+      // Only what the filter asked for: a transport that ignores it (the stub) must not take a card off the board
+      for (const page of response.results as NotionPage[]) {
+        if (asked.has(page.id) && kanDoStatuses.includes(this.statusNameOf(page))) held.add(page.id);
+      }
+    }
+    for (const [pageId, parents] of parentsOf) if (parents.some((id) => held.has(id))) offBoard.add(pageId);
+    return offBoard;
   }
 
   /** The data source's schema for the sub-item relation (#949), memoized for a while (`subItemSchemaCache`). */

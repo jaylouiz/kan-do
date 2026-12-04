@@ -4,7 +4,8 @@
  * properties of a database on itself (a "dual" relation: "Sub-item" lists a page's sub-items in order, "Parent item"
  * the page it belongs to). This module finds that pair in a schema and splits a fetched list into tasks and rows by
  * the issue's rule D2: only a sub-item whose parent is a task in kan-do becomes a row of it, so a sub-item of a
- * sub-item, or one whose parent is outside the board's filter, stays a task of its own. Nothing here calls Notion.
+ * sub-item, or one whose parent is outside the board's filter, stays a task of its own (except a parent kan-do holds
+ * off the board, such as an archived one: `NotionIntegration.subItemsOfHeldParents`, #1073). Nothing here calls Notion.
  */
 import type { NotionDatabaseSchema, NotionPropertyMapping, NotionPropertyType } from '~/types/notion'
 
