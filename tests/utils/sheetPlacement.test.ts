@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isUsableOrigin, keepInside, placeSheet, SHEET_MARGIN, SHEET_MAX_WIDTH, sheetHeight, sheetMaxHeight, sheetWidth } from '~/utils/sheetPlacement'
+import { cardRatio, isUsableOrigin, keepInside, placeSheet, SHEET_MARGIN, SHEET_MAX_WIDTH, sheetHeight, sheetMaxHeight, sheetWidth } from '~/utils/sheetPlacement'
 
 const viewport = { width: 1280, height: 800 }
 const card = { x: 500, y: 300, w: 288, h: 132 }
@@ -19,11 +19,14 @@ describe('sheetPlacement', () => {
   })
 
   it('has one frame height that follows the width, or the window when that is shorter (#870)', () => {
-    expect(sheetHeight(720, 728)).toBe(403)
-    expect(sheetHeight(720, 1000)).toBe(403)
+    expect(sheetHeight(720, 728)).toBe(388)
+    expect(sheetHeight(720, 1000)).toBe(388)
     expect(sheetHeight(720, 300)).toBe(300)
-    expect(sheetHeight(568, 728)).toBe(318)
+    expect(sheetHeight(568, 728)).toBe(306)
     expect(sheetHeight(0, 0)).toBe(0)
+    expect(sheetHeight(720, 1000, 0.5)).toBe(360)
+    expect(cardRatio(0, 0)).toBeCloseTo(8.25 / 15.3)
+    expect(cardRatio(200, 100)).toBe(0.5)
   })
 
   it('centres the sheet on the card', () => {

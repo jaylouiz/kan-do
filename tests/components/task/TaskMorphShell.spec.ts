@@ -88,7 +88,7 @@ describe('TaskMorphShell', () => {
     expect(grow!.options.duration).toBe(340)
     const [from, to] = grow!.keyframes
     expect(from).toMatchObject({ left: '500px', top: '300px', width: '288px', height: '132px' })
-    // The frame is 720 x 403 (56 % of the width) around the card's centre (644, 366), whatever the content's natural height is
+    // The frame is 720 x 388 (the card's ratio) around the card's centre (644, 366), whatever the content's natural height is
     expect(to).toMatchObject({ left: '284px', top: '165px', width: '720px', height: '403px' })
     expect(panel()?.style.left).toBe('284px')
     // The card's face scales by the sheet's width over the card's, from the panel's corner, and dissolves
