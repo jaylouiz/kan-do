@@ -484,4 +484,24 @@ describe.skipIf(!enabled)('Notion sub-items against the sandbox (#949)', () => {
     const after = await yes.fetchActiveBoardTasks()
     expect(after.find((task) => task.externalId === parent.id)?.subtasks?.map((row) => row.externalId)).toEqual([third, second])
   })
+
+  // #1073: Notion keeps a sub-item's parent relation when the parent gets the archive status (it hides a trashed parent
+  // from it, #1076), so the lookup on the sub-item relation finds the archived parent and the open sub-item is no card;
+  // a parent in a status kan-do does not map keeps its sub-item a card (#949 D2).
+  it('a parent in the archive status takes its open sub-item off the board; a parent in an unmapped status does not', async () => {
+    const yes = integrationWith('Sub-item')
+    const archived = await yes.createTask({ title: 'Archivierte Elternaufgabe', status: TaskStatus.Open })
+    const orphan = await yes.createSubItem(archived.id, 'Offener Schritt')
+    const elsewhere = await yes.createTask({ title: 'Elternaufgabe im Backlog', status: TaskStatus.Open })
+    const kept = await yes.createSubItem(elsewhere.id, 'Schritt bleibt Karte')
+    await notion.pages.update({ page_id: archived.id, properties: { Status: { select: { name: config.statusMapping.archive } } } as never })
+    await notion.pages.update({ page_id: elsewhere.id, properties: { Status: { select: { name: 'Backlog' } } } as never })
+
+    resetStatusTypeCache()
+    const tasks = await integrationWith('Sub-item').fetchActiveBoardTasks()
+    const ids = tasks.map((task) => task.externalId)
+    expect(ids).not.toContain(orphan)
+    expect(ids).not.toContain(archived.id)
+    expect(ids).toContain(kept)
+  })
 })

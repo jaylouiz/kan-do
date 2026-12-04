@@ -39,14 +39,21 @@ const page = (id: string, status: string, children: string[] = [], parent: strin
   },
 })
 
-/** Answers the proxy: the board query, the sub-item query (filtered on the parent relation), the schema, writes. */
-const mockProxy = (board: any[], extra: any[] = [], schema: any = SCHEMA, parentRelation: { relation: Array<{ id: string }>, has_more: boolean } = { relation: [], has_more: false }) => {
+/**
+ * Answers the proxy: the board query, the sub-item query (filtered on the parent relation), the parent lookup (filtered
+ * on the sub-item relation, #1073: `parents`, or a 400 with `failParents`), the schema, writes.
+ */
+const mockProxy = (board: any[], extra: any[] = [], schema: any = SCHEMA, parentRelation: { relation: Array<{ id: string }>, has_more: boolean } = { relation: [], has_more: false }, lookup: { parents?: any[]; failParents?: boolean } = {}) => {
   const queries: any[] = []
   const writes: Array<{ url: string; body: any }> = []
   vi.stubGlobal('fetch', vi.fn((url: string, init?: { method?: string; body?: string }) => {
     const body = init?.body ? JSON.parse(init.body) : {}
     if (url === '/api/notion/query-data-source') {
       queries.push(body)
+      if (JSON.stringify(body.filter ?? {}).includes('"property":"Sub-item"')) {
+        if (lookup.failParents) return Promise.resolve({ ok: false, status: 400, json: () => Promise.resolve({ code: 'NOTION_API_ERROR', message: 'bad request' }) })
+        return Promise.resolve({ ok: true, json: () => Promise.resolve({ results: lookup.parents ?? [] }) })
+      }
       const isSubItemQuery = JSON.stringify(body.filter ?? {}).includes('"relation"')
       return Promise.resolve({ ok: true, json: () => Promise.resolve({ results: isSubItemQuery ? extra : board }) })
     }
@@ -195,6 +202,83 @@ describe('fetch', () => {
   it('the mapped relation gone from Notion rejects as not configured (repair state), nothing merges', async () => {
     mockProxy(BOARD, EXTRA, { Name: SCHEMA.Name, Status: SCHEMA.Status })
     await expect(makeSut('Sub-item').fetchActiveBoardTasks()).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
+  })
+})
+
+// #1073: a sub-item whose parent is a kan-do page off the board (the archive status, a "not planned" status past the
+// cap) is no card under a yes; one whose parent is in a status kan-do does not map stays one (#949 D2, #1061).
+describe('fetch: sub-items of a parent off the board (#1073)', () => {
+  const heldMapping = { ...statusMapping, archive: 'Archiv', notPlanned: ['Irgendwann'] }
+  const makeHeldSut = (subtasks: string | null | undefined) =>
+    new NotionIntegration('tkn', 'db1', { title: 'Name', status: 'Status', ...(subtasks === undefined ? {} : { subtasks }) } as any, heldMapping as any, undefined, 'ds-1')
+  const lookups = (queries: any[]) => queries.filter((q) => JSON.stringify(q.filter ?? {}).includes('"property":"Sub-item"'))
+  const ORPHANS = [page('a1', 'Heute', [], ['arch']), page('a2', 'Jetzt', [], ['arch']), page('n1', 'Wartet', [], ['held']), page('b1', 'Heute', [], ['backlog']), page('top', 'Heute')]
+  const PARENTS = [page('arch', 'Archiv', ['a1', 'a2']), page('held', 'Irgendwann', ['n1']), page('backlog', 'Backlog', ['b1'])]
+
+  it('a parent in the archive or a "not planned" status takes its sub-items off the board; an unmapped status keeps them as cards', async () => {
+    const { queries, writes } = mockProxy(ORPHANS, [], SCHEMA, undefined, { parents: PARENTS })
+    const tasks = await makeHeldSut('Sub-item').fetchActiveBoardTasks()
+    expect(tasks.map((t) => t.id)).toEqual(['b1', 'top'])
+    // One lookup on the sub-item relation for the pages whose parent is not on the board; nothing is written
+    expect(lookups(queries).map((q) => q.filter)).toEqual([{ or: ['a1', 'a2', 'n1', 'b1'].map((id) => ({ property: 'Sub-item', relation: { contains: id } })) }])
+    expect(writes).toEqual([])
+  })
+
+  it('the parent is matched by the sub-item\'s own parent relation: a parent whose relation Notion cuts (more than 25) still counts', async () => {
+    mockProxy([page('a1', 'Heute', [], ['arch'])], [], SCHEMA, undefined, { parents: [page('arch', 'Archiv', [])] })
+    expect(await makeHeldSut('Sub-item').fetchActiveBoardTasks()).toEqual([])
+  })
+
+  it('a page in the lookup\'s answer that is not the sub-item\'s parent takes nothing off the board', async () => {
+    // The stub ignores filters: it answers with pages nobody asked for, even ones listing the sub-item
+    const board = [page('a1', 'Heute', [], ['elsewhere']), page('top', 'Heute', [], [])]
+    mockProxy(board, [], SCHEMA, undefined, { parents: [page('arch', 'Archiv', ['a1']), page('other', 'Archiv', ['a1'])] })
+    expect((await makeHeldSut('Sub-item').fetchActiveBoardTasks()).map((t) => t.id)).toEqual(['a1', 'top'])
+  })
+
+  it('a parent on the board keeps the rule as it was: its sub-items are rows, a grandchild stays a card, no lookup', async () => {
+    const { queries } = mockProxy(BOARD.slice(0, 3), EXTRA, SCHEMA, undefined, { parents: PARENTS })
+    const tasks = await makeHeldSut('Sub-item').fetchActiveBoardTasks()
+    expect(tasks.map((t) => t.id)).toEqual(['parent', 'g1'])
+    expect(lookups(queries)).toEqual([])
+  })
+
+  it('archived, then back on the board: the sub-items are rows again, never cards', async () => {
+    mockProxy([page('a1', 'Heute', [], ['arch'])], [], SCHEMA, undefined, { parents: [page('arch', 'Archiv', ['a1'])] })
+    const sut = makeHeldSut('Sub-item')
+    expect(await sut.fetchActiveBoardTasks()).toEqual([])
+    mockProxy([page('arch', 'Heute', ['a1']), page('a1', 'Heute', [], ['arch'])], [], SCHEMA, undefined, { parents: [] })
+    const back = await sut.fetchActiveBoardTasks()
+    expect(back.map((t) => t.id)).toEqual(['arch'])
+    expect(back[0]!.subtasks!.map((r) => r.externalId)).toEqual(['a1'])
+  })
+
+  it('more than 100 candidates: one lookup per 100', async () => {
+    const many = Array.from({ length: 101 }, (_, i) => page(`o${i}`, 'Heute', [], ['arch']))
+    const { queries } = mockProxy(many, [], SCHEMA, undefined, { parents: [page('arch', 'Archiv', [])] })
+    expect(await makeHeldSut('Sub-item').fetchActiveBoardTasks()).toEqual([])
+    expect(lookups(queries).map((q) => q.filter.or.length)).toEqual([100, 1])
+  })
+
+  it('a failed lookup rejects the fetch (no partial list merges)', async () => {
+    mockProxy(ORPHANS, [], SCHEMA, undefined, { failParents: true })
+    await expect(makeHeldSut('Sub-item').fetchActiveBoardTasks()).rejects.toBeTruthy()
+  })
+
+  it('choice open or no: no lookup, every page stays a task (#949 D4)', async () => {
+    for (const choice of [undefined, null]) {
+      const { queries } = mockProxy(ORPHANS, [], SCHEMA, undefined, { parents: PARENTS })
+      const tasks = await makeHeldSut(choice).fetchActiveBoardTasks()
+      expect(tasks.map((t) => t.id)).toEqual(['a1', 'a2', 'n1', 'b1', 'top'])
+      expect(lookups(queries)).toEqual([])
+    }
+  })
+
+  it('a relation without a parent side cannot name a parent: no lookup, the pages stay cards', async () => {
+    const schema = { ...SCHEMA, 'Sub-item': { ...SCHEMA['Sub-item'], relation: { data_source_id: 'ds-1', type: 'dual_property', dual_property: {} } } }
+    const { queries } = mockProxy(ORPHANS, [], schema, undefined, { parents: PARENTS })
+    expect((await makeHeldSut('Sub-item').fetchActiveBoardTasks()).map((t) => t.id)).toEqual(['a1', 'a2', 'n1', 'b1', 'top'])
+    expect(lookups(queries)).toEqual([])
   })
 })
 
