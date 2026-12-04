@@ -16,3 +16,4 @@ Moved from root `CLAUDE.md` "Testing" (#901). E2E rules: `.claude/rules/e2e.md`.
 - **Composables**: mock deps via `vi.doMock` before importing the module
 - **Server routes**: `supertest` + `h3` (see `server/api/__tests__/`)
 - **Record/Map state**: use `.get()`, `.has()`, `.size` — never bracket access
+- **A plain failed write in a source test**: use a 400 or 403 error. A 502 or status 0 is an unknown outcome (`createOutcomeUnknown`): it makes the task a doubt and the retry stays quiet, so the test passes for the wrong reason.
