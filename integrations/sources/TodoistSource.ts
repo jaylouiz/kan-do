@@ -8,7 +8,7 @@
  * `useTaskSources` imports this adapter on every board, and a board without Todoist must not download the SDK.
  * `tests/config/lazy-sdk.test.ts` fails on a static import.
  */
-import type { Subtask, Task } from '~/types/task'
+import type { CreateUncertain, Subtask, Task } from '~/types/task'
 import type { IntegrationHealth } from '~/types/integration'
 import { TaskStatus } from '~/types/taskStatus'
 import type { TodoistIntegration } from '~/integrations/TodoistIntegration'
@@ -177,6 +177,32 @@ export class TodoistSource implements TaskSourceAdapter {
   async removeSubtask(externalId: string): Promise<void> {
     const token = this.token()
     await (await this.load(token)).deleteTask(externalId)
+  }
+
+  /**
+   * A row deleted while its create had not resolved (#1065): the create is repeated under its request id, so Todoist
+   * answers with the child it made (#1028) or makes it now, and that child is deleted. A repeat Todoist refuses made
+   * nothing, and a delete answered 404 finds the child gone already: both are done. Without a request id there is nothing
+   * to identify the child by.
+   */
+  async removeLandedSubtask(parent: Task, pending: { requestId?: string; createUncertain?: CreateUncertain }): Promise<void> {
+    const token = this.token()
+    const { requestId } = pending
+    if (requestId === undefined) return
+    const todoist = await this.load(token)
+    let childId: string
+    try {
+      childId = await todoist.addSubtask(externalIdOf(parent), { title: pending.createUncertain?.title ?? '', requestId })
+    } catch (error) {
+      if ((error as { createRefused?: unknown } | null)?.createRefused === true) return
+      throw error
+    }
+    try {
+      await todoist.deleteTask(childId)
+    } catch (error) {
+      if ((error as { httpStatusCode?: number } | null)?.httpStatusCode === 404) return
+      throw error
+    }
   }
 
   archivesAsStatus(): boolean {

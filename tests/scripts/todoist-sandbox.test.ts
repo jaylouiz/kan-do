@@ -239,6 +239,22 @@ describe('probe', () => {
     expect(out.join('\n')).toMatch(/check 5: answers 200 and 200; same id mapped: true; tasks with that content: 1 /)
   })
 
+  it('check 6 repeats a sub task item_add under its uuid with other args and deletes the child it maps to (#1065)', async () => {
+    const todoist = fakeTodoist()
+    const out: string[] = []
+    await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: line => out.push(line) })
+    const contentOf = (c: { body?: unknown }) => (c.body as { commands: { args: { content: string } }[] }).commands[0]!.args.content
+    const syncs = todoist.calls.filter(c => c.path === '/sync' && ['probe settle uuid', 'Untitled'].includes(contentOf(c)))
+    expect(syncs).toHaveLength(2)
+    const [first, replay] = syncs.map(c => (c.body as { commands: Record<string, unknown>[] }).commands[0]!)
+    expect(replay!.uuid).toBe(first!.uuid)
+    expect(replay!.args).not.toHaveProperty('child_order')
+    expect(todoist.calls.slice(todoist.calls.indexOf(syncs[1]!) + 1).some(c => c.method === 'DELETE')).toBe(true)
+    expect(out.join('\n')).toContain('"6 settle replay, other args"')
+    // The fake lists every task for any `parent_id`, so the child counts are only meaningful against the real API
+    expect(out.join('\n')).toMatch(/check 6: answers 200 and 200; replay mapped to the first child: true; .*delete answered 200/)
+  })
+
   it('reorders with child_order, as the SDK sends it', async () => {
     const todoist = fakeTodoist()
     await run(['probe'], { security: keychain(), fetch: todoist.fetchImpl, out: () => {} })

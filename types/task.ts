@@ -93,7 +93,9 @@ export interface PendingSync {
    * The request id of each sub task create that has not resolved yet (#952), by the row's kan-do `id`
    * (`tasksStore.subtaskRequestId`): stored before the create goes out, so a retry after a lost answer sends the same id,
    * also after a restart, and the source runs it once (Todoist: the Sync command's `uuid`, #1028); dropped when the
-   * create resolved (`noteSubtaskWrite`) or the source refused it (`dropSubtaskRequest`), and with the marker. A later create of
+   * create resolved (`noteSubtaskWrite`) or the source refused it (`dropSubtaskRequest`), and with the marker. An entry
+   * outlives its row: a row deleted before its create resolved keeps it until the push settled the create at the source
+   * (`removeLandedSubtask`, #1065), so the next fetch does not bring the row back. A later create of
    * the same row (an undo after a pushed delete, the 404 path, a restore with its new marker) is a new attempt with a new
    * id. Additive and tolerant: a malformed value reads as none, a bad entry is dropped (`normalizePendingSync`).
    */
@@ -103,7 +105,8 @@ export interface PendingSync {
    * the source (a timeout, a dropped connection, a 5xx). Set by `useTaskSync.pushSubtasks` (`tasksStore.markSubtaskCreateUncertain`:
    * the first attempt's `since`, the last one's `at` and title), handed to the adapter's next create of that row, which
    * looks the item up first and adopts it (Notion takes no request id, `NotionSource.addSubtask`); dropped when the
-   * create resolved (`noteSubtaskWrite`) and with the marker. Additive and tolerant: a malformed value reads as none, a
+   * create resolved (`noteSubtaskWrite`) and with the marker. A row deleted while in doubt keeps its entry until the push
+   * found and removed the item (`removeLandedSubtask`, #1065). Additive and tolerant: a malformed value reads as none, a
    * bad entry is dropped (`normalizePendingSync`), which only costs the lookup.
    */
   subtaskCreatesUncertain?: Record<string, CreateUncertain>;

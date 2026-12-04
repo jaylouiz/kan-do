@@ -467,6 +467,108 @@ describe('sub tasks through useTaskSync (#940)', () => {
         expect(requestIds).toHaveLength(2)
         expect(requestIds[1]).not.toBe(first)
       })
+
+      describe('a row deleted while its create is in doubt (#1065)', () => {
+        const fetchParent = (subtasks?: Subtask[]) => useTasksStore().mergeTasks('todoist', [task('p1', 'todoist', subtasks ? { subtasks } : {})])
+
+        it('a fetch landing before the push lists the child: the row does not come back, the push replays the create and deletes the child', async () => {
+          addParent()
+          lost.add('add:Eins')
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          const first = requestIds[0]
+          // Deleted while offline: the push cannot settle it, the marker stays with the request id
+          unreachable = true
+          expect(await useTaskSync().editSubtasks('p1', [])).toBe(false)
+          unreachable = false
+          expect(stored('p1').pendingSync?.subtaskRequests).toEqual({ s1: first })
+
+          fetchParent([row('td-1', 'Eins', false, 'td-1')])
+          expect(stored('p1').subtasks).toBeUndefined()
+
+          restart()
+          await useTaskSync().syncPendingChanges()
+          await settled('p1')
+          // The replay is the same Sync command: Todoist answers with the child it made, which is deleted
+          expect(requestIds).toEqual([first, first])
+          expect(created).toBe(1)
+          expect(sdkCalls).toContain('delete:td-1')
+          expect(stored('p1').pendingSync).toBeUndefined()
+
+          fetchParent()
+          expect(stored('p1').subtasks).toBeUndefined()
+        })
+
+        it('a create that never reached Todoist: the replay makes the child and the delete removes it (net nothing)', async () => {
+          addParent()
+          unreachable = true
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          const kept = stored('p1').pendingSync?.subtaskRequests?.s1
+          expect(kept).toBeDefined()
+          await useTaskSync().editSubtasks('p1', [])
+          unreachable = false
+
+          await useTaskSync().syncPendingChanges()
+          await settled('p1')
+          expect(requestIds).toEqual([kept])
+          expect(sdkCalls.at(-1)).toBe('delete:td-1')
+          expect(stored('p1').pendingSync).toBeUndefined()
+        })
+
+        it('a delete answered 404 (the child is gone already) settles it', async () => {
+          addParent()
+          lost.add('add:Eins')
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          gone.add('td-1')
+          await useTaskSync().editSubtasks('p1', [])
+          await settled('p1')
+          expect(stored('p1').pendingSync).toBeUndefined()
+        })
+
+        it('a replay Todoist refuses made nothing: settled without a delete', async () => {
+          addParent()
+          unreachable = true
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          unreachable = false
+          refused.add('add:Eins')
+          await useTaskSync().editSubtasks('p1', [])
+          await settled('p1')
+          expect(sdkCalls.some((call) => call.startsWith('delete:'))).toBe(false)
+          expect(stored('p1').pendingSync).toBeUndefined()
+        })
+
+        it('a failed delete keeps the request id and the marker; the next push replays the same id and deletes', async () => {
+          addParent()
+          lost.add('add:Eins')
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          const first = requestIds[0]
+          failing.add('delete:td-1')
+          expect(await useTaskSync().editSubtasks('p1', [])).toBe(false)
+          expect(stored('p1').pendingSync?.subtaskRequests).toEqual({ s1: first })
+
+          await useTaskSync().syncPendingChanges()
+          await settled('p1')
+          expect(requestIds).toEqual([first, first, first])
+          expect(created).toBe(1)
+          expect(sdkCalls.filter((call) => call === 'delete:td-1')).toHaveLength(1)
+          expect(stored('p1').pendingSync).toBeUndefined()
+        })
+
+        it('a row deleted and brought back while offline is created once: the delete keeps the request id', async () => {
+          addParent()
+          lost.add('add:Eins')
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          unreachable = true
+          await useTaskSync().editSubtasks('p1', [])
+          await useTaskSync().editSubtasks('p1', [row('s1', 'Eins')])
+          unreachable = false
+          await useTaskSync().syncPendingChanges()
+          await settled('p1')
+          expect(created).toBe(1)
+          expect(sdkCalls.some((call) => call.startsWith('delete:'))).toBe(false)
+          expect(rowsOf('p1')).toEqual([['Eins', false, 'td-1']])
+          expect(stored('p1').pendingSync).toBeUndefined()
+        })
+      })
     })
 
     it('a tick answered 404 (Todoist holds the child closed or no longer) counts as done: no new child, the row stays ticked', async () => {

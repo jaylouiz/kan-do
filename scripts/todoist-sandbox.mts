@@ -198,7 +198,7 @@ async function deleteProjects(client: Client, projects: Project[]): Promise<void
 }
 
 // ---------------------------------------------------------------------------
-// Probe: the live checks of #991 (1-3), #1028 (4) and #1029 (5)
+// Probe: the live checks of #991 (1-3), #1028 (4), #1029 (5) and #1065 (6)
 // ---------------------------------------------------------------------------
 
 export interface ProbeStep { check: string; request: string; requestKeys: string; status: number; responseShape: string }
@@ -270,6 +270,20 @@ export async function probe(client: Client, projectId: string): Promise<{ steps:
   const readDeleted = await send('5 restore item_add, same uuid', 'GET', `/tasks/${restoredId}`)
   const liveAfter = await countRestored()
   notes.push(`check 5: answers ${made.status} and ${madeAgain.status}; same id mapped: ${restoredId !== undefined && restoredId === restoreMapped(madeAgain)}; tasks with that content: ${liveOnce} (1 = Todoist ran the command once); due date set: ${dueSet}; after the delete the repeat answered ${afterDelete.status}, mapped to the deleted id: ${restoreMapped(afterDelete) === restoredId}; reading that id answered ${readDeleted.status}${readDeleted.status === 200 ? ` (is_deleted: ${String((readDeleted.body as { is_deleted?: boolean }).is_deleted)})` : ''}; tasks with that content now: ${liveAfter} (0 = the repeat made nothing)`)
+
+  // 6. The settle of a deleted row's create (#1065): the sub task item_add is repeated under its uuid with other args
+  // (no child_order, another content: the row is gone, so kan-do no longer knows its position), the child it maps to is
+  // deleted. Does Todoist still answer with the first child and make nothing?
+  const settleParent = idOf(await send('6 settle replay, other args', 'POST', '/tasks', { content: 'probe settle parent', project_id: projectId }))
+  const settleUuid = randomUUID()
+  const settleMapped = (answer: Answer) => ((answer.body as { temp_id_mapping?: Record<string, string> } | null)?.temp_id_mapping ?? {})[settleUuid]
+  const original = await send('6 settle replay, other args', 'POST', '/sync', { commands: [{ type: 'item_add', uuid: settleUuid, temp_id: settleUuid, args: { content: 'probe settle uuid', parent_id: settleParent, child_order: 1 } }] })
+  const replay = await send('6 settle replay, other args', 'POST', '/sync', { commands: [{ type: 'item_add', uuid: settleUuid, temp_id: settleUuid, args: { content: 'Untitled', parent_id: settleParent } }] })
+  const settleChildren = (await listAll<Task>(client, `/tasks?parent_id=${settleParent}`)).length
+  const settledId = settleMapped(replay)
+  const removed = settledId === undefined ? undefined : await send('6 settle replay, other args', 'DELETE', `/tasks/${settledId}`)
+  const leftChildren = (await listAll<Task>(client, `/tasks?parent_id=${settleParent}`)).length
+  notes.push(`check 6: answers ${original.status} and ${replay.status}; replay mapped to the first child: ${settledId !== undefined && settledId === settleMapped(original)}; children after the replay: ${settleChildren} (1 = the replay made nothing); delete answered ${removed?.status ?? 'not sent'}; children left: ${leftChildren} (0 = settled)`)
   return { steps, notes }
 }
 
