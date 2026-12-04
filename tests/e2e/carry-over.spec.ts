@@ -225,8 +225,11 @@ test.describe('Unterteilen with Apple Intelligence (#948), Mac app stub', () => 
   test('a failure shows one error toast and changes nothing', async ({ page, context }) => {
     const triage = await open(page, context, { availability: 'available', error: 'timeout' })
     await triage.getByTestId('carry-over-split').click()
-    // By text, not by role: the open sheet is modal, so the toast region is hidden from the accessibility tree
-    await expect(page.getByText('Gerade konnten keine Teilaufgaben vorgeschlagen werden.')).toHaveCount(1)
+    // Scoped to the toast list, not the page: Nuxt UI keeps a hidden live-region copy of every toast, so a page-wide text
+    // match is 1 only in the first frames, before the copy renders (a slow CI runner never sees that window, #1062)
+    const viewport = page.locator('[data-slot="viewport"]')
+    await expect(viewport.getByText('Gerade konnten keine Teilaufgaben vorgeschlagen werden.')).toHaveCount(1)
+    await expect(viewport.locator('> li')).toHaveCount(1)
     await expect(triage.getByTestId('carry-over-split')).toBeEnabled()
     // The disabled loading state dropped the focus: the failure gives it back to the button
     await expect(triage.getByTestId('carry-over-split')).toBeFocused()
