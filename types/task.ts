@@ -63,7 +63,8 @@ export interface PendingSync {
    * A create of this never-created task ended with an unknown outcome (a timeout, a network error, a 5xx: the page may
    * exist, #528). `since` is the epoch ms of the first such attempt, `at` the last, `title` the title the last one sent (the title can
    * be edited while the task waits). While it is set the next create looks the page up first and adopts it instead of
-   * making a second one. Absent: no create is in doubt.
+   * making a second one. Also noted before every create goes out (`tasksStore.beginCreate`, #1091), so a create cut off
+   * by closing the app is looked up after the restart; the answer resolves it. Absent: no create is in doubt.
    */
   createUncertain?: CreateUncertain;
   /**

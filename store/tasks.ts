@@ -942,6 +942,52 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
+   * A create of the task's own page is about to go out (#1091): its doubt is noted on the marker first
+   * (`markCreateUncertain`, the attempt's time and the title sent), so an app that closes or reloads before the answer
+   * leaves the record a restart reads as "the page may exist", and the next create looks it up instead of making a
+   * second page. The answer ends it: a create that answered drops it (`completeCreate`, `completeMoveCreate`), an unknown
+   * outcome keeps it, an answer that says nothing was made puts back what was there before (`takeBackCreate`). The same
+   * rule as a sub task create (`beginSubtaskCreate`, #1084).
+   * @returns `previous`: the doubt the task held before (an earlier attempt's, to look the page up with), absent when it
+   *   held none; null, and nothing noted, for a task without a marker, with a page or unknown
+   */
+  function beginCreate(taskId: string, attemptedAt: number, title: string): { previous?: CreateUncertain } | null {
+    const target = tasks.value.find((el) => el.id === taskId);
+    if (!target?.pendingSync || target.externalId !== null) return null;
+    const previous = target.pendingSync.createUncertain;
+    markCreateUncertain(taskId, attemptedAt, title);
+    return previous === undefined ? {} : { previous: { ...previous } };
+  }
+
+  /**
+   * A create of the task's own page ended with an answer that says nothing was made (#1091: a refusal, a known failure, a
+   * lookup that failed or waits, so no create was sent): the doubt `beginCreate` noted goes, and the doubt the task held
+   * before (`previous`) is back exactly as it was. `source`: the source the create went to; a task that moved away or was
+   * deleted meanwhile has the doubt on its move (`fromCreateUncertain`) or its pending delete (`routeLateWrite`, #1083),
+   * which takes the same step. Not a change of the task: the revision stays.
+   */
+  function takeBackCreate(taskId: string, previous: CreateUncertain | undefined, source: SourceId): void {
+    const putBack = <T extends { createUncertain?: CreateUncertain }>(marker: T): T => {
+      const { createUncertain: _ahead, ...rest } = marker;
+      return (previous === undefined ? rest : { ...rest, createUncertain: { ...previous } }) as T;
+    };
+    if (routeLateWrite(taskId, { source, page: null }, {
+      move: ({ fromCreateUncertain: _ahead, ...move }) => (previous === undefined ? move : { ...move, fromCreateUncertain: { ...previous } }),
+      task: (task) => (task.pendingSync ? { ...task, pendingSync: putBack(task.pendingSync) } : task),
+    })) return;
+    const target = tasks.value.find((el) => el.id === taskId);
+    if (!target?.pendingSync || target.externalId !== null) return;
+    target.pendingSync = putBack(target.pendingSync);
+  }
+
+  /** The create of the task's own page answered (#1091): the doubt `beginCreate` noted goes from its marker. */
+  function dropCreateUncertain(task: Task): void {
+    if (!task.pendingSync?.createUncertain) return;
+    const { createUncertain: _resolved, ...rest } = task.pendingSync;
+    task.pendingSync = rest;
+  }
+
+  /**
    * The pages of `source` that belong to something already: a card, a delete still to reach the source (its undo
    * window or the queue), a move's origin page, a page the user deleted. A lookup for the page of a create in doubt
    * must never adopt one of them (#528). `exceptCards`: cards whose pages do not count (the stray cards
@@ -1080,7 +1126,9 @@ export const useTasksStore = defineStore("tasks", () => {
           // The snapshot's old marker and move belong to the deleted task's earlier life: a restore that cancels this
           // delete copies them back, and the commit would run the old move's origin removal again (the same strip as
           // a restore that does not cancel, `restoreTask`)
-          const { pendingSync: _sync, pendingMove: _move, ...bare } = taken.task;
+          // `taken.task` holds none of the old page's rows any more (#1092, `withoutRowPages`): its record of them goes along
+          const { pendingSync: held, pendingMove: _move, ...rest } = taken.task;
+          const bare: Task = held && (rest.subtasks?.length ?? 0) > 0 ? { ...rest, pendingSync: { since: held.since, attempts: 0, lastError: null, subtasksHeld: [] } } : rest;
           mapHelpers.set(pendingDeletes.value, taken.taskId, {
             taskId: taken.taskId, task: bare, carryOver: taken.carryOver, state: 'queued', requestedAt: Date.now(), fromStatus: taken.fromStatus,
           });
@@ -1180,6 +1228,9 @@ export const useTasksStore = defineStore("tasks", () => {
     let dropped: string[] = [];
     if (target && target.source !== 'local') {
       target.externalId = created.externalId ?? target.externalId;
+      // The page exists: the doubt noted before the create went out (`beginCreate`, #1091) is resolved, even while the
+      // marker stays for the checklist
+      if (target.externalId !== null) dropCreateUncertain(target);
       // A fetch that landed while the create was in flight made a card of the page (#555): the task that waited stays
       dropped = dropLandedDuplicates(target.source, target.externalId, taskId);
     }
@@ -1342,6 +1393,8 @@ export const useTasksStore = defineStore("tasks", () => {
     const moved = tasks.value.find((el) => el.id === taskId);
     if (!moved || moved.source === 'local') return [];
     moved.externalId = externalId;
+    // The doubt noted before the create went out (`beginCreate`, #1091) is resolved
+    dropCreateUncertain(moved);
     return dropLandedDuplicates(moved.source, externalId, taskId);
   }
 
@@ -2732,6 +2785,8 @@ export const useTasksStore = defineStore("tasks", () => {
     completeCreate,
     dropLandedDuplicates,
     markCreateUncertain,
+    beginCreate,
+    takeBackCreate,
     claimedPages,
     holdsPage,
     forgetDeletedPage,
