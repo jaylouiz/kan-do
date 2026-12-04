@@ -1050,11 +1050,12 @@ export const useTasksStore = defineStore("tasks", () => {
    * And for a trash entry whose restore create was in doubt (#545, `TrashEntry.createUncertain`): the entry takes the page
    * as its `externalId` and a queued delete archives it, so no card appears and the next restore un-archives it instead of
    * creating a second page. An entry whose restore is under way (`pushing`) is left alone, and so is a task, move or
-   * pending delete whose create is under way (its doubt is noted before the request, #1091).
+   * pending delete whose create of its page in `source` is under way (its doubt is noted before the request, #1091;
+   * `pushing(taskId, source)`: a predicate that ignores the source answers for any write of the task).
    * `strayCards`: the board cards `fetched` are (`adoptStrayCards`, #1086); their own pages do not count as claimed.
    * @returns the pages handed to a waiter
    */
-  function adoptLandedPages(source: SourceId, fetched: readonly Task[], pushing?: (taskId: string) => boolean, strayCards?: ReadonlySet<string>): string[] {
+  function adoptLandedPages(source: SourceId, fetched: readonly Task[], pushing?: (taskId: string, createIn?: SourceId) => boolean, strayCards?: ReadonlySet<string>): string[] {
     if (source === 'local') return [];
     interface Waiter { doubt: CreateUncertain; take: (id: string) => void; /** the task whose doubt it is; set when the page is archived after it is taken (a delete, a move origin) */ archivedFor?: string }
     const waiters: Waiter[] = [];
@@ -1072,8 +1073,9 @@ export const useTasksStore = defineStore("tasks", () => {
       }
       const move = el.pendingMove;
       // A move made while the origin's create is on its way carries that create's doubt from before the request (#1091):
-      // its own answer stores the page (`completeCreate`), a fetch meanwhile hands it none (#1094 review)
-      if (move?.fromSource === source && move.fromExternalId === null && move.fromCreateUncertain !== undefined && pushing?.(el.id) !== true) {
+      // its own answer stores the page (`completeCreate`), a fetch meanwhile hands it none (#1094 review). Only a create of
+      // the origin's page counts: the move's target create in another source leaves a lost origin answer to this fetch
+      if (move?.fromSource === source && move.fromExternalId === null && move.fromCreateUncertain !== undefined && pushing?.(el.id, source) !== true) {
         waiters.push({
           doubt: move.fromCreateUncertain,
           archivedFor: el.id,
@@ -1085,8 +1087,8 @@ export const useTasksStore = defineStore("tasks", () => {
       }
     }
     for (const pending of Object.values(pendingDeletes.value)) {
-      // The same for a task deleted while its create is on its way (#1094 review)
-      if (pushing?.(pending.taskId) === true) continue;
+      // The same for a task deleted while the create of its page in this source is on its way (#1094 review)
+      if (pushing?.(pending.taskId, source) === true) continue;
       const doubt = pending.task.pendingSync?.createUncertain;
       if (pending.task.source === source && pending.task.externalId === null && doubt !== undefined) {
         waiters.push({
@@ -1172,7 +1174,7 @@ export const useTasksStore = defineStore("tasks", () => {
    * trash entry takes it), and a card whose page was taken goes. `pushing`: writes under way, left alone as in a fetch.
    * @returns the ids of the dropped cards (the caller removes their statistics records)
    */
-  function adoptStrayCards(source: SourceId, cardIds: readonly string[], pushing?: (taskId: string) => boolean): string[] {
+  function adoptStrayCards(source: SourceId, cardIds: readonly string[], pushing?: (taskId: string, createIn?: SourceId) => boolean): string[] {
     if (source === 'local') return [];
     const strays = tasks.value.filter((el) => (
       cardIds.includes(el.id) && el.source === source && el.externalId != null && !isSyncPending(el.id) && el.pendingMove === undefined
@@ -2036,7 +2038,7 @@ export const useTasksStore = defineStore("tasks", () => {
    *   (`TaskSourceAdapter.closesSubtasksWithTask`, Todoist): a task held Done that the source holds open again was
    *   reopened there; its children show as fetched and a row the list lacks stays, ticked (#952).
    */
-  function mergeTasks(source: SourceId, fetchedTasks: Task[], options: { replaceOthers?: boolean; heldTime?: (seconds: number) => number; timeWritable?: boolean; holdsOnlyOpenDone?: boolean; keepsKanDoFields?: boolean; startsNotPlanned?: boolean; planningByDate?: boolean; partialNotPlanned?: readonly string[]; readInParts?: boolean; confirmedDrop?: boolean; fetchStartedAt?: number; pushing?: (taskId: string) => boolean; doneTasksPartial?: boolean; closesSubtasksWithTask?: boolean } = {}): void {
+  function mergeTasks(source: SourceId, fetchedTasks: Task[], options: { replaceOthers?: boolean; heldTime?: (seconds: number) => number; timeWritable?: boolean; holdsOnlyOpenDone?: boolean; keepsKanDoFields?: boolean; startsNotPlanned?: boolean; planningByDate?: boolean; partialNotPlanned?: readonly string[]; readInParts?: boolean; confirmedDrop?: boolean; fetchStartedAt?: number; pushing?: (taskId: string, createIn?: SourceId) => boolean; doneTasksPartial?: boolean; closesSubtasksWithTask?: boolean } = {}): void {
     // The page of a create in doubt (#528) belongs to the task that waits for it, not to a card of its own
     adoptLandedPages(source, fetchedTasks, options.pushing);
     const boardStore = useBoardStore();

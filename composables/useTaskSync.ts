@@ -787,9 +787,14 @@ export const useTaskSync = () => {
   /**
    * Whether a write of the task is under way or waits for an earlier one. A fetch that is merged meanwhile may
    * have read the source before that write and must not take the task for gone (`mergeTasks`' `pushing`, #357).
+   * `createIn`: whether a create of the task's own page in that source is on its way (a push's or a move's target
+   * create, `beginPageWrite`): a fetch hands no page to the doubt that create noted before its request (#1091), while a
+   * move's origin doubt from a lost answer still takes its page during the move's target create in another source.
    */
-  const isPushing = (taskId: string): boolean =>
-    pushesInFlight.has(taskId) || statusWritesInFlight.has(taskId) || restoresInFlight.has(taskId) || moveCreatesInFlight.has(taskId);
+  const isPushing = (taskId: string, createIn?: SourceId): boolean =>
+    createIn !== undefined
+      ? pageWriteInFlight(createIn, null, taskId)
+      : pushesInFlight.has(taskId) || statusWritesInFlight.has(taskId) || restoresInFlight.has(taskId) || moveCreatesInFlight.has(taskId);
 
   /** The cards on the board now: a create notes them before it goes out, so a lost answer tells the cards a fetch made meanwhile (#1086). */
   const boardCards = (): Set<string> => new Set(tasksStore.tasks.map((card) => card.id));
@@ -816,7 +821,7 @@ export const useTaskSync = () => {
     if ((sourceWritesInFlight.get(source) ?? 0) > own) return;
     const added = tasksStore.tasks.filter((card) => !before.has(card.id)).map((card) => card.id);
     if (added.length === 0) return;
-    forgetDroppedCards(tasksStore.adoptStrayCards(source, added, (id) => id !== ownerId && isPushing(id)));
+    forgetDroppedCards(tasksStore.adoptStrayCards(source, added, (id, createIn) => id !== ownerId && isPushing(id, createIn)));
   };
 
   /** `timeEdited` for a write that carries a total the user set (kd#4), even at 0; empty otherwise. */
