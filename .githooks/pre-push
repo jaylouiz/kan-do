@@ -21,6 +21,13 @@ case "$(git branch --show-current)" in proto/*) exit 0 ;; esac
 [ -d .nuxt ] || npx nuxt prepare >/dev/null 2>&1
 
 base=$(node scripts/sprint-base.mjs "$PWD" 2>/dev/null)
+# A lone package-lock.json change is Orca's setup `npm install` rewrite (committed twice by workers): refuse it.
+target=origin/main; [ "$base" = next ] && target=origin/next
+changed=$(git diff --name-only "$target"...HEAD 2>/dev/null)
+if printf '%s\n' "$changed" | grep -qx package-lock.json && ! printf '%s\n' "$changed" | grep -qx package.json; then
+  echo "pre-push: package-lock.json changed without package.json (Orca setup rewrite?): git restore --source=$target -- package-lock.json, amend, push again" >&2
+  exit 1
+fi
 if [ "$base" != next ]; then
   echo "pre-push: running npm run verify" >&2
   exec npm run verify
