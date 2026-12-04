@@ -400,8 +400,8 @@ const isCurrent = computed(() => isInProgress.value && !props.preview && !props.
 const isNudged = computed(
   () => isCurrent.value && !props.task.timeBoxSeconds && boardStore.timeboxNudgeTaskId === props.task.id,
 );
-/** The Jetzt bar (#388) spans the footer and covers its start group; a chip without a timebox covers nothing */
-const barCoversFooter = computed(() => isCurrent.value && !!props.task.timeBoxSeconds);
+/** The Jetzt bar (#388) spans the footer and covers its start group; with no timebox it is the same full-width bar in neutral grey (#1056) */
+const barCoversFooter = computed(() => isCurrent.value);
 /** Add-and-start draft (#125): shows the time already running, not the progress chip */
 const isJetztDraft = computed(() => props.draft && isInProgress.value);
 
@@ -945,5 +945,5 @@ const openDetails = (event: MouseEvent) => {
    group fades out once the Jetzt bar grows over it (chip settle delay plus a beat) and back in at once; opacity only, it stays announced */
 .task-footer :deep([data-slot="base"]) { height: 1.5rem; min-height: 1.5rem; }
 .task-footer-end { transition: opacity var(--duration-base) var(--ease-standard); }
-.task-footer:has(:deep(.chip--now:not(.chip--boxless))) .task-footer-end { opacity: 0; pointer-events: none; transition-delay: calc(var(--duration-base) * 1.5); }
+.task-footer:has(:deep(.chip--now)) .task-footer-end { opacity: 0; pointer-events: none; transition-delay: calc(var(--duration-base) * 1.5); }
 </style>

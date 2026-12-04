@@ -329,6 +329,18 @@ describe('timebox nudge flag (#389)', () => {
     expect(board.timeboxNudgeTaskId).toBe('running')
   })
 
+  it('asks once per task: a card back in Jetzt without a timebox is not asked again (#1056)', () => {
+    const tasks = useTasksStore()
+    tasks.addTask(task({ id: 't1' }))
+    tasks.addTask(task({ id: 't2' }))
+    const board = useBoardStore()
+    expect(board.startTimeboxNudge('t1')).toBe(true)
+    board.endTimeboxNudge('t1')
+    expect(board.startTimeboxNudge('t1')).toBe(false)
+    expect(board.timeboxNudgeTaskId).toBeNull()
+    expect(board.startTimeboxNudge('t2')).toBe(true) // another task still asks
+  })
+
   it('ends for its own card only unless called without an id', () => {
     const tasks = useTasksStore()
     tasks.addTask(task({ id: 't1' }))
