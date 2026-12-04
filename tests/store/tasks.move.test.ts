@@ -5,6 +5,7 @@ import { useBoardStore } from '~/store/board'
 import type { Task } from '~/types/task'
 import { TaskStatus } from '~/types/taskStatus'
 import { mapHelpers } from '~/utils/mapHelpers'
+import { setSourceSubtasks } from '~/lib/taskSources'
 
 vi.mock('~/store/taskStatistics', () => ({
   useTaskStatisticsStore: () => ({ syncExistingDoneTasks: vi.fn(), updateTaskRecord: vi.fn() }),
@@ -48,6 +49,44 @@ describe('tasks store: moving a task between sources (#322)', () => {
       expect(store.task('a')?.createdAt).toEqual(new Date('2026-01-01'))
       expect(store.task('a')?.pendingSync).toMatchObject({ attempts: 0, lastError: null })
       expect(store.getTaskOperationVersion('a')).toBeGreaterThan(version)
+    })
+
+    it('a task with sub tasks: the target marker notes that the target holds none of the rows (#1072)', () => {
+      const rows = [{ id: 's1', title: 'Kartons', done: false, externalId: 'td-1' }, { id: 's2', title: 'Klebeband', done: true }]
+      const held = [{ id: 's1', title: 'Kartons', done: false, externalId: 'td-1' }]
+      const originMarker = { since: 1, attempts: 0, lastError: null, upstreamDone: false, subtasksHeld: held }
+      store.setTasks([makeTask({ id: 't', source: 'todoist', externalId: 'td-p', subtasks: rows, pendingSync: originMarker })])
+      setSourceSubtasks('notion', true)
+
+      let previous: ReturnType<typeof store.reassignSource>
+      try {
+        previous = store.reassignSource('t', 'notion')!
+      } finally {
+        setSourceSubtasks('notion', false)
+      }
+
+      expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual([])
+      expect(store.task('t')?.subtasks).toEqual(rows) // the rows keep their ids until the target made its own
+      // Undo: the origin's marker and its record come back unchanged
+      store.restoreMoveOrigin('t', previous!)
+      expect(store.task('t')?.pendingSync?.subtasksHeld).toEqual(held)
+      expect(store.task('t')?.externalId).toBe('td-p')
+    })
+
+    it('a task without sub tasks gets no record on the target marker (#1072)', () => {
+      store.setTasks([makeTask({ id: 'a' })])
+
+      store.reassignSource('a', 'notion')
+
+      expect(store.task('a')?.pendingSync?.subtasksHeld).toBeUndefined()
+    })
+
+    it('a target without sub tasks (Notion sub-items off) gets no record: nothing is sent there (#1072)', () => {
+      store.setTasks([makeTask({ id: 'a', subtasks: [{ id: 's1', title: 'Kartons', done: false }] })])
+
+      store.reassignSource('a', 'notion')
+
+      expect(store.task('a')?.pendingSync?.subtasksHeld).toBeUndefined()
     })
 
     it('to Local carries a pendingMove from the integration and no marker', () => {
@@ -118,7 +157,7 @@ describe('tasks store: moving a task between sources (#322)', () => {
       store.holdMove('t')
       store.updateTask('t', { status: TaskStatus.Done })
 
-      store.restoreMoveOrigin('t', previous)
+      store.restoreMoveOrigin('t', previous!)
 
       expect(store.task('t')?.pendingSync).toMatchObject({ upstreamDone: false })
     })
@@ -129,7 +168,7 @@ describe('tasks store: moving a task between sources (#322)', () => {
       store.holdMove('t')
       store.updateTask('t', { status: TaskStatus.Open })
 
-      store.restoreMoveOrigin('t', previous)
+      store.restoreMoveOrigin('t', previous!)
 
       expect(store.task('t')?.pendingSync).toMatchObject({ upstreamDone: true })
     })

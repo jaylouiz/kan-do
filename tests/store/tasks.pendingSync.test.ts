@@ -178,6 +178,18 @@ describe('pendingSync marker in the tasks store', () => {
     expect(store.task('local_1')?.pendingSync).toBeUndefined()
   })
 
+  it('completeCreate with keepMarker stores the id and leaves the marker to the push (#1072)', () => {
+    const store = useTasksStore()
+    store.addTask(task('local_1', { externalId: null }))
+    const revision = store.markPendingSync('local_1')
+
+    store.completeCreate('local_1', { externalId: 'page-1' }, revision, { keepMarker: true })
+
+    expect(store.task('local_1')).toMatchObject({ id: 'local_1', externalId: 'page-1' })
+    expect(store.task('local_1')?.pendingSync).toBeDefined()
+    expect(store.clearPendingSync('local_1', revision)).toBe(true)
+  })
+
   it('adoptAsLocal drops the marker: nothing goes upstream to a source the user left', () => {
     const store = useTasksStore()
     store.addTask(task('a'))
