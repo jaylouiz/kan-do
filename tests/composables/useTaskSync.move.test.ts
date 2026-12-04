@@ -163,6 +163,21 @@ describe('useTaskSync: committing a move (#322)', () => {
     expect(tasksStore.task('n1')?.pendingMove).toBeUndefined()
   })
 
+  it('Todoist -> Local with sub tasks: only the origin task is removed (Todoist deletes its children itself, #1080)', async () => {
+    setSourceSubtasks('todoist', true)
+    try {
+      tasksStore.setTasks([makeTask({ id: 't1', source: 'todoist', externalId: 'td-1', subtasks: [{ id: 's1', title: 'Kartons', done: false, externalId: 'td-sub-1' }] })])
+      move('t1', 'local')
+      expect(tasksStore.task('t1')?.pendingMove?.fromSubtasksHeld).toHaveLength(1)
+      closeWindow('t1')
+
+      expect(await useTaskSync().commitTaskMove('t1')).toBe('committed')
+      expect(calls).toEqual(['remove:todoist:td-1'])
+    } finally {
+      setSourceSubtasks('todoist', false)
+    }
+  })
+
   it('create rejected for good: back in the origin as before, nothing deleted, the rejection is announced', async () => {
     tasksStore.setTasks([makeTask({ id: 'n1', source: 'notion', externalId: 'page-1', title: 'Rechnung' })])
     adapters.todoist.create.mockRejectedValueOnce(httpError(400))

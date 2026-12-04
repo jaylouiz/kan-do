@@ -531,6 +531,39 @@ describe.skipIf(!enabled)('Notion sub-items against the sandbox (#949)', () => {
     expect(back.some((task) => task.externalId === open || task.externalId === done)).toBe(false)
   })
 
+  // #1080: a task moved away from Notion takes its sub-items to the trash with its origin page, through the adapter the
+  // move commit calls (`NotionSource.remove`, then `removeSubtask` per row). Between the two steps the open sub-item reads
+  // as a top page (why kan-do blocks the row pages before the origin archive goes out); after both, none is fetched.
+  it('a moved-away origin page takes its sub-items to the trash through the adapter; between the steps a row reads as a top page', async () => {
+    const yes = integrationWith('Sub-item')
+    const origin = await yes.createTask({ title: 'Verschobene Elternaufgabe', status: TaskStatus.Open })
+    const open = await yes.createSubItem(origin.id, 'Offener Schritt')
+    const done = await yes.createSubItem(origin.id, 'Erledigter Schritt')
+    await yes.updateSubItem(done, { done: true })
+    const source = new NotionSource({
+      isConfigured: () => true, ensureDataSource: async () => true, createInstance: () => integrationWith('Sub-item'),
+      archiveStatus: () => null, notPlannedStatus: () => null, health: () => 'healthy',
+    })
+    expect(source.leavesSubtasksOnRemove).toBe(true)
+
+    await source.remove({ id: 'kd-move', source: 'notion', externalId: origin.id } as Task)
+    resetStatusTypeCache()
+    const between = (await integrationWith('Sub-item').fetchActiveBoardTasks()).map((task) => task.externalId)
+    expect(between).toContain(open)
+
+    await source.removeSubtask(open)
+    await source.removeSubtask(done)
+    // A retry of the commit meets the pages in the trash: done
+    await expect(source.remove({ id: 'kd-move', source: 'notion', externalId: origin.id } as Task)).resolves.toBeUndefined()
+    await expect(source.removeSubtask(open)).resolves.toBeUndefined()
+
+    resetStatusTypeCache()
+    const after = (await integrationWith('Sub-item').fetchActiveBoardTasks()).map((task) => task.externalId)
+    expect(after).not.toContain(origin.id)
+    expect(after).not.toContain(open)
+    expect(after).not.toContain(done)
+  })
+
   // #1073: Notion keeps a sub-item's parent relation when the parent gets the archive status (it hides a trashed parent
   // from it, #1076), so the lookup on the sub-item relation finds the archived parent and the open sub-item is no card;
   // a parent in a status kan-do does not map keeps its sub-item a card (#949 D2).

@@ -2,7 +2,7 @@ import { TaskStatus } from "~/types/taskStatus";
 import type { CreateUncertain, PendingClear, PendingSync, Subtask, Task } from "@/types/task";
 import { useTaskSources } from '~/composables/useTaskSources';
 import { SourceNotConfiguredError, SourceReadOnlyError, type TaskSourceAdapter } from '~/integrations/sources/types';
-import { copySubtask, nextSubtaskWrite, sameSubtasks, subtaskPagesOf } from '~/lib/subtasks';
+import { copySubtask, nextSubtaskWrite, originSubtaskPagesOf, sameSubtasks, subtaskPagesOf } from '~/lib/subtasks';
 import { useTasksStore } from "~/store/tasks";
 import { useIntegrationHealthStore } from "~/store/integrationHealth";
 import { useTaskStatisticsStore } from "~/store/taskStatistics";
@@ -1026,7 +1026,8 @@ export const useTaskSync = () => {
 
   /**
    * Sends a delete to the task's source through its adapter. Notion: archive the page (restorable in
-   * Notion's trash), then its sub-item pages (#1076, `leavesSubtasksOnRemove`). Todoist: delete the task (not recoverable). Local, or a task its source never got to create: nothing upstream. Throws on failure.
+   * Notion's trash), then its sub-item pages (#1076, `leavesSubtasksOnRemove`); the origin page of an outstanding move goes
+   * too, with its sub-item pages (#1080). Todoist: delete the task (not recoverable). Local, or a task its source never got to create: nothing upstream. Throws on failure.
    */
   const deleteTaskUpstream = async (pending: PendingTaskDelete): Promise<void> => {
     if (pending.task.source !== 'local' && !sourceCan(pending.task.source, 'remove')) throw new SourceReadOnlyError(pending.task.source, 'deleting a task');
@@ -1044,8 +1045,10 @@ export const useTaskSync = () => {
     const ownAdapter = own ? adapterFor(own.source) : null;
     const removesRows = own !== null && ownVerdict === 'send' && ownAdapter?.leavesSubtasksOnRemove === true && ownAdapter.removeSubtask !== undefined;
     const rows = removesRows ? subtaskPagesOf(own).map((externalId) => ({ externalId, verdict: removalVerdict({ source: own.source, externalId }) })) : [];
+    // The move origin's sub-item pages go after the origin page the same way (#1080)
+    const originPlan = origin && originVerdict ? originRowsOf(pending.task, origin, originVerdict) : null;
     // A write of the source may be about to store the page on a task: the delete waits, quietly
-    if (ownVerdict === 'hold' || originVerdict === 'hold' || rows.some((row) => row.verdict === 'hold')) throw new CreateWaitingError();
+    if (ownVerdict === 'hold' || originVerdict === 'hold' || rows.some((row) => row.verdict === 'hold') || originPlan?.rows.some((row) => row.verdict === 'hold')) throw new CreateWaitingError();
     // Rows whose create is in doubt (#1058, #1065) are settled first: the lookup reads the parent relation, which Notion
     // hides once the parent is in the trash. A lookup that fails or waits keeps the delete queued with nothing removed
     if (removesRows && ownAdapter!.removeLandedSubtask) {
@@ -1062,12 +1065,14 @@ export const useTaskSync = () => {
         tasksStore.settleDeletedSubtaskCreate(pending.taskId, rowId);
       }
     }
+    if (originPlan) await settleOriginRowDoubts(pending.taskId, origin!, originPlan);
     for (const [page, verdict] of [[own, ownVerdict], [origin, originVerdict]] as const) {
       if (!page || verdict === null) continue;
       if (verdict === 'skip') {
         tasksStore.forgetDeletedPage(page.externalId!);
         continue;
       }
+      if (page === origin && originPlan) tasksStore.blockDeletedPages(pagesToSend(originPlan));
       // Only the task's own page counts (#1076 review): a removal of a move origin alone leaves the task's page at the
       // source, and its restore stays the local cancel it was
       if (page === own) tasksStore.markPendingDeleteSent(pending.taskId);
@@ -1083,20 +1088,8 @@ export const useTaskSync = () => {
     // The task's page is in the trash from here: no failure of a row brings the task back. One that may pass on a later
     // try (offline, a 429, a fault of the source) keeps the delete queued, and the retry finds the trashed pages done
     // (Notion answers a second archive with a 400 the adapter takes as done); one the source refuses for good is left
-    for (const row of rows) {
-      if (row.verdict === 'skip') {
-        tasksStore.forgetDeletedPage(row.externalId);
-        continue;
-      }
-      try {
-        await ownAdapter!.removeSubtask!(row.externalId);
-      } catch (error) {
-        if (isGoneAtSource(error)) continue;
-        noteRateLimit(own!.source, error);
-        if (isDeleteNetworkFailure(error) || rateLimitOf(error) !== null || isSourceFault(error)) throw new CreateLookupError(error);
-        if (import.meta.dev) console.error('[TaskSync] The source refused to remove a sub task of a deleted task:', row.externalId, error);
-      }
-    }
+    if (removesRows) await removeRowPages(own.source, ownAdapter!, rows);
+    if (originPlan) await removeRowPages(origin!.source, originPlan.adapter, originPlan.rows);
     // A create that may have landed (#538): the page it made goes with the task, or the next fetch brings it back
     for (const { source, doubt } of unsettledDoubts(pending.task)) {
       try {
@@ -1142,6 +1135,72 @@ export const useTaskSync = () => {
     if (origin) sources.add(origin.source);
     for (const { source } of unsettledDoubts(task)) sources.add(source);
     return [...sources];
+  };
+
+  interface RowPage { externalId: string; verdict: 'send' | 'hold' | 'skip' }
+  /** What a move origin's removal does with the origin's sub task items (#1080, `originRowsOf`). */
+  interface OriginRows { adapter: TaskSourceAdapter; rows: RowPage[]; doubts: Array<[string, CreateUncertain]> }
+
+  /**
+   * The sub task items a move origin leaves behind when its page goes (#1080, the delete rule of #1076): a source with
+   * `leavesSubtasksOnRemove` (Notion: a sub-item of a trashed page reads as a top page and would come back as a card) has
+   * the rows the origin held at the move (`originSubtaskPagesOf`) removed after the origin page, each with its own verdict,
+   * and the origin rows whose create was in doubt (`fromSubtaskCreatesUncertain`) settled before it, while the origin
+   * page's sub-item relation can still be read. Null when the origin page's own removal does not send (a skipped page keeps
+   * its rows) or there is nothing to do.
+   */
+  const originRowsOf = (task: Task, origin: Task, originVerdict: RowPage['verdict']): OriginRows | null => {
+    if (originVerdict !== 'send') return null;
+    const adapter = adapterFor(origin.source);
+    if (adapter.leavesSubtasksOnRemove !== true || !adapter.removeSubtask) return null;
+    const rows = originSubtaskPagesOf(task).map((externalId) => ({ externalId, verdict: removalVerdict({ source: origin.source, externalId }) }));
+    const doubts = adapter.removeLandedSubtask ? Object.entries(task.pendingMove?.fromSubtaskCreatesUncertain ?? {}) : [];
+    return rows.length > 0 || doubts.length > 0 ? { adapter, rows, doubts } : null;
+  };
+
+  /** The row pages a removal will send (not skipped): blocked from the fetch before the page that holds them goes (#1080). */
+  const pagesToSend = (plan: OriginRows): string[] => plan.rows.filter((row) => row.verdict === 'send').map((row) => row.externalId);
+
+  /**
+   * Settles the origin rows whose create was in doubt (#1080), before the origin page goes: the lookup reads the origin
+   * page's sub-item relation, which Notion hides once the page is in the trash. A settled doubt leaves the move. Throws
+   * while a create may still land and when the lookup or its removal failed: nothing of the origin is removed then.
+   */
+  const settleOriginRowDoubts = async (taskId: string, origin: Task, plan: OriginRows): Promise<void> => {
+    for (const [rowId, doubt] of plan.doubts) {
+      const claimed = tasksStore.claimedPages(origin.source);
+      for (const row of plan.rows) claimed.add(row.externalId);
+      try {
+        await plan.adapter.removeLandedSubtask!(origin, { createUncertain: doubt }, { claimedExternalIds: claimed });
+      } catch (error) {
+        noteRateLimit(origin.source, error);
+        throw error;
+      }
+      tasksStore.settleMoveSubtaskCreate(taskId, rowId);
+    }
+  };
+
+  /**
+   * Removes the sub task items of a page that went to the source's trash (#1076 the task's own, #1080 a move origin's),
+   * after that page. From here no failure brings the page back: one that may pass on a later try (offline, a 429, a
+   * fault of the source) throws `CreateLookupError` and the caller stays queued (a retry finds the pages in the trash
+   * done: Notion answers a second archive with a 400 the adapter takes as such); one the source refuses for good is left.
+   */
+  const removeRowPages = async (source: SourceId, adapter: TaskSourceAdapter, rows: readonly RowPage[]): Promise<void> => {
+    for (const row of rows) {
+      if (row.verdict === 'skip') {
+        tasksStore.forgetDeletedPage(row.externalId);
+        continue;
+      }
+      try {
+        await adapter.removeSubtask!(row.externalId);
+      } catch (error) {
+        if (isGoneAtSource(error)) continue;
+        noteRateLimit(source, error);
+        if (isDeleteNetworkFailure(error) || rateLimitOf(error) !== null || isSourceFault(error)) throw new CreateLookupError(error);
+        if (import.meta.dev) console.error('[TaskSync] The source refused to remove a sub task of a removed page:', row.externalId, error);
+      }
+    }
   };
 
   /** The origin copy of a task with an outstanding move, as a task its adapter can remove; null when there is none. */
@@ -1451,7 +1510,11 @@ export const useTaskSync = () => {
     console.error(`[TaskSync] Move of task ${task.id} to ${task.source} is queued:`, error);
   };
 
-  /** Step two of a move: the origin copy goes (Notion: archive, Todoist: delete, Local: nothing upstream). */
+  /**
+   * Step two of a move: the origin copy goes (Notion: archive, Todoist: delete, Local: nothing upstream). A Notion origin's
+   * sub-item pages go after it (#1080, `originRowsOf`); a step that fails for now keeps the move ('queued') and the next
+   * flush runs it again (a page already in the trash is done).
+   */
   const removeMoveOrigin = async (taskId: string): Promise<MoveCommitResult> => {
     const task = tasksStore.task(taskId);
     if (!task?.pendingMove) return 'skipped';
@@ -1460,16 +1523,37 @@ export const useTaskSync = () => {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'queued';
       if (isRateLimited(origin.source)) return 'queued';
       const verdict = removalVerdict(origin);
+      // The origin's sub-item pages go after it (#1080): doubtful row creates first, while the page is live, then the
+      // page, then the rows; all verdicts before the first removal (#578)
+      const plan = originRowsOf(task, origin, verdict);
       // A write of the origin source may be about to store this page on a task (#578): the removal waits
-      if (verdict === 'hold') return 'queued';
+      if (verdict === 'hold' || plan?.rows.some((row) => row.verdict === 'hold')) return 'queued';
       if (verdict === 'skip') tasksStore.forgetDeletedPage(origin.externalId!);
       else {
+        if (plan) {
+          try {
+            await settleOriginRowDoubts(taskId, origin, plan);
+          } catch (error) {
+            if (!isCreateWaiting(error)) console.error(`[TaskSync] Could not settle a sub task create of the origin of task ${taskId} yet:`, error);
+            return 'queued';
+          }
+          // A fetch from here on, also one between the page and its rows, makes no card of a row page
+          tasksStore.blockDeletedPages(pagesToSend(plan));
+        }
         try {
           await adapterFor(origin.source).remove(origin);
         } catch (error) {
           if (!isAlreadyGone(error)) {
             noteRateLimit(origin.source, error);
             console.error(`[TaskSync] Could not remove the origin copy of task ${taskId} yet:`, error);
+            return 'queued';
+          }
+        }
+        if (plan) {
+          try {
+            await removeRowPages(origin.source, plan.adapter, plan.rows);
+          } catch (error) {
+            console.error(`[TaskSync] Could not remove a sub task of the origin of task ${taskId} yet:`, error);
             return 'queued';
           }
         }

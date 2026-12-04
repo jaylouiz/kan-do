@@ -216,3 +216,16 @@ export function subtaskPagesOf(task: Pick<Task, 'subtasks' | 'pendingSync'>): st
   }
   return pages
 }
+
+/**
+ * The source items of a moved task's origin checklist (#1080): the external ids of what the origin held when the task
+ * moved (`pendingMove.fromSubtasksHeld`, #1074), each once. A move whose origin leaves sub tasks behind
+ * (`leavesSubtasksOnRemove`) removes these after the origin page; empty without an outstanding move or a record.
+ */
+export function originSubtaskPagesOf(task: Pick<Task, 'pendingMove'>): string[] {
+  const pages: string[] = []
+  for (const row of task.pendingMove?.fromSubtasksHeld ?? []) {
+    if (row.externalId !== undefined && !pages.includes(row.externalId)) pages.push(row.externalId)
+  }
+  return pages
+}
