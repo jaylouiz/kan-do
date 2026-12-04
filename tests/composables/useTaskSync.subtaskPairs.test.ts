@@ -864,6 +864,17 @@ const ROWS: Row[] = [
     notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
   },
   {
+    inFlight: 'restore of a task whose page is gone for good, the answer lost, a fetch hands the page to the entry', action: 'the queued delete archives the page, its answer lost, restore again',
+    run: async () => {
+      await restoreCreateTaken()
+      const gate = fake.hold('archiveTask'); const flushed = sync().syncPendingChanges(); await reached(gate)
+      gate.lose(); await flushed
+      expect(mapHelpers.get(tasks().pendingDeletes, 'p1')?.sent).toBe(true)
+      await restoreFromTrash()
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
     inFlight: 'restore of a task whose page is gone for good, its page fetched as a card, the answer lost', action: 'restore again',
     run: async () => {
       deleteTask(); await closeDelete(); goneForGood()
@@ -1092,6 +1103,16 @@ describe('the sub task sync with Notion, every action pair (#1083)', () => {
     // Nothing to look up or wait for: the origin create made no page
     expect(fake.calls.map(([method]) => method)).not.toContain('findLandedPage')
     expect(tasks().task(id)?.pendingMove).toBeUndefined()
+  })
+
+  it.each(['release', 'refuse'] as const)('a move undone while the page create is on its way: the answer (%s) still resolves the doubt on the task (#1091)', async (outcome) => {
+    const id = offlineMade(); const gate = fake.hold('createTask'); const push = sync().syncPendingChanges(); await reached(gate)
+    const previous = moveToLocal(id)
+    tasks().restoreMoveOrigin(id, previous)
+    expect(tasks().task(id)?.pendingSync?.createUncertain).toBeDefined()
+    gate[outcome](); await push
+    expect(tasks().task(id)?.pendingSync?.createUncertain).toBeUndefined()
+    expect(tasks().task(id)?.externalId === null).toBe(outcome === 'refuse')
   })
 
   it('a refused page create takes its doubt back from the pending delete made while it was on its way (#1091)', async () => {
