@@ -157,6 +157,21 @@ export interface PendingMove {
    * Present only for an integration origin; a move stored without it reads as "not completed".
    */
   fromUpstreamDone?: boolean;
+  /**
+   * What the origin held of the checklist when the task moved (#1074): its marker's `subtasksHeld`, else the rows with an
+   * `externalId`. The marker of the way back (undo, rejected create) takes it when it has no record of its own, so a sub
+   * task edit made meanwhile is sent to the origin. Present only for an integration origin with sub tasks; a move stored
+   * without it comes back without a record, as before.
+   */
+  fromSubtasksHeld?: Subtask[];
+  /**
+   * The origin marker's sub task creates that had not resolved when the task moved (#1074 review): their request ids
+   * (`PendingSync.subtaskRequests`) and doubts (`subtaskCreatesUncertain`). The fresh marker of a rejected create takes
+   * them back, so such a row is sent again under its id and after the lookup, never as a second item. Undo restores the
+   * whole marker and needs none of them.
+   */
+  fromSubtaskRequests?: Record<string, string>;
+  fromSubtaskCreatesUncertain?: Record<string, CreateUncertain>;
 }
 
 interface Task {

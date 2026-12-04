@@ -992,12 +992,21 @@ export const useTasksStore = defineStore("tasks", () => {
     const previous = { pendingSync: moving.pendingSync };
     // A create of the origin that may have landed (#538): the origin removal looks the page up
     const originDoubt = moving.source !== 'local' && moving.externalId === null ? moving.pendingSync?.createUncertain : undefined;
+    // What the origin holds of the checklist (#1074): the way back sends it a sub task edit made meanwhile
+    const originSubtasks = moving.source !== 'local' && sourceCan(moving.source, 'subtasks')
+      ? (moving.pendingSync?.subtasksHeld ?? (moving.subtasks ?? []).filter((row) => row.externalId !== undefined)).map(copySubtask)
+      : undefined;
     moving.pendingMove = {
       fromSource: moving.source,
       fromExternalId: moving.externalId,
       toSource: target,
       ...(originDoubt !== undefined ? { fromCreateUncertain: originDoubt } : {}),
       ...(moving.sourceNotPlanned !== undefined ? { fromSourceNotPlanned: moving.sourceNotPlanned } : {}),
+      ...(originSubtasks !== undefined ? { fromSubtasksHeld: originSubtasks } : {}),
+      ...(originSubtasks !== undefined && moving.pendingSync?.subtaskRequests ? { fromSubtaskRequests: { ...moving.pendingSync.subtaskRequests } } : {}),
+      ...(originSubtasks !== undefined && moving.pendingSync?.subtaskCreatesUncertain
+        ? { fromSubtaskCreatesUncertain: Object.fromEntries(Object.entries(moving.pendingSync.subtaskCreatesUncertain).map(([rowId, doubt]) => [rowId, { ...doubt }])) }
+        : {}),
       // What the origin holds the task as (#781): the marker's record (a legacy one without it: "not completed", as
       // `markPendingSync` reads it), else the local status; the way back writes a status changed meanwhile from it
       ...(moving.source !== 'local'
@@ -1026,7 +1035,11 @@ export const useTasksStore = defineStore("tasks", () => {
    * `reassignSource` returned, so the task carries the marker it had before) and the answer to a rejected create
    * (no `previous`: an integration origin gets a fresh marker, because the task may have changed since). Nothing
    * is called upstream, so there is nothing to revert there. A task changed inside the undo window (`heldChanged`)
-   * comes back to an integration origin with a marker, so the next flush sends it what it missed.
+   * comes back to an integration origin with a marker, so the next flush sends it what it missed. A marker without a
+   * record of the checklist takes what the origin held at the move (`fromSubtasksHeld`, #1074), so a sub task edit made
+   * meanwhile (noted on the target's marker, which goes) is sent too; a restored marker's own record stays. With the record
+   * come the request ids and doubts of the origin's row creates that had not resolved (`fromSubtaskRequests`,
+   * `fromSubtaskCreatesUncertain`), so such a row is not created a second time.
    */
   function restoreMoveOrigin(taskId: string, previous?: { pendingSync: PendingSync | undefined }): void {
     const moved = tasks.value.find((el) => el.id === taskId);
@@ -1046,6 +1059,13 @@ export const useTasksStore = defineStore("tasks", () => {
     // The origin holds the task as it did when it moved, not as the local status says now (#781): a tick inside the
     // undo window or before a rejected create is then written once; a move stored without it reads as "not completed"
     if (!previous || changedInWindow) markPendingSync(taskId, move.fromUpstreamDone ?? false);
+    if (moved.pendingSync && moved.pendingSync.subtasksHeld === undefined && move.fromSubtasksHeld !== undefined) {
+      moved.pendingSync.subtasksHeld = move.fromSubtasksHeld.map(copySubtask);
+      if (move.fromSubtaskRequests && !moved.pendingSync.subtaskRequests) moved.pendingSync.subtaskRequests = { ...move.fromSubtaskRequests };
+      if (move.fromSubtaskCreatesUncertain && !moved.pendingSync.subtaskCreatesUncertain) {
+        moved.pendingSync.subtaskCreatesUncertain = Object.fromEntries(Object.entries(move.fromSubtaskCreatesUncertain).map(([rowId, doubt]) => [rowId, { ...doubt }]));
+      }
+    }
     // A clear made inside the window goes to the origin (#780); a clear the restored marker held for a field set
     // again inside the window is not written any more
     const windowClears = heldClears.get(taskId);
