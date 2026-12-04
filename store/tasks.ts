@@ -583,13 +583,37 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
+   * A create of sub task row `rowId` ended with an unknown outcome (#1058): the source may hold the item. The task's
+   * marker notes it (`pendingSync.subtaskCreatesUncertain`): the first attempt's time stays, `at` and `title` take the
+   * last one's, as `markCreateUncertain` does for a task. The next create of the row looks the item up first. Nothing
+   * happens for a task without a marker or an unknown task.
+   */
+  function markSubtaskCreateUncertain(taskId: string, rowId: string, attemptedAt: number, title: string): void {
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    if (!marker) return;
+    const held = marker.subtaskCreatesUncertain?.[rowId];
+    const doubt = { since: Math.min(attemptedAt, held?.since ?? attemptedAt), at: Math.max(attemptedAt, held?.at ?? held?.since ?? attemptedAt), title };
+    marker.subtaskCreatesUncertain = { ...marker.subtaskCreatesUncertain, [rowId]: doubt };
+  }
+
+  /** The create of sub task row `rowId` resolved (#1058): its doubt goes. Nothing happens for a row without one. */
+  function dropSubtaskCreateUncertain(taskId: string, rowId: string): void {
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    const doubts = marker?.subtaskCreatesUncertain;
+    if (!marker || !doubts || !(rowId in doubts)) return;
+    const { [rowId]: _resolved, ...rest } = doubts;
+    if (Object.keys(rest).length > 0) marker.subtaskCreatesUncertain = rest;
+    else delete marker.subtaskCreatesUncertain;
+  }
+
+  /**
    * A sub task write went through (#940): the marker's record of what the source holds takes it
    * (`applySubtaskWrite`), and a created row takes the id the source gave it (`externalId`). A row the user deleted
    * while its create was on its way is held by the source all the same, so the record keeps it and the next push
    * removes it. `gone`: the source no longer holds the row a write was for (404), so it leaves the record and the next
    * push creates it again when the list still has it. A create that resolved drops its request id
-   * (`pendingSync.subtaskRequests`, #952): the next create of that row is a new attempt. Not a change of the task: the
-   * revision stays.
+   * (`pendingSync.subtaskRequests`, #952) and its doubt (`subtaskCreatesUncertain`, #1058): the next create of that row is
+   * a new attempt. Not a change of the task: the revision stays.
    */
   function noteSubtaskWrite(taskId: string, write: SubtaskWrite, result: { externalId?: string; gone?: string } = {}): void {
     const target = tasks.value.find((el) => el.id === taskId);
@@ -598,6 +622,7 @@ export const useTasksStore = defineStore("tasks", () => {
       const row = target.subtasks?.find((entry) => entry.id === write.row.id);
       if (row) row.externalId = result.externalId;
       dropSubtaskRequest(taskId, write.row.id);
+      dropSubtaskCreateUncertain(taskId, write.row.id);
     }
     const marker = target.pendingSync;
     if (!marker || marker.subtasksHeld === undefined) return;
@@ -2343,6 +2368,7 @@ export const useTasksStore = defineStore("tasks", () => {
     holdSubtasks,
     subtaskRequestId,
     dropSubtaskRequest,
+    markSubtaskCreateUncertain,
     noteSubtaskWrite,
     adoptSubItems,
     dropSubItemTasks,

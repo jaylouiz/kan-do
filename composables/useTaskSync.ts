@@ -594,12 +594,23 @@ export const useTaskSync = () => {
           // it created first (Todoist: the id is the Sync command's `uuid`, #1028). Never the row's own id: a later create
           // of the same row (undo after a pushed delete, the 404 path, a restore) is a new attempt. A create the source
           // refused made nothing (`createRefused`): its id goes too, so the next push does not repeat a refused request
+          // A source that takes no request id (Notion) gets the row's doubt instead (#1058): an earlier create of it ended
+          // with an unknown outcome, so the item may exist and is looked up first, never one another row or card holds
           const requestId = tasksStore.subtaskRequestId(taskId, write.row.id);
+          const doubt = live.pendingSync?.subtaskCreatesUncertain?.[write.row.id];
+          const claimed = tasksStore.claimedPages(live.source);
+          for (const entry of [...(live.subtasks ?? []), ...held]) if (entry.externalId !== undefined) claimed.add(entry.externalId);
+          const attemptedAt = Date.now();
           let externalId: string;
           try {
-            externalId = await adapter.addSubtask(live, write.row, write.order, requestId);
+            externalId = await adapter.addSubtask(live, write.row, write.order, requestId, {
+              ...(doubt ? { createUncertain: { ...doubt } } : {}),
+              claimedExternalIds: claimed,
+            });
           } catch (error) {
             if ((error as { createRefused?: unknown } | null)?.createRefused === true) tasksStore.dropSubtaskRequest(taskId, write.row.id);
+            // The item may have been made all the same: the next create of the row looks for it first
+            if (createOutcomeUnknown(error)) tasksStore.markSubtaskCreateUncertain(taskId, write.row.id, attemptedAt, write.row.title);
             throw error;
           }
           tasksStore.noteSubtaskWrite(taskId, write, { externalId });

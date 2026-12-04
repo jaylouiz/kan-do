@@ -92,6 +92,28 @@ describe('normalizeTasks and normalizePendingSync with sub tasks', () => {
   })
 })
 
+describe('the row creates in doubt on a marker (#1058)', () => {
+  const base = { since: 1, attempts: 0, lastError: null }
+
+  it('a well-formed record reads as it is (no write at hydration); a marker from before #1058 has none', () => {
+    const marker = { ...base, subtasksHeld: [] as Subtask[], subtaskCreatesUncertain: { s1: { since: 5, at: 9, title: 'Kartons' }, s2: { since: 7, title: 'Alt' } } }
+    expect(normalizePendingSync(marker)).toBe(marker)
+    const before = { ...base, subtasksHeld: [] as Subtask[], subtaskRequests: { s1: 'sub_1' } }
+    expect(normalizePendingSync(before)).toBe(before)
+  })
+
+  it('a malformed record loses the bad entries only; nothing left reads as none', () => {
+    const good = { since: 5, at: 9, title: 'Kartons' }
+    expect(normalizePendingSync({ ...base, subtaskCreatesUncertain: { s1: good, s2: { since: -1, title: 'x' }, '': good, s4: { since: 1 }, s5: { ...good, extra: 1 } } }))
+      .toEqual({ ...base, subtaskCreatesUncertain: { s1: good } })
+    for (const broken of ['oops', 5, null, [], [good], {}, { s1: 7 }, { s1: { title: 'x' } }]) {
+      const read = normalizePendingSync({ ...base, subtaskCreatesUncertain: broken })
+      expect(read).toEqual(base)
+      expect(read).not.toHaveProperty('subtaskCreatesUncertain')
+    }
+  })
+})
+
 describe('the capability decides which source has sub tasks', () => {
   it.each([['local', true], ['todoist', true], ['notion', false], ['reminders', false]] as const)('%s: %s', (source, has) => {
     expect(sourceCan(source, 'subtasks')).toBe(has)

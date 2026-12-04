@@ -139,11 +139,14 @@ export function normalizePendingSync(raw: unknown): PendingSync | undefined {
   const subtasksHeld = Array.isArray(raw.subtasksHeld) ? (raw.subtasksHeld.length === 0 ? raw.subtasksHeld as [] : normalizeSubtasks(raw.subtasksHeld)) : undefined
   // #952: the request ids of creates that have not resolved; bad entries go, nothing left reads as none
   const subtaskRequests = normalizeSubtaskRequests(raw.subtaskRequests)
+  // #1058: the row creates in doubt; bad entries go, nothing left reads as none (costs only the lookup before a create)
+  const subtaskDoubts = normalizeSubtaskDoubts(raw.subtaskCreatesUncertain)
   const exact = raw.since === since && raw.attempts === attempts && raw.lastError === lastError
     && raw.upstreamDone === upstreamDone && raw.createUncertain === doubt && (doubt === undefined || Object.keys(doubt).length === (doubt.at === undefined ? 2 : 3))
     && raw.dateWrite === dateWrite && raw.clears === clears && raw.subtasksHeld === subtasksHeld && raw.subtaskRequests === subtaskRequests
+    && raw.subtaskCreatesUncertain === subtaskDoubts
     && Object.keys(raw).length === 3 + (upstreamDone === undefined ? 0 : 1) + (doubt === undefined ? 0 : 1) + (dateWrite === undefined ? 0 : 1) + (clears === undefined ? 0 : 1)
-      + (subtasksHeld === undefined ? 0 : 1) + (subtaskRequests === undefined ? 0 : 1)
+      + (subtasksHeld === undefined ? 0 : 1) + (subtaskRequests === undefined ? 0 : 1) + (subtaskDoubts === undefined ? 0 : 1)
   return exact ? (raw as unknown as PendingSync) : {
     since, attempts, lastError,
     ...(upstreamDone === undefined ? {} : { upstreamDone }),
@@ -152,6 +155,7 @@ export function normalizePendingSync(raw: unknown): PendingSync | undefined {
     ...(clears === undefined ? {} : { clears }),
     ...(subtasksHeld === undefined ? {} : { subtasksHeld }),
     ...(subtaskRequests === undefined ? {} : { subtaskRequests }),
+    ...(subtaskDoubts === undefined ? {} : { subtaskCreatesUncertain: subtaskDoubts }),
   }
 }
 
@@ -166,6 +170,22 @@ function normalizeSubtaskRequests(raw: unknown): Record<string, string> | undefi
   const kept = entries.filter((entry): entry is [string, string] => entry[0] !== '' && typeof entry[1] === 'string' && entry[1] !== '')
   if (kept.length === 0) return undefined
   return kept.length === entries.length ? (raw as Record<string, string>) : Object.fromEntries(kept)
+}
+
+/**
+ * The row creates in doubt of a stored marker (#1058): a well-formed record comes back as it is (no write at hydration),
+ * an entry without a non-empty row id or a valid `CreateUncertain` (an extra key included) is dropped, anything else
+ * (and a record with no entry left) reads as none.
+ */
+function normalizeSubtaskDoubts(raw: unknown): Record<string, CreateUncertain> | undefined {
+  if (!isRecord(raw)) return undefined
+  const entries = Object.entries(raw)
+  const kept = entries.filter((entry): entry is [string, CreateUncertain] => {
+    const doubt = normalizeCreateUncertain(entry[1])
+    return entry[0] !== '' && doubt !== undefined && Object.keys(doubt).length === (doubt.at === undefined ? 2 : 3)
+  })
+  if (kept.length === 0) return undefined
+  return kept.length === entries.length ? (raw as Record<string, CreateUncertain>) : Object.fromEntries(kept)
 }
 
 const PENDING_CLEARS: readonly PendingClear[] = ['timeBox', 'unplanned']

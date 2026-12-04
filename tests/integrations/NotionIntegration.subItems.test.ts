@@ -221,3 +221,40 @@ describe('sub-item writes', () => {
     await expect(makeSut().createSubItem('parent', 'Neu')).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
   })
 })
+
+describe('findLandedSubItem (#1058)', () => {
+  const SINCE = Date.parse('2026-12-04T10:00:00.000Z')
+  const landed = (id: string, title: string, createdAt: string, parent = 'parent') =>
+    ({ ...page(id, 'Heute', [], [parent]), created_time: createdAt, properties: { ...page(id, 'Heute', [], [parent]).properties, Name: { title: [{ plain_text: title }] } } })
+
+  it('asks for a sub-item of the parent with the title, created since the doubtful create less the clock slack, oldest first', async () => {
+    const { queries } = mockProxy([], [])
+    expect(await makeSut('Sub-item').findLandedSubItem('parent', 'Kartons', SINCE)).toBeNull()
+    const lookup = queries.at(-1)
+    expect(lookup.filter).toEqual({
+      and: [
+        { property: 'Parent item', relation: { contains: 'parent' } },
+        { property: 'Name', title: { equals: 'Kartons' } },
+        { timestamp: 'created_time', created_time: { on_or_after: new Date(SINCE - 5 * 60 * 1000).toISOString() } },
+      ],
+    })
+    expect(lookup.sorts).toEqual([{ timestamp: 'created_time', direction: 'ascending' }])
+  })
+
+  it('returns the oldest match, never a claimed one, another title, an older page or another parent\'s sub-item', async () => {
+    mockProxy([], [
+      landed('later', 'Kartons', '2026-12-04T10:00:30.000Z'),
+      landed('claimed', 'Kartons', '2026-12-04T10:00:01.000Z'),
+      landed('first', 'Kartons', '2026-12-04T10:00:10.000Z'),
+      landed('other-title', 'Umzug', '2026-12-04T10:00:00.000Z'),
+      landed('too-old', 'Kartons', '2026-12-04T09:00:00.000Z'),
+      landed('other-parent', 'Kartons', '2026-12-04T10:00:00.000Z', 'parent-x'),
+    ])
+    expect(await makeSut('Sub-item').findLandedSubItem('parent', 'Kartons', SINCE, new Set(['claimed']))).toBe('first')
+  })
+
+  it('without a yes the lookup rejects as not configured (nothing is created then)', async () => {
+    mockProxy([])
+    await expect(makeSut().findLandedSubItem('parent', 'Kartons', SINCE)).rejects.toMatchObject({ name: 'SourceNotConfiguredError' })
+  })
+})

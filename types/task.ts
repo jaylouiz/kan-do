@@ -98,6 +98,15 @@ export interface PendingSync {
    * id. Additive and tolerant: a malformed value reads as none, a bad entry is dropped (`normalizePendingSync`).
    */
   subtaskRequests?: Record<string, string>;
+  /**
+   * The sub task creates that ended with an unknown outcome (#1058), by the row's kan-do `id`: the sub-item may exist at
+   * the source (a timeout, a dropped connection, a 5xx). Set by `useTaskSync.pushSubtasks` (`tasksStore.markSubtaskCreateUncertain`:
+   * the first attempt's `since`, the last one's `at` and title), handed to the adapter's next create of that row, which
+   * looks the item up first and adopts it (Notion takes no request id, `NotionSource.addSubtask`); dropped when the
+   * create resolved (`noteSubtaskWrite`) and with the marker. Additive and tolerant: a malformed value reads as none, a
+   * bad entry is dropped (`normalizePendingSync`), which only costs the lookup.
+   */
+  subtaskCreatesUncertain?: Record<string, CreateUncertain>;
 }
 
 /**

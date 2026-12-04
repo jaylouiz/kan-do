@@ -1325,6 +1325,42 @@ export class NotionIntegration {
     return result.id;
   }
 
+  /**
+   * The sub-item of `parentId` an earlier create with an unknown outcome may have made (#1058), by the rule of
+   * `findLandedPage`: the oldest page linked to the parent through the mapped sub-item relation that has `title`, was
+   * created at or after `since` (less the clock slack) and is not in `claimed` (held by another row or a card). `null`
+   * when there is none. A failed query rejects; the caller must not create then.
+   */
+  async findLandedSubItem(parentId: string, title: string, since: number, claimed: ReadonlySet<string> = new Set()): Promise<string | null> {
+    const relation = await this.mappedSubItemRelation();
+    if (relation.parent === null) throw new SourceNotConfiguredError('notion', 'The sub-item relation has no parent side');
+    const from = new Date(landedPageFrom({ since })).toISOString();
+    const response = await this.api.queryDataSource(this.dataSourceId!, {
+      filter: {
+        and: [
+          { property: relation.parent, relation: { contains: parentId } },
+          { property: this.propertyMapping.title, title: { equals: title } },
+          { timestamp: 'created_time', created_time: { on_or_after: from } },
+        ],
+      },
+      sorts: [{ timestamp: 'created_time', direction: 'ascending' }],
+      maxResults: CREATE_LOOKUP_LIMIT,
+    });
+    // Checked again here as well: a transport that ignores the filter must not hand back a page it did not make
+    const doubt = { since, title };
+    const parentSide = relation.parent;
+    const match = (response.results as NotionPage[])
+      .filter((page) => !claimed.has(page.id) && relationIds(page.properties?.[parentSide]).includes(parentId))
+      .map((page) => ({
+        id: page.id,
+        title: (page.properties?.[this.propertyMapping.title]?.title ?? []).map((part) => part.plain_text ?? '').join(''),
+        createdAtMs: page.created_time ? Date.parse(page.created_time) : null,
+      }))
+      .filter((page) => isLandedCandidate(page, doubt))
+      .sort((x, y) => (x.createdAtMs ?? 0) - (y.createdAtMs ?? 0))[0];
+    return match?.id ?? null;
+  }
+
   /** Writes a sub-item's title and/or done state (#949): done = the mapped Erledigt status, open = the mapped Offen status. */
   async updateSubItem(pageId: string, change: { title?: string; done?: boolean }): Promise<void> {
     const properties: Record<string, unknown> = {};
