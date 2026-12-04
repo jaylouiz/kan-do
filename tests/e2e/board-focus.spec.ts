@@ -147,18 +147,26 @@ test.describe('topic focus placement (#608)', () => {
     await page.emulateMedia({ reducedMotion: 'no-preference' })
     await gotoBoard(page)
     const before = (await card(page, 'a1').boundingBox())!.y
+    // Run the 200 ms grow at a tenth of its speed (CDP), so the sampling below does not depend on the runner's speed
+    const cdp = await context.newCDPSession(page)
+    await cdp.send('Animation.enable')
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 0.1 })
     await trigger(page).click()
     const bar = page.getByTestId('focus-bar')
     await expect(bar).toBeVisible()
     // Mid-way the cards have moved by part of the row's height, not all of it
     const heights: number[] = []
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 40; i++) {
       heights.push((await card(page, 'a1').boundingBox())!.y - before)
       await page.waitForTimeout(25)
     }
+    // Back to real time so the row settles, then read the end value
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 })
+    await expect.poll(async () => (await card(page, 'a1').boundingBox())!.y - before).toBeGreaterThan(30)
+    await page.waitForTimeout(400)
     const full = (await card(page, 'a1').boundingBox())!.y - before
-    expect(full).toBeGreaterThan(30)
     expect(heights.some(h => h > 0 && h < full - 4), `the columns moved in one step: ${heights.join(', ')}`).toBe(true)
+    expect(heights, 'the columns never move back while the row grows').toEqual([...heights].sort((x, y) => x - y))
   })
 
   test('short lists: the chip row and the pill add no page scrollbar (#740)', async ({ context, page }) => {
