@@ -624,7 +624,8 @@ export const useTasksStore = defineStore("tasks", () => {
    * The request id of the create of sub task row `rowId` of a task (#952): the one stored on the task's marker
    * (`pendingSync.subtaskRequests`) while an earlier attempt of the create has not resolved, else a new one, stored before
    * the create goes out, so a retry after a lost answer (also after a restart) sends the same id, which the source runs
-   * once (Todoist: the Sync command's `uuid`, #1028). A task without a marker
+   * once (Todoist: the Sync command's `uuid`, #1028). A source that takes no request id reads the row's doubt instead,
+   * which is noted before the create goes out as well (`beginSubtaskCreate`, #1084). A task without a marker
    * gets a new id that is not stored (a push always runs under a marker; nothing to keep otherwise).
    */
   function subtaskRequestId(taskId: string, rowId: string): string {
@@ -669,6 +670,55 @@ export const useTasksStore = defineStore("tasks", () => {
     const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
     if (!marker) return;
     marker.subtaskCreatesUncertain = { ...marker.subtaskCreatesUncertain, [rowId]: doubtOf(marker.subtaskCreatesUncertain?.[rowId]) };
+  }
+
+  /**
+   * A create of sub task row `rowId` is about to go out (#1084): its doubt is noted on the task's marker first
+   * (`markSubtaskCreateUncertain`, the attempt's time and the title sent), so an app that closes or reloads before the
+   * answer leaves the record a restart reads as "the item may exist" and the next create looks it up instead of making a
+   * second one. The create's answer ends it: a resolved create drops it (`noteSubtaskWrite`), an unknown outcome keeps it,
+   * an answer that says nothing was made puts back what was there before (`takeBackSubtaskCreate`).
+   * @returns the doubt the row held before (an earlier attempt's, to look the item up with), undefined when it held none;
+   *   also undefined, and nothing noted, for a task without a marker or an unknown task
+   */
+  function beginSubtaskCreate(taskId: string, rowId: string, attemptedAt: number, title: string): CreateUncertain | undefined {
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    if (!marker) return undefined;
+    const previous = marker.subtaskCreatesUncertain?.[rowId];
+    markSubtaskCreateUncertain(taskId, rowId, attemptedAt, title);
+    return previous === undefined ? undefined : { ...previous };
+  }
+
+  /**
+   * A create of sub task row `rowId` ended with an answer that says nothing was made (#1084: a refusal, a known failure,
+   * a lookup that failed or waits, so no create was sent): the doubt `beginSubtaskCreate` noted goes, and the doubt the
+   * row held before (`previous`, an earlier attempt's) is back exactly as it was. `under`: the page the create went out
+   * under; a task that left it meanwhile has the doubt on its move or its pending delete (`routeLateWrite`, #1083), which
+   * takes the same step. Not a change of the task: the revision stays.
+   */
+  function takeBackSubtaskCreate(taskId: string, rowId: string, previous: CreateUncertain | undefined, under?: WrittenUnder): void {
+    const putBack = (doubts: Record<string, CreateUncertain> | undefined): Record<string, CreateUncertain> | undefined => {
+      const { [rowId]: _ahead, ...rest } = doubts ?? {};
+      const next = previous === undefined ? rest : { ...rest, [rowId]: { ...previous } };
+      return Object.keys(next).length > 0 ? next : undefined;
+    };
+    if (under && routeLateWrite(taskId, under, {
+      move: ({ fromSubtaskCreatesUncertain: doubts, ...move }) => {
+        const next = putBack(doubts);
+        return next === undefined ? move : { ...move, fromSubtaskCreatesUncertain: next };
+      },
+      task: (task) => {
+        if (!task.pendingSync) return task;
+        const { subtaskCreatesUncertain: doubts, ...marker } = task.pendingSync;
+        const next = putBack(doubts);
+        return { ...task, pendingSync: next === undefined ? marker : { ...marker, subtaskCreatesUncertain: next } };
+      },
+    })) return;
+    const marker = tasks.value.find((el) => el.id === taskId)?.pendingSync;
+    if (!marker) return;
+    const next = putBack(marker.subtaskCreatesUncertain);
+    if (next === undefined) delete marker.subtaskCreatesUncertain;
+    else marker.subtaskCreatesUncertain = next;
   }
 
   /**
@@ -2637,6 +2687,8 @@ export const useTasksStore = defineStore("tasks", () => {
     subtaskRequestId,
     dropSubtaskRequest,
     markSubtaskCreateUncertain,
+    beginSubtaskCreate,
+    takeBackSubtaskCreate,
     unsettledSubtaskCreates,
     settleSubtaskCreate,
     noteSubtaskWrite,

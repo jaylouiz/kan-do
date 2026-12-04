@@ -26,7 +26,7 @@ vi.mock('~/composables/useNotionDataSource', () => ({
 
 type Method = 'createTask' | 'updateTask' | 'archiveTask' | 'unarchiveTask' | 'createSubItem' | 'updateSubItem' | 'orderSubItems' | 'findLandedSubItem' | 'findLandedPage'
 interface FakePage { id: string; title: string; done: boolean; parent: string | null; trashed: boolean; archived: boolean }
-type Outcome = 'release' | 'lose' | 'fail' | 'refuse' | 'land'
+type Outcome = 'release' | 'lose' | 'fail' | 'refuse' | 'deny' | 'land'
 interface Gate { method: Method; arrived: Promise<void>; signal: () => void; decide: (outcome: Outcome) => void; decision: Promise<Outcome>; answer: Promise<void> }
 
 const statusError = (statusCode: number, message = `HTTP ${statusCode}`) => Object.assign(new Error(message), { statusCode })
@@ -49,7 +49,7 @@ class FakeNotion {
    * The next call of `method` waits at the fake until the row decides its outcome. `land` makes the page at Notion (a
    * fetch now reads it) and keeps the answer back until `answer`.
    */
-  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void; land: () => Promise<void>; answer: () => void } {
+  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void; deny: () => void; land: () => Promise<void>; answer: () => void } {
     let signal!: () => void
     let decide!: Gate['decide']
     let answered!: () => void
@@ -61,7 +61,7 @@ class FakeNotion {
     this.gates.push({ method, arrived, signal, decide, decision, answer })
     this.landedSignals.set(answer, landed)
     return {
-      arrived, release: () => decide('release'), lose: () => decide('lose'), fail: () => decide('fail'), refuse: () => decide('refuse'),
+      arrived, release: () => decide('release'), lose: () => decide('lose'), fail: () => decide('fail'), refuse: () => decide('refuse'), deny: () => decide('deny'),
       land: () => { decide('land'); return madeIt }, answer: () => answered(),
     }
   }
@@ -77,6 +77,8 @@ class FakeNotion {
       const outcome = await gate!.decision
       if (outcome === 'fail') throw statusError(503)
       if (outcome === 'refuse') throw statusError(400, 'body failed validation')
+      // A known answer that made nothing (a 503 from `fail` is an unknown outcome)
+      if (outcome === 'deny') throw statusError(403)
       const result = effect()
       if (outcome === 'land') {
         this.landedSignals.get(gate!.answer)!()
@@ -276,6 +278,19 @@ interface Row {
 const reached = async (gate: { arrived: Promise<void> }): Promise<void> => { await gate.arrived }
 /** Time passes beyond the window in which a create with an unknown outcome may still land. */
 const later = (): void => { now += 10 * 60_000 }
+
+/**
+ * The app closes and starts again (#1084): what the stores persist goes through JSON into a fresh Pinia, and with it a
+ * fresh `useTaskSync`; whatever was in flight never answers, and every in-memory record (pushes, writes, revisions) is gone.
+ */
+const restart = (): void => {
+  const state = JSON.parse(JSON.stringify({ tasks: tasks().$state, trash: useTrashStore().$state, board: useBoardStore().$state }))
+  setActivePinia(createPinia())
+  tasks().$patch(state.tasks)
+  useTrashStore().$patch(state.trash)
+  useBoardStore().$patch(state.board)
+}
+const renameRow = (rowId: string, title: string): Promise<boolean> => sync().editSubtasks('p1', rowsOf().map((entry) => (entry.id === rowId ? { ...entry, title } : entry)))
 
 const ROWS: Row[] = [
   // ── A sub task create in flight ──────────────────────────────────────────────────────────────────────────────
@@ -591,6 +606,56 @@ const ROWS: Row[] = [
     },
     notion: ['Andere'], board: [['Andere', ''], ['Umzug', 'Zweite,Kartons']],
   },
+  // ── A sub task create cut off by closing the app (#1084) ─────────────────────────────────────────────────────
+  {
+    inFlight: 'sub task create, the app closes after Notion made the sub-item', action: 'restart, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); void addRow(); await reached(gate); await gate.land()
+      restart(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, the app closes before Notion made the sub-item', action: 'restart, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); void addRow(); await reached(gate)
+      restart(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, the app closes after Notion made the sub-item', action: 'restart, a fetch lands, flush',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); void addRow(); await reached(gate); await gate.land()
+      restart(); fetchNotion(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Neu', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu']],
+  },
+  {
+    inFlight: 'sub task create, the app closes after Notion made the sub-item', action: 'restart, rename the row',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); void addRow(); await reached(gate); await gate.land()
+      restart(); later(); await renameRow('s-new', 'Neu umbenannt')
+    },
+    notion: ['Andere', 'Kartons', 'Neu umbenannt', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons,Neu umbenannt']],
+  },
+  {
+    inFlight: 'sub task create, the app closes after Notion made the sub-item', action: 'restart, delete the row',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); void addRow(); await reached(gate); await gate.land()
+      restart(); await dropRow('s-new')
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'sub task create', action: 'delete the row, the app closes after Notion made the sub-item, restart',
+    run: async () => {
+      const gate = fake.hold('createSubItem'); void addRow(); await reached(gate)
+      void dropRow('s-new'); await gate.land()
+      restart(); await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
   // ── The task's own create in flight ──────────────────────────────────────────────────────────────────────────
   {
     inFlight: 'create of a task made offline (a row added while it is on its way)', action: 'move to Local, the move commits',
@@ -707,5 +772,33 @@ describe('the sub task sync with Notion, every action pair (#1083)', () => {
     expect(boardAfterFetch()).toEqual(row.board)
     // No row is held twice in Notion
     for (const title of new Set(fake.liveTitles())) expect(fake.count(title), title).toBe(1)
+  })
+
+  it('notes the doubt of a sub task create on the marker before the request goes out (#1084)', async () => {
+    const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+    expect(tasks().task('p1')?.pendingSync?.subtaskCreatesUncertain?.['s-new']).toEqual({ since: T0, at: T0, title: 'Neu' })
+    gate.release(); await push
+    expect(tasks().task('p1')?.pendingSync).toBeUndefined()
+  })
+
+  it.each(['refuse', 'deny'] as const)('a sub task create whose answer says nothing was made (%s) leaves no doubt: the retry creates at once (#1084)', async (outcome) => {
+    const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+    gate[outcome](); await push
+    expect(tasks().task('p1')?.pendingSync?.subtaskCreatesUncertain).toBeUndefined()
+    fake.calls.length = 0
+    await sync().syncPendingChanges()
+    expect(fake.calls.map(([method]) => method)).not.toContain('findLandedSubItem')
+    expect(fake.count('Neu')).toBe(1)
+  })
+
+  it('a sub task create whose lookup fails puts the earlier doubt back unchanged (#1084)', async () => {
+    const gate = fake.hold('createSubItem'); const push = addRow(); await reached(gate)
+    gate.lose(); await push
+    const doubt = tasks().task('p1')?.pendingSync?.subtaskCreatesUncertain?.['s-new']
+    expect(doubt).toEqual({ since: T0, at: T0, title: 'Neu' })
+    now += 30_000
+    const lookup = fake.hold('findLandedSubItem'); const retry = sync().syncPendingChanges(); await reached(lookup)
+    lookup.fail(); await retry
+    expect(tasks().task('p1')?.pendingSync?.subtaskCreatesUncertain?.['s-new']).toEqual(doubt)
   })
 })

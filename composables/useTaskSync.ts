@@ -656,20 +656,24 @@ export const useTaskSync = () => {
           // A source that takes no request id (Notion) gets the row's doubt instead (#1058): an earlier create of it ended
           // with an unknown outcome, so the item may exist and is looked up first, never one another row or card holds
           const requestId = tasksStore.subtaskRequestId(taskId, write.row.id);
-          const doubt = live.pendingSync?.subtaskCreatesUncertain?.[write.row.id];
           const claimed = tasksStore.claimedPages(live.source);
           for (const entry of [...(live.subtasks ?? []), ...held]) if (entry.externalId !== undefined) claimed.add(entry.externalId);
           const attemptedAt = Date.now();
+          // The doubt is on the marker before the create goes out (#1084): an app closed before the answer leaves it, and
+          // the push after the restart looks the item up. The lookup itself goes by the earlier attempt's doubt
+          const doubt = tasksStore.beginSubtaskCreate(taskId, write.row.id, attemptedAt, write.row.title);
           let externalId: string;
           try {
             externalId = await adapter.addSubtask(live, write.row, write.order, requestId, {
-              ...(doubt ? { createUncertain: { ...doubt } } : {}),
+              ...(doubt ? { createUncertain: doubt } : {}),
               claimedExternalIds: claimed,
             });
           } catch (error) {
             if ((error as { createRefused?: unknown } | null)?.createRefused === true) tasksStore.dropSubtaskRequest(taskId, write.row.id);
-            // The item may have been made all the same: the next create of the row looks for it first
+            // The item may have been made all the same: the next create of the row looks for it first. An answer that
+            // says nothing was made (or no create was sent) puts the earlier doubt back, so the retry does not wait
             if (createOutcomeUnknown(error)) tasksStore.markSubtaskCreateUncertain(taskId, write.row.id, attemptedAt, write.row.title, under);
+            else tasksStore.takeBackSubtaskCreate(taskId, write.row.id, doubt, under);
             throw error;
           }
           tasksStore.noteSubtaskWrite(taskId, write, { externalId }, under);

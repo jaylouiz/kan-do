@@ -102,8 +102,10 @@ export interface PendingSync {
   subtaskRequests?: Record<string, string>;
   /**
    * The sub task creates that ended with an unknown outcome (#1058), by the row's kan-do `id`: the sub-item may exist at
-   * the source (a timeout, a dropped connection, a 5xx). Set by `useTaskSync.pushSubtasks` (`tasksStore.markSubtaskCreateUncertain`:
-   * the first attempt's `since`, the last one's `at` and title), handed to the adapter's next create of that row, which
+   * the source (a timeout, a dropped connection, a 5xx, or an app closed before the answer: the entry is written before
+   * the create goes out, #1084). Set by `useTaskSync.pushSubtasks` (`tasksStore.beginSubtaskCreate` before the request,
+   * `markSubtaskCreateUncertain` after an unknown outcome: the first attempt's `since`, the last one's `at` and title; an
+   * answer that says nothing was made puts the earlier entry back, `takeBackSubtaskCreate`), handed to the adapter's next create of that row, which
    * looks the item up first and adopts it (Notion takes no request id, `NotionSource.addSubtask`); dropped when the
    * create resolved (`noteSubtaskWrite`) and with the marker. A row deleted while in doubt keeps its entry until the push
    * found and removed the item (`removeLandedSubtask`, #1065). Additive and tolerant: a malformed value reads as none, a
