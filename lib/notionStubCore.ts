@@ -71,13 +71,80 @@ export const toNativeStatus = (page: StubPage): void => {
   page.properties['Status'] = { type: 'status', status: current.select ?? null }
 }
 
-/** The pages a new (hand-written fixture) session starts with: the fixture pages, fillers up to `pages=`, native Status. */
-export const initialStubPages = (token: string | null | undefined, fixturePages: StubPage[]): StubPage[] => {
+/**
+ * The pages a new (hand-written fixture) session starts with: the fixture pages, fillers up to `pages=`, the
+ * `subItemPages` (the `tasks-subitems` fixture) for a `subitems` token, native Status.
+ */
+export const initialStubPages = (token: string | null | undefined, fixturePages: StubPage[], subItemPages: StubPage[] = []): StubPage[] => {
   const pages = clone(fixturePages)
   const total = stubPageCount(token) ?? 0
   for (let index = 1; pages.length < total; index++) pages.push(fillerPage(index))
+  if (stubSubItems(token)) pages.push(...clone(subItemPages))
   if (stubNativeStatus(token)) pages.forEach(toNativeStatus)
   return pages
+}
+
+// ---------------------------------------------------------------------------
+// Sub-items (#949)
+// ---------------------------------------------------------------------------
+
+/**
+ * True for a stub token carrying `subitems` (`notion_test_stub:subitems:<session>`, #949): the data source then has
+ * Notion's sub-item relation pair (`Sub-item` / `Parent item`), the session adds the `tasks-subitems` fixture pages
+ * (a parent with three sub-items, one with a sub-item of its own), and a write of either side updates the other, as
+ * Notion keeps a dual relation in step.
+ */
+export const stubSubItems = (token?: string | null): boolean =>
+  !!token && isStubToken(token) && /(?:^|:)subitems(?::|$)/.test(token)
+
+const STUB_SUB_ITEM = 'Sub-item'
+const STUB_PARENT_ITEM = 'Parent item'
+
+/** The sub-item relation pair of a data source, in Notion's schema shape (a dual relation on itself). */
+const stubSubItemSchema = (dataSourceId: string): Record<string, unknown> => ({
+  [STUB_SUB_ITEM]: { id: 'prop-sub-item', name: STUB_SUB_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_PARENT_ITEM } } },
+  [STUB_PARENT_ITEM]: { id: 'prop-parent-item', name: STUB_PARENT_ITEM, type: 'relation', relation: { data_source_id: dataSourceId, type: 'dual_property', dual_property: { synced_property_name: STUB_SUB_ITEM } } },
+})
+
+/** The schema of data source `dataSourceId` for `token`: `schema`, plus the sub-item pair for a `subitems` token. */
+export const stubSchemaFor = (token: string | null | undefined, schema: Record<string, unknown>, dataSourceId: string): Record<string, unknown> =>
+  stubSubItems(token) ? { ...schema, ...stubSubItemSchema(dataSourceId) } : schema
+
+const relationOf = (page: StubPage | undefined, name: string): string[] => {
+  const list = (page?.properties[name] as { relation?: Array<{ id?: string }> } | undefined)?.relation
+  return Array.isArray(list) ? list.flatMap((entry) => (typeof entry?.id === 'string' ? [entry.id] : [])) : []
+}
+
+const withRelation = (page: StubPage, name: string, ids: string[]): StubPage =>
+  ({ ...page, properties: { ...page.properties, [name]: { type: 'relation', relation: ids.map((id) => ({ id })), has_more: false } } })
+
+/**
+ * `pages` with the other side of the sub-item pair kept in step after `pageId` was written with `properties`
+ * (a `subitems` token only; any other token gets `pages` back unchanged).
+ */
+export const mirrorStubSubItems = (token: string | null | undefined, pages: StubPage[], pageId: string, properties: Record<string, unknown>): StubPage[] => {
+  if (!stubSubItems(token)) return pages
+  const next = [...pages]
+  const written = () => next.find((page) => page.id === pageId)
+  if (STUB_PARENT_ITEM in properties) {
+    const parents = relationOf(written(), STUB_PARENT_ITEM)
+    next.forEach((page, index) => {
+      const children = relationOf(page, STUB_SUB_ITEM)
+      const listed = children.includes(pageId)
+      const wanted = parents.includes(page.id)
+      if (listed && !wanted) next[index] = withRelation(page, STUB_SUB_ITEM, children.filter((id) => id !== pageId))
+      if (!listed && wanted) next[index] = withRelation(page, STUB_SUB_ITEM, [...children, pageId])
+    })
+  }
+  if (STUB_SUB_ITEM in properties) {
+    const children = relationOf(written(), STUB_SUB_ITEM)
+    next.forEach((page, index) => {
+      const parents = relationOf(page, STUB_PARENT_ITEM)
+      if (children.includes(page.id) && !parents.includes(pageId)) next[index] = withRelation(page, STUB_PARENT_ITEM, [pageId])
+      if (!children.includes(page.id) && parents.includes(pageId)) next[index] = withRelation(page, STUB_PARENT_ITEM, parents.filter((id) => id !== pageId))
+    })
+  }
+  return next
 }
 
 /** Notion's maximum (and default) `page_size` for a data-source query. */

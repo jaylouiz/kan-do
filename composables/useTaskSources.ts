@@ -50,6 +50,7 @@ export const useTaskSources = () => {
             return Array.isArray(mapped) ? mapped.find((name): name is string => typeof name === 'string' && name !== '') ?? null : null
           },
           onNotPlannedLimit: (limited) => notionConfig.setNotPlannedLimited(limited),
+          onSubItemRelation: (name) => notionConfig.setSubItemRelation(name),
           health: () => health.statusOf('notion'),
         })
       case 'todoist':

@@ -218,6 +218,14 @@ interface Task {
    * (`sourceCan(source, 'subtasks')`) shows or syncs it. Written only through `useTaskSync.editSubtasks`.
    */
   subtasks?: Subtask[];
+  /**
+   * The sub-items the task's source holds for it while they are not its sub tasks yet (#949: a Notion connection whose
+   * choice is open): a read-only preview in the source's order, each row with its `externalId` (the sub-item's page).
+   * The card's hint and the question in the "Teilaufgaben" tab read it, and the user's yes turns it into `subtasks`.
+   * Set by every fetch (absent when the task has none or the choice is made). Additive: older data has none; a
+   * malformed value reads as none (`normalizeSubtasks`).
+   */
+  sourceSubItems?: Subtask[];
   /** Unpushed local changes (absent = the source holds the task as it is). A Local task never has one. */
   pendingSync?: PendingSync;
   /** A move to another source that did not finish; always together with `pendingSync` */

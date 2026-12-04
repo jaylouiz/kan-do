@@ -164,7 +164,10 @@
               ref="propertyMapperRef"
               :database-schema="databaseSchema"
               :default-mapping="localPropertyMapping || undefined"
+              :source-ids="{ dataSourceId: notionConfig.config?.dataSourceId, databaseId: notionConfig.config?.databaseId }"
+              show-consequence
               @saved="handlePropertyMappingSaved"
+              @change="onPropertyMappingChange"
             />
           </NotionSettingsSection>
         </template>
@@ -258,6 +261,7 @@ import { useFeatureFlags } from '~/utils/featureFlags';
 import { NotionClientAPI } from '~/integrations/NotionClientAPI';
 import { usePropertyOptionsStore } from '~/store/propertyOptions';
 import PropertyMapper from '~/components/notion/setup/mapping/PropertyMapper.vue';
+import { useNotionSubItems } from '~/composables/useNotionSubItems';
 import CustomPropertiesStep from '~/components/notion/setup/wizard/steps/CustomPropertiesStep.vue';
 import PriorityMappingStep from '~/components/notion/setup/wizard/steps/PriorityMappingStep.vue';
 import { normalizePriorityMapping, samePriorityMapping } from '~/lib/priority';
@@ -273,7 +277,8 @@ import type {
 } from '~/types/notion';
 
 import { useBoardStore } from '~/store/board';
-import { notionStageOnArrival, type NotionSetupStage } from '~/lib/notionSetupStage';
+import { propertyMappingDiffers } from '~/utils/notionPropertyMapping';
+import { notionStageOnArrival,type NotionSetupStage } from '~/lib/notionSetupStage';
 
 defineOptions({ name: 'NotionSettingsPage' });
 
@@ -333,6 +338,7 @@ async function onStageComplete() {
 
 // Refs for child components
 const propertyMapperRef = ref<InstanceType<typeof PropertyMapper> | null>(null);
+const notionSubItems = useNotionSubItems();
 const customPropertiesRef = ref<InstanceType<typeof CustomPropertiesStep> | null>(null);
 const priorityMappingRef = ref<InstanceType<typeof PriorityMappingStep> | null>(null);
 const statusMappingRef = ref<InstanceType<typeof StatusMappingStep> | null>(null);
@@ -680,9 +686,18 @@ const resetProperties = () => {
   hasPropertyChanges.value = false;
 };
 
-const handlePropertyMappingSaved = (mapping: NotionPropertyMapping) => {
+/** The mapper reports every edit: "Speichern" is there while any field differs from the saved mapping (#1021). */
+const onPropertyMappingChange = (mapping: NotionPropertyMapping) => {
+  hasPropertyChanges.value = propertyMappingDiffers(mapping, notionConfig.config?.propertyMapping);
+};
+
+const handlePropertyMappingSaved = async (mapping: NotionPropertyMapping) => {
   isSavingProperties.value = true;
   try {
+    // Notion sub-items (#949): a changed "Teilaufgaben" field converts the board first (cards leave, or rows come back)
+    if (mapping.subtasks !== undefined && mapping.subtasks !== notionConfig.config?.propertyMapping?.subtasks) {
+      await notionSubItems.applySetting(mapping.subtasks);
+    }
     notionConfig.setConfig({
       ...notionConfig.config!,
       propertyMapping: mapping,

@@ -141,6 +141,8 @@ describe('server/api/notion/database.get.ts', () => {
     vi.doMock('~/server/utils/notionStub', () => ({
       isNotionStubEnabled: vi.fn().mockReturnValue(true),
       getStubbedDatabases: vi.fn().mockReturnValue(stubbedDatabases),
+      getStubbedDataSource: vi.fn(),
+      stubSubItems: vi.fn().mockReturnValue(false),
     }))
 
     const handler = (await import('~/server/api/notion/database.get')).default

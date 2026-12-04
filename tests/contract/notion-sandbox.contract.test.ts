@@ -418,3 +418,70 @@ describe.skipIf(!enabled).each(['select', 'status'] as const)('NotionIntegration
     expect(await integration.findLandedPage(title, Date.now() + 60 * 60 * 1000)).toBeNull()
   })
 })
+
+// #949: Notion's sub-items as a parent's checklist, against a real self relation (deferred to the hardening of #990: the
+// stub ignores filters and mirrors the dual relation itself). Confirms the shapes the stub assumes: the `relation`
+// property schema with `dual_property`, the `relation.contains` filter on the parent side, a page create with the
+// parent relation set, a status write, the order write of the parent's relation, and the trash.
+describe.skipIf(!enabled)('Notion sub-items against the sandbox (#949)', () => {
+  const label = `contract-items-${Date.now().toString(36)}`
+  const notion = sandboxClient(creds?.token ?? '')
+  let db: SandboxDatabase
+  let config: ReturnType<typeof notionSandboxConfig>
+  const integrationWith = (subtasks: string | null | undefined) => new NotionIntegration(
+    config.token, config.databaseId,
+    { ...config.propertyMapping, ...(subtasks === undefined ? {} : { subtasks }) },
+    config.statusMapping, config.priorityMapping, config.dataSourceId,
+  )
+  const titleOf = async (pageId: string) => summarizePage((await notion.pages.retrieve({ page_id: pageId })) as unknown as Record<string, unknown>)
+
+  beforeAll(async () => {
+    db = await createSeededSandbox(notion, creds!.parentPageId, label, 'select', 'board')
+    await notion.dataSources.update({
+      data_source_id: db.dataSourceId,
+      properties: { 'Sub-item': { relation: { data_source_id: db.dataSourceId, type: 'dual_property', dual_property: {} } } } as never,
+    })
+    // Notion names the other side "Related to <database>"; its own sub-item feature calls it "Parent item"
+    const source = await notion.dataSources.retrieve({ data_source_id: db.dataSourceId }) as unknown as { properties: Record<string, { type: string, relation?: { dual_property?: { synced_property_name?: string } } }> }
+    const other = source.properties['Sub-item']?.relation?.dual_property?.synced_property_name
+    expect(other).toBeTruthy()
+    await notion.dataSources.update({ data_source_id: db.dataSourceId, properties: { [other!]: { name: 'Parent item' } } as never })
+    vi.stubGlobal('fetch', proxyFetch(await buildProxyApp()))
+    resetStatusTypeCache()
+    config = notionSandboxConfig(creds!.token, db)
+  })
+
+  afterAll(async () => {
+    vi.unstubAllGlobals()
+    if (creds) await teardownSandbox(notion, creds.parentPageId, label)
+  })
+
+  it('open: the relation is found and the parent gets a preview; yes: rows in order, written through to Notion', async () => {
+    const yes = integrationWith('Sub-item')
+    const parent = await yes.createTask({ title: 'Elternaufgabe', status: TaskStatus.Open })
+    const first = await yes.createSubItem(parent.id, 'Schritt A')
+    const second = await yes.createSubItem(parent.id, 'Schritt B')
+    const third = await yes.createSubItem(parent.id, 'Schritt C')
+    // A sub-item outside the board's statuses comes only through the `relation.contains` query
+    await notion.pages.update({ page_id: third, properties: { Status: { select: { name: 'Irgendwann' } } } as never })
+
+    resetStatusTypeCache()
+    const open = integrationWith(undefined)
+    const openTasks = await open.fetchActiveBoardTasks()
+    expect(open.subItemRelationFound).toBe('Sub-item')
+    expect(openTasks.find((task) => task.externalId === parent.id)?.sourceSubItems?.map((row) => row.title)).toEqual(['Schritt A', 'Schritt B', 'Schritt C'])
+    expect(openTasks.some((task) => task.externalId === first)).toBe(true)
+
+    await yes.updateSubItem(second, { done: true, title: 'Schritt B fertig' })
+    expect(await titleOf(second)).toMatchObject({ title: 'Schritt B fertig', status: config.statusMapping.done })
+    await yes.orderSubItems(parent.id, [third, second, first])
+    const tasks = await yes.fetchActiveBoardTasks()
+    const rows = tasks.find((task) => task.externalId === parent.id)?.subtasks ?? []
+    expect(rows.map((row) => [row.title, row.done])).toEqual([['Schritt C', false], ['Schritt B fertig', true], ['Schritt A', false]])
+    expect(tasks.some((task) => [first, second, third].includes(task.externalId ?? ''))).toBe(false)
+
+    await yes.archiveTask(first)
+    const after = await yes.fetchActiveBoardTasks()
+    expect(after.find((task) => task.externalId === parent.id)?.subtasks?.map((row) => row.externalId)).toEqual([third, second])
+  })
+})

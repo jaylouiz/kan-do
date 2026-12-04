@@ -1,0 +1,15 @@
+- group "Unterelemente als Teilaufgaben zeigen?":
+  - paragraph: Unterelemente als Teilaufgaben zeigen?
+  - paragraph: Diese Aufgabe hat in Notion 3 Unterelemente. Als Teilaufgaben stehen sie hier in der Liste statt als Karten auf dem Board. Das gilt für alle Aufgaben aus dieser Notion-Datenbank.
+  - paragraph: "Diese 3 Karten verlassen dann das Board:"
+  - list:
+    - listitem: Folien gliedern (Offen)
+    - listitem: Probelauf (Offen)
+    - listitem: Zahlen prüfen (Erledigt)
+  - paragraph: Die Seiten in Notion bleiben, wie sie sind.
+  - button "Als Teilaufgaben zeigen"
+  - button "Als Karten lassen"
+- list "Unterelemente in Notion":
+  - listitem: Folien gliedern Karte in Offen
+  - listitem: Zahlen prüfen erledigt
+  - listitem: Probelauf Karte in Offen

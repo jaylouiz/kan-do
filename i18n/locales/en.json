@@ -479,6 +479,7 @@
       "question": "Planned for {n} day. Does it really matter? | Planned for {n} days. Does it really matter?",
       "keepYes": "Yes, keep it",
       "deleteNo": "No, delete it",
+      "split": "Break down",
       "kept": "The task stays on your board.",
       "keptTip": "Tip: Start by planning the smallest possible first step."
     },
@@ -520,9 +521,14 @@
       "delete": "Delete “{title}”",
       "deleted": "Subtask deleted",
       "add": "Add subtask",
-      "empty": "No subtasks yet. Break the task into small steps, and the first one can be tiny.",
+      "addPlaceholder": "New subtask",
+      "empty": "No subtasks yet.",
+      "emptyHint": "Break the task into small steps, and the first one can be tiny.",
+      "suggest": "Suggest steps",
       "allDone": "All subtasks are done. Is the task done too?",
+      "allDoneCard": "All subtasks done",
       "tick": "Check off “{title}”",
+      "ticked": "Checked off “{title}”",
       "move": "Move “{title}”",
       "moved": "“{title}” is now at position {position} of {total}."
     }
@@ -789,6 +795,7 @@
     "clipboardFailed": "The summary couldn't be copied.",
     "copyTitleFailed": "The title couldn't be copied.",
     "copyIdFailed": "The ID couldn't be copied.",
+    "subtaskSuggestFailed": "No subtasks could be suggested right now.",
     "secretsFailed": "The macOS Keychain didn't accept the change.",
     "secretsResetFailed": "The macOS Keychain isn't reachable, so the setup wasn't reset. Unlock the Keychain and try again.",
     "externalLinkFailed": "The link couldn't be opened.",
@@ -2079,6 +2086,10 @@
         "label": "Notion (stub)",
         "description": "A Notion board without a token, nothing leaves the app"
       },
+      "notionSubItems": {
+        "label": "Notion with sub-items (stub)",
+        "description": "A task with sub-items, its question is under Subtasks"
+      },
       "mixed": {
         "label": "Local and Notion (stub)",
         "description": "Local and Notion tasks side by side"
@@ -2097,5 +2108,37 @@
       "open": "New in this build"
     },
     "group": "Kan-do Next"
+  },
+  "notionSubItems": {
+    "cardHint": "1 sub-item in Notion | {n} sub-items in Notion",
+    "tabDot": "Question open",
+    "question": {
+      "title": "Show sub-items as subtasks?",
+      "text": "This task has 1 sub-item in Notion. As subtasks, they're in this list instead of on the board as cards. This applies to every task from this Notion database. | This task has {n} sub-items in Notion. As subtasks, they're in this list instead of on the board as cards. This applies to every task from this Notion database.",
+      "leavingHeading": "This card leaves the board: | These {n} cards leave the board:",
+      "leavingRow": "{title} ({column})",
+      "jetztLine": "The time on the card in Now is saved, in Notion too.",
+      "notionLine": "Your Notion pages stay as they are.",
+      "yes": "Show as subtasks",
+      "no": "Keep as cards"
+    },
+    "preview": {
+      "label": "Sub-items in Notion",
+      "card": "Card in {column}",
+      "notPlanned": "not planned",
+      "done": "done"
+    },
+    "toast": {
+      "yesTitle": "Sub-items are now subtasks.",
+      "noTitle": "Sub-items stay cards.",
+      "description": "You can change this in the Notion settings."
+    },
+    "settings": {
+      "label": "Subtasks",
+      "help": "A task's sub-items appear in its Subtasks list in Kan-do instead of as cards of their own.",
+      "consequenceTitle": "After saving",
+      "on": "Sub-items appear as subtasks under their task.",
+      "off": "Sub-items become tasks of their own again. You'll find them in All and can plan them for today from there."
+    }
   }
 }

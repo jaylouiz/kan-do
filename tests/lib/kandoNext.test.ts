@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { appStorage, initDataStorage, isWritesFrozen, resetDataStorage, PERSISTED_KEYS } from '~/lib/dataStorage'
 import { loadScenario, reloadTestData, resetReloadState, scenarioStores, seedEnvelopeText, seedFirstStart } from '~/lib/kandoNext'
-import { activeStubToken, NEXT_STUB_TOKEN, startNotionStub } from '~/lib/kandoNextNotionStub'
+import { activeStubToken, NEXT_STUB_TOKEN, NEXT_SUBITEMS_STUB_TOKEN, startNotionStub } from '~/lib/kandoNextNotionStub'
 import { NEXT_SCENARIOS, nextScenario, scenarioSeedQuery, scenarioToolsEnabled } from '~/lib/nextScenarios'
 import de from '~/i18n/locales/de.json'
 import en from '~/i18n/locales/en.json'
@@ -155,6 +155,16 @@ describe('Kan-do Next scenarios (#1036, "Szenario laden")', () => {
     expect(scenarioStores(nextScenario('local')!, NOW).notionStub).toBe(false)
   })
 
+  it('the Notion scenario with sub-items (#949) runs on the sub-items stub; the plain one on the plain stub', async () => {
+    expect(scenarioStores(nextScenario('notion')!, NOW).stubToken).toBe(NEXT_STUB_TOKEN)
+    expect(scenarioStores(nextScenario('notionSubItems')!, NOW).stubToken).toBe(NEXT_SUBITEMS_STUB_TOKEN)
+    expect(scenarioStores(nextScenario('local')!, NOW).stubToken).toBeNull()
+    const backend = createFakeDataBackend({ envelope: envelope({}) })
+    await initDataStorage({ backend })
+    expect(await loadScenario(nextScenario('notionSubItems')!, '0.24.0', NOW)).toBe('reloading')
+    expect(activeStubToken()).toBe(NEXT_SUBITEMS_STUB_TOKEN)
+  })
+
   it('loading the Notion scenario replaces the file, then starts the stub and reloads onto the board', async () => {
     const backend = createFakeDataBackend({ envelope: envelope({ 'tasks-store': { tasks: [{ id: 'mine' }] } }) })
     await initDataStorage({ backend })
@@ -206,6 +216,7 @@ describe('Kan-do Next scenarios (#1036, "Szenario laden")', () => {
     expect(scenarioSeedQuery(nextScenario('localSubtasks')!)).toBe('seed=local&subtasks=1')
     expect(scenarioSeedQuery(nextScenario('dayCloseAllDone')!)).toBe('seed=dayclose&alldone=1')
     expect(scenarioSeedQuery(nextScenario('notion')!)).toBe('seed=notion')
+    expect(scenarioSeedQuery(nextScenario('notionSubItems')!)).toBe('seed=notion&subitems=1')
   })
 
   it('every scenario has a label and a description in German and English', () => {

@@ -51,14 +51,32 @@ async function tabTo(page: Page, target: Locator, max = 60): Promise<void> {
 const titles = (list: Locator) => list.getByTestId('subtask-row').evaluateAll((rows) => rows.map((row) => row.querySelector('[data-inline-editable]')?.textContent?.trim() ?? ''))
 const card = (page: Page, title: string) => page.locator('.board .task', { hasText: title })
 
+/** A tick on the card holds the ticked step for a moment, then the next one slides in: wait until the line has settled */
+async function stepSettled(task: Locator) {
+  await expect(task.locator('[data-acknowledged]')).toHaveCount(1)
+  await expect(task.locator('[data-acknowledged]')).toHaveCount(0)
+}
+
 test.describe('the checklist in the task sheet', () => {
-  test('empty: one sentence and the add row; Enter adds a row and the focus stays in the field', async ({ context, page }) => {
+  test('empty: the empty state with its button; the button opens the field, Enter adds a row and the focus stays in the field', async ({ context, page }) => {
     await seedLocalBoard(context)
     const list = await openChecklist(page, 'seed-open-2')
-    await expect(list.getByTestId('subtask-empty')).toHaveText('Noch keine Teilaufgaben. Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.')
+    const empty = list.getByTestId('subtask-empty')
+    await expect(empty.getByTestId('empty-state-sentence')).toHaveText('Noch keine Teilaufgaben.')
+    await expect(empty.getByTestId('empty-state-subline')).toHaveText('Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.')
+    // The web build has no Apple Intelligence: no suggestion
+    await expect(list.getByTestId('subtask-suggest')).toHaveCount(0)
     await expect(page.getByTestId('subtask-tab-count')).toHaveCount(0)
 
+    // Escape closes the field again and gives the focus back to the button
+    await empty.getByRole('button', { name: 'Teilaufgabe hinzufügen' }).click()
     const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await expect(add).toBeFocused()
+    await expect(empty).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(list.getByTestId('subtask-empty-add')).toBeFocused()
+
+    await list.getByTestId('subtask-empty-add').click()
     await add.fill('Kapitel 1 lesen')
     await add.press('Enter')
     await expect(add).toBeFocused()
@@ -78,6 +96,7 @@ test.describe('the checklist in the task sheet', () => {
   test('a pasted list becomes one row per line with the list marks cut off; a one-line paste is ordinary text', async ({ context, page }) => {
     await seedLocalBoard(context)
     const list = await openChecklist(page, 'seed-open-2')
+    await list.getByTestId('subtask-empty-add').click()
     const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
     await add.focus()
     const paste = (text: string) => add.evaluate((input, value) => {
@@ -212,9 +231,10 @@ test.describe('the checklist in the task sheet', () => {
     await list.getByRole('checkbox', { name: 'Gliederung skizzieren' }).click()
     await list.getByRole('checkbox', { name: 'Erste Fassung schreiben' }).click()
     await expect(question).toBeVisible()
-    // It opens below the add row, past the edge of the tab's scroll area: it is brought into view whole
+    // It opens at the top of the tab, above the rows (#948 test round 1), and is brought into view whole
     await settleAnimations(page)
     await expect(question).toBeInViewport({ ratio: 1 })
+    expect((await question.boundingBox())!.y).toBeLessThan((await list.getByTestId('subtask-row').first().boundingBox())!.y)
     await expect(question).toContainText('Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?')
     expect(await storedStatus(page, 'seed-open-1')).toBe(0)
 
@@ -229,11 +249,33 @@ test.describe('the checklist in the task sheet', () => {
     expect(await storedRows(page, 'seed-open-1')).toEqual(ROWS.map((row) => [row.title, true]))
   })
 
+  test('leaving the add field keeps what was typed as a row and closes the field; an empty field adds nothing (#948 D6)', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    const list = await openChecklist(page)
+    await list.getByRole('button', { name: 'Teilaufgabe hinzufügen' }).click()
+    const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await add.fill('Quellen prüfen')
+    // Leaving the field (Tab to the next control) is not a discard: the draft becomes a row
+    await add.press('Tab')
+    await expect(add).toHaveCount(0)
+    await expect.poll(() => titles(list)).toEqual(['Ziele sammeln', 'Gliederung skizzieren', 'Erste Fassung schreiben', 'Quellen prüfen'])
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.at(-1))).toEqual(['Quellen prüfen', false])
+
+    await list.getByRole('button', { name: 'Teilaufgabe hinzufügen' }).click()
+    await expect(add).toBeFocused()
+    await add.press('Tab')
+    await expect(add).toHaveCount(0)
+    await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.length)).toBe(4)
+  })
+
   test('a reload keeps the list as it was left', async ({ context, page }) => {
     await seedLocalBoard(context, withRows(), {}, undefined, { once: true })
     const list = await openChecklist(page)
     await list.getByRole('checkbox', { name: 'Gliederung skizzieren' }).click()
+    // Under a list the add row is one quiet row that opens the field in its place
+    await list.getByRole('button', { name: 'Teilaufgabe hinzufügen' }).click()
     const add = list.getByRole('textbox', { name: 'Teilaufgabe hinzufügen' })
+    await expect(add).toBeFocused()
     await add.fill('Abgeben')
     await add.press('Enter')
     await expect.poll(() => storedRows(page, 'seed-open-1').then((rows) => rows.length)).toBe(4)
@@ -268,12 +310,13 @@ test.describe('the next step on the board card', () => {
     await expect(card(page, done.title).getByTestId('task-next-step')).toHaveCount(0)
   })
 
-  test('the tick on the card ticks the sub task off: no sheet opens, no drag starts, the next one shows; the last tick removes the line', async ({ context, page }) => {
+  test('the tick on the card ticks the sub task off: no sheet opens, no drag starts, the next one shows; the last tick leaves "Alle Teilaufgaben erledigt"', async ({ context, page }) => {
     await seedLocalBoard(context, withRows())
     await page.goto('/tasks')
     const task = card(page, 'Konzept ausarbeiten')
     const tick = task.getByTestId('task-next-step-tick')
     await task.getByRole('button', { name: '„Gliederung skizzieren“ abhaken' }).click()
+    await stepSettled(task)
     await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
     await expect(task.getByTestId('task-next-step-count')).toContainText('2/3')
     await expect(page).toHaveURL(/\/tasks$/)
@@ -287,8 +330,10 @@ test.describe('the next step on the board card', () => {
     await expect(page.locator('.board.dragging')).toHaveCount(0)
     await page.mouse.move(at.x, at.y, { steps: 2 })
     await page.mouse.up()
-    // The last tick removes the line
-    await expect(task.getByTestId('task-next-step')).toHaveCount(0)
+    // The last tick keeps the line: it says that every sub task is done, with the count (#948 test round 1)
+    await expect(task.getByTestId('task-next-step-all-done')).toHaveText('Alle Teilaufgaben erledigt')
+    await expect(task.getByTestId('task-next-step-tick')).toHaveCount(0)
+    await expect(task.getByTestId('task-next-step-count')).toContainText('3/3')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung schreiben', true]])
     // Nothing completes by itself: the task stays in Offen
@@ -301,9 +346,60 @@ test.describe('the next step on the board card', () => {
     const task = card(page, 'Konzept ausarbeiten')
     await task.getByTestId('task-next-step-tick').focus()
     await page.keyboard.press('Enter')
+    await stepSettled(task)
     await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page).toHaveURL(/\/tasks$/)
+    // The next step's button has the focus the ticked one had; after the last tick the card takes it
+    await expect(task.getByRole('button', { name: '„Erste Fassung schreiben“ abhaken' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(task.getByTestId('task-next-step-all-done')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.activeElement?.querySelector('[data-task-id="seed-open-1"]') !== null || document.activeElement?.getAttribute('data-task-id') === 'seed-open-1')).toBe(true)
+  })
+
+  test('a tick is acknowledged first: checked and struck through for a moment, a second press does nothing, then the next one slides in', async ({ context, page }) => {
+    await seedLocalBoard(context, withRows())
+    await page.goto('/tasks')
+    const task = card(page, 'Konzept ausarbeiten')
+    const tick = task.getByRole('button', { name: '„Gliederung skizzieren“ abhaken' })
+    // Count, frame by frame, the lines that slide at once (the ticked one out, the next one in)
+    await page.evaluate(() => {
+      const probe = window as unknown as { slideMax: number }
+      probe.slideMax = 0
+      const sample = () => {
+        probe.slideMax = Math.max(probe.slideMax, document.querySelectorAll('.task-next-step-slide-enter-active, .task-next-step-slide-leave-active').length)
+        requestAnimationFrame(sample)
+      }
+      sample()
+    })
+    await tick.click()
+    // The press writes at once; the line holds the ticked step, struck through, the count counts it
+    const held = task.locator('[data-acknowledged]')
+    await expect(held.getByTestId('task-next-step-title')).toHaveText('Gliederung skizzieren')
+    await expect(held.getByTestId('task-next-step-title')).toHaveCSS('text-decoration-line', 'line-through')
+    await expect(task.getByTestId('task-next-step-count')).toContainText('2/3')
+    await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung schreiben', false]])
+    // A second press during the hold ticks nothing else
+    await tick.click()
+    // The next step slides in from the right while the ticked one slides out to the left
+    await expect(held).toHaveCount(0)
+    expect(await page.evaluate(() => (window as unknown as { slideMax: number }).slideMax)).toBe(2)
+    await expect(task.getByTestId('task-next-step-title')).toHaveCount(1)
+    await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
+    expect(await storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung schreiben', false]])
+  })
+
+  test('reduced motion: the tick is still acknowledged, the swap is plain', async ({ context, page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await seedLocalBoard(context, withRows())
+    await page.goto('/tasks')
+    const task = card(page, 'Konzept ausarbeiten')
+    await task.getByRole('button', { name: '„Gliederung skizzieren“ abhaken' }).click()
+    await expect(task.locator('[data-acknowledged]')).toHaveCount(1)
+    await expect(task.locator('[data-acknowledged]')).toHaveCount(0)
+    // No slide: there is never a second line beside the new one
+    expect(await task.getByTestId('task-next-step-title').count()).toBe(1)
+    await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
   })
 
   test('a long task title and a long sub task title keep the card at its height', async ({ context, page }) => {
@@ -347,7 +443,7 @@ test.describe('at 390px', () => {
     for (const box of await list.getByRole('checkbox').all()) {
       if (!(await box.isChecked())) await box.click()
     }
-    // The question has opened and is brought into view whole (it opens below the add row)
+    // The question has opened and is brought into view whole (it opens at the top of the tab)
     await settleAnimations(page)
     await expect(list.getByTestId('subtask-all-done')).toBeInViewport({ ratio: 1 })
     expect(await undersizedControls(page, { within: '[data-testid="subtask-checklist"]' })).toEqual([])
@@ -388,7 +484,116 @@ test.describe('at 390px', () => {
     await expect(tick).toBeVisible()
     expect(await undersizedControls(page, { within: '.board .task' })).toEqual([])
     await tick.tap()
+    await stepSettled(task)
     await expect(task.getByTestId('task-next-step-title')).toHaveText('Erste Fassung schreiben')
     await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+})
+
+/**
+ * Notion sub-items (#949): the stub's `subitems` session has Notion's sub-item relation and a parent ("Präsentation
+ * vorbereiten") with three sub-items, one of them with a sub-item of its own. While the choice is open the parent's card
+ * says so and its tab asks; the yes turns them into its checklist (the cards leave), a tick writes the page's status,
+ * and the next fetch brings the same list back; the no keeps the cards and the question does not come back.
+ */
+test.describe('Notion sub-items as sub tasks (#949)', () => {
+  const subItemsToken = () => `notion_test_stub:subitems:${crypto.randomUUID()}`
+  const card = (page: Page, id: string) => page.locator(`[data-task-id="${id}"]`).first()
+  /** The toast's own title: Nuxt UI 4.13 (reka-ui 2.11) keeps a visually hidden live-region copy of every toast's text in the page */
+  const toastTitle = (page: Page, text: string) => page.locator('[data-slot="viewport"] [data-slot="title"]', { hasText: text })
+
+  /** The status the stub holds for a page now. */
+  const stubStatus = (page: Page, pageId: string) => page.evaluate(async (id) => {
+    const token = JSON.parse(localStorage.getItem('notionConfig') ?? '{}').config.token as string
+    const response = await fetch('/api/notion/query-data-source', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ dataSourceId: 'ds-123' }) })
+    const { results } = await response.json() as { results: { id: string, properties: { Status?: { select?: { name?: string } } } }[] }
+    return results.find((entry) => entry.id === id)?.properties.Status?.select?.name
+  }, pageId)
+
+  test('yes: the sub-items become the checklist, their cards leave, a tick reaches Notion, a fetch keeps the list', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toHaveText('3 Unterelemente in Notion')
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+
+    await page.goto('/tasks/sub-parent-1')
+    await expect(page.getByTestId('notion-sub-items-dot')).toBeAttached()
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    const question = page.getByTestId('notion-sub-items-question')
+    await expect(question.getByTestId('notion-sub-items-leaving')).toContainText('Folien gliedern (Offen)')
+    await expect(question.getByTestId('notion-sub-items-preview')).toContainText('erledigt')
+    await question.getByTestId('notion-sub-items-yes').click()
+
+    const rows = page.getByTestId('subtask-rows')
+    await expect(rows.getByRole('listitem')).toHaveText([/Folien gliedern/, /Zahlen prüfen/, /Probelauf/])
+    await expect(toastTitle(page, 'Unterelemente sind jetzt Teilaufgaben.')).toBeVisible()
+    await rows.getByRole('checkbox').first().click()
+    await expect.poll(() => stubStatus(page, 'sub-child-1')).toBe('Done')
+
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'sub-child-1')).toHaveCount(0)
+    // The sub-item of a sub-item stays a task of its own (D2)
+    await expect(card(page, 'sub-grandchild-1')).toBeVisible()
+
+    await page.reload()
+    await expect(card(page, 'sub-parent-1').getByTestId('task-next-step')).toBeVisible()
+    await expect(card(page, 'sub-child-1')).toHaveCount(0)
+    await page.goto('/tasks/sub-parent-1')
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect(page.getByTestId('subtask-rows').getByRole('listitem')).toHaveCount(3)
+  })
+
+  test('settings, Eigenschaften: "Speichern" follows any changed field (#1021); saving "Teilaufgaben" converts as the yes', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toBeVisible()
+    await page.goto('/settings/notion')
+    await page.getByRole('tab', { name: 'Eigenschaften', exact: true }).click()
+    const save = page.getByRole('button', { name: 'Speichern' })
+    await expect(save).toBeDisabled()
+
+    // Any mapped field, not only "Teilaufgaben": a change enables it, setting it back disables it again
+    const timeBox = page.getByRole('combobox', { name: 'Timebox', exact: true })
+    await timeBox.click()
+    await page.getByRole('option', { name: 'Aufwand' }).click()
+    await expect(save).toBeEnabled()
+    await timeBox.click()
+    await page.getByRole('option', { name: 'Timebox' }).click()
+    await expect(save).toBeDisabled()
+    // Disabled, it is out of the tab order (a native disabled button); enabled, the keyboard presses it (below)
+    await expect(save).toHaveAttribute('disabled', '')
+
+    const subtasks = page.getByRole('combobox', { name: 'Teilaufgaben' })
+    await subtasks.click()
+    await page.getByRole('option', { name: 'Sub-item' }).click()
+    await expect(page.getByTestId('notion-mapping-subtasks-consequence').getByRole('listitem')).toHaveCount(3)
+    await expect(save).toBeEnabled()
+    await save.focus()
+    await page.keyboard.press('Enter')
+    await expect(save).toBeDisabled()
+
+    await page.reload()
+    await page.getByRole('tab', { name: 'Eigenschaften', exact: true }).click()
+    await expect(page.getByRole('combobox', { name: 'Teilaufgaben' })).toHaveText(/Sub-item/)
+    await expect(page.getByRole('button', { name: 'Speichern' })).toBeDisabled()
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-child-1')).toHaveCount(0)
+    await expect(card(page, 'sub-parent-1').getByTestId('task-next-step')).toBeVisible()
+  })
+
+  test('no: the cards stay, the line, the dot and the tab go, and the question does not come back', async ({ page, context }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(card(page, 'sub-parent-1').getByTestId('task-sub-item-hint')).toBeVisible()
+    await page.goto('/tasks/sub-parent-1')
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await page.getByTestId('notion-sub-items-no').click()
+    await expect(page.getByRole('tab', { name: /^Teilaufgaben/ })).toHaveCount(0)
+    await expect(toastTitle(page, 'Unterelemente bleiben Karten.')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+    await page.reload()
+    await expect(card(page, 'sub-child-1')).toBeVisible()
+    await expect(page.getByTestId('task-sub-item-hint')).toHaveCount(0)
   })
 })

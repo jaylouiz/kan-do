@@ -26,6 +26,7 @@ export const NEXT_SCENARIOS: readonly NextScenario[] = [
   { id: 'newDayNotice', mode: 'newday-notice', icon: 'i-ph-info' },
   { id: 'demo', mode: 'demo', icon: 'i-ph-plant' },
   { id: 'notion', mode: 'notion', icon: 'i-kdsource-notion' },
+  { id: 'notionSubItems', mode: 'notion', options: { subItems: true }, icon: 'i-ph-tree-structure' },
   { id: 'mixed', mode: 'mixed', icon: 'i-ph-stack' },
 ]
 
@@ -51,5 +52,6 @@ export function scenarioSeedQuery(scenario: NextScenario): string {
   if (options.defaultLocal) query.set('default', 'local')
   if (options.daysAgo) query.set('daysago', String(options.daysAgo))
   if (options.noMarker) query.set('nomarker', '1')
+  if (options.subItems) query.set('subitems', '1')
   return query.toString()
 }

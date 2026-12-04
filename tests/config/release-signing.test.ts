@@ -12,7 +12,7 @@ import { compareSemver } from '../../scripts/release/version.mjs'
 const root = resolve(__dirname, '../..')
 const read = (relative: string) => readFileSync(resolve(root, relative), 'utf8')
 const conf = JSON.parse(read('src-tauri/tauri.conf.json')) as {
-  bundle: { macOS: { signingIdentity?: string, hardenedRuntime?: boolean, entitlements?: string, files?: Record<string, string> } }
+  bundle: { macOS: { minimumSystemVersion?: string, signingIdentity?: string, hardenedRuntime?: boolean, entitlements?: string, files?: Record<string, string> } }
 }
 const workflow = read('.github/workflows/release.yml')
 
@@ -49,6 +49,11 @@ describe('tauri.conf.json bundle.macOS', () => {
     expect(keys).toEqual(['com.apple.security.personal-information.calendars'])
     expect(plist).toMatch(/<key>com\.apple\.security\.personal-information\.calendars<\/key>\s*<true\/>/)
     expect(plist).not.toContain('cs.allow')
+  })
+
+  it('declares the macOS the Swift bridge links for (#948, ADR 023): libswift_Concurrency needs macOS 12', () => {
+    expect(conf.bundle.macOS.minimumSystemVersion).toBe('12.0')
+    expect(read('src-tauri/build.rs')).toContain('-apple-macos12.0')
   })
 })
 
@@ -206,6 +211,17 @@ describe('release workflow', () => {
     expect(install.run).toContain('cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked')
     expect(install.run).toContain('!= "$TAURI_CLI_VERSION"')
     expect(install.run).not.toContain('command -v')
+  })
+
+  it('builds with an Xcode whose SDK has FoundationModels, so the release ships Apple Intelligence (#948, ADR 023)', () => {
+    const names = release.steps.map(step => step.name)
+    const select = stepNamed(release, 'Select an Xcode with the FoundationModels SDK')
+    expect(names.indexOf(select.name)).toBeLessThan(names.indexOf('Build, sign, notarize and upload the draft release'))
+    expect(select.run).toContain('FoundationModels.framework')
+    expect(select.run).toContain('exit 1')
+    expect(select.run).toContain('xcode-select --switch')
+    expect(select.run).toMatch(/grep -viE '[^']*beta/)
+    expect(workflow).not.toContain('KANDO_NO_APPLE_INTELLIGENCE')
   })
 
   it('does not change what skips the regular CI (docs-only paths)', () => {

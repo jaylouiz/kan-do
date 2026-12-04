@@ -16,7 +16,7 @@ import { applyDataStatus, dataState, freezeWrites, getDataBackend, PERSISTED_KEY
 import { localSeedStores } from '~/lib/seedBoard'
 import { buildSeedPlan, isNotionStubToken } from '~/lib/seedScenarios'
 import type { NextScenario } from '~/lib/nextScenarios'
-import { endNotionStub, NEXT_STUB_TOKEN, startNotionStub } from '~/lib/kandoNextNotionStub'
+import { endNotionStub, nextStubTokenFor, startNotionStub } from '~/lib/kandoNextNotionStub'
 import { CURRENT_SCHEMA_VERSION, type DataEnvelope } from '~/utils/dataFile/envelope'
 import { clearWebviewCopy } from '~/utils/dataFile/resetApp'
 import { restoreBlockedBy } from '~/utils/dataFile/restoreAvailability'
@@ -51,6 +51,8 @@ export type ReloadTestDataResult = 'reloading' | 'blocked' | 'failed' | 'busy'
 export interface ScenarioStores {
   stores: Record<string, unknown>
   notionStub: boolean
+  /** The in-app stub's token (`nextStubTokenFor`: the seed token's flags, e.g. `subitems`), null without Notion */
+  stubToken: string | null
 }
 
 /**
@@ -61,7 +63,7 @@ export interface ScenarioStores {
 export function scenarioStores(scenario: Pick<NextScenario, 'mode' | 'options'>, now: Date = new Date()): ScenarioStores {
   const { set } = buildSeedPlan(scenario.mode, scenario.options, now)
   const stores: Record<string, unknown> = {}
-  let notionStub = false
+  let stubToken: string | null = null
   for (const key of PERSISTED_KEYS) {
     if (!(key in set)) continue
     const blob = set[key]
@@ -69,14 +71,14 @@ export function scenarioStores(scenario: Pick<NextScenario, 'mode' | 'options'>,
       const config = (blob as { config?: Record<string, unknown> | null }).config
       if (config) {
         const { token, ...rest } = config
-        notionStub = isNotionStubToken(token)
+        if (isNotionStubToken(token)) stubToken = nextStubTokenFor(token)
         stores[key] = { config: rest }
         continue
       }
     }
     stores[key] = blob
   }
-  return { stores, notionStub }
+  return { stores, notionStub: stubToken !== null, stubToken }
 }
 
 /** A load is running in this page life: a second pick must not take a second `pre-restore` backup. */
@@ -97,7 +99,7 @@ export async function loadScenario(scenario: Pick<NextScenario, 'mode' | 'option
   const backend = getDataBackend()
   if (!backend || restoreBlockedBy(dataState.status) !== null) return 'blocked'
   reloading = true
-  const { stores, notionStub } = scenarioStores(scenario, now)
+  const { stores, stubToken } = scenarioStores(scenario, now)
   await backend.flush().catch(() => undefined)
   // Frozen before the replace: a store write landing while Rust swaps the file (a running Jetzt timer, a debounced
   // save) would otherwise put old state into the seed
@@ -109,7 +111,7 @@ export async function loadScenario(scenario: Pick<NextScenario, 'mode' | 'option
     reloading = false
     return 'failed'
   }
-  if (notionStub) startNotionStub(NEXT_STUB_TOKEN)
+  if (stubToken) startNotionStub(stubToken)
   else endNotionStub()
   if (typeof localStorage !== 'undefined') clearWebviewCopy(localStorage)
   reloadApp('/tasks')

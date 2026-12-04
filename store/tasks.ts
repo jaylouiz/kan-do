@@ -1,6 +1,6 @@
 import { defineStore, acceptHMRUpdate  } from "pinia";
 import { ref, computed, type Ref } from "vue";
-import type { CreateUncertain, PendingClear, PendingSync, Task } from "@/types/task";
+import type { CreateUncertain, PendingClear, PendingSync, Subtask, Task } from "@/types/task";
 import { TaskStatus } from "~/types/taskStatus";
 import { useBoardStore } from "./board";
 import { useTrashStore } from "./trash";
@@ -23,7 +23,7 @@ import { isLandedCandidate } from "~/lib/createLookup";
 import { discardLiveSeconds, liveSecondsOf } from "~/lib/liveTime";
 import { generateTaskId, legacyTaskSource, normalizePendingDeletes, normalizeTasks, sourceCan, sourceSyncsTime } from "~/lib/taskSources";
 import { applySubtaskWrite, copySubtask, generateSubtaskId, mergeFetchedSubtasks, type SubtaskWrite } from "~/lib/subtasks";
-import { normalizePriority } from "~/lib/priority";
+import { DEFAULT_PRIORITY, normalizePriority } from "~/lib/priority";
 import { startOfLocalDay, wroteOf } from "~/lib/remindersSource";
 import { renameField, type NameKind } from "~/lib/topicNames";
 import { reviveDate, revivePendingDeletes, revivePendingTimeUpdates, reviveTaskDates } from "~/lib/taskDates";
@@ -1128,6 +1128,108 @@ export const useTasksStore = defineStore("tasks", () => {
     boardStore.noteNotPlanned(taken);
     boardStore.reconcileColumnsWithTasks(tasks.value);
     return taken;
+  }
+
+  /**
+   * Notion sub-items become sub tasks (#949, the user's yes): every task of `source` with a sub-item preview
+   * (`sourceSubItems`) takes it as its checklist (a row it already holds by the same `externalId` keeps its id), and the
+   * preview goes. The tasks whose pages are now rows leave kan-do's tasks at once, unless a change of theirs still waits
+   * (`pendingSync`, D5: a stopped Jetzt timer's time): those stay until their push went through, the next fetch then
+   * leaves them out. Nothing is written upstream and no id is noted as deleted (a later "no" brings the pages back).
+   * @returns the ids of the row tasks that stayed because a change of theirs waits
+   */
+  function adoptSubItems(source: SourceId): string[] {
+    const rowPages = new Set<string>();
+    for (const task of tasks.value) {
+      if (task.source !== source || !task.sourceSubItems) continue;
+      const rows = mergeFetchedSubtasks(task.subtasks, task.sourceSubItems.map(copySubtask));
+      for (const row of task.sourceSubItems) if (row.externalId) rowPages.add(row.externalId);
+      delete task.sourceSubItems;
+      if (rows && rows.length > 0) task.subtasks = rows;
+    }
+    if (rowPages.size === 0) return [];
+    const waiting: string[] = [];
+    const leaving = new Set<string>();
+    for (const task of tasks.value) {
+      if (task.source !== source || task.externalId === null || !rowPages.has(task.externalId)) continue;
+      if (task.pendingSync !== undefined) waiting.push(task.id);
+      else leaving.add(task.id);
+    }
+    if (leaving.size > 0) {
+      const kept = tasks.value.filter((task) => !leaving.has(task.id));
+      tasks.value = kept;
+      pruneCarryOver(kept.map((task) => task.id));
+      useBoardStore().reconcileColumnsWithTasks(kept);
+    }
+    return waiting;
+  }
+
+  /**
+   * Removes the tasks `taskIds` of `source` that became rows and no longer have a waiting change (#949, D5): the second
+   * half of `adoptSubItems` once their push went through. A task that still has a marker stays.
+   */
+  function dropSubItemTasks(taskIds: readonly string[]): void {
+    const ids = new Set(taskIds);
+    const kept = tasks.value.filter((task) => !ids.has(task.id) || task.pendingSync !== undefined);
+    if (kept.length === tasks.value.length) return;
+    tasks.value = kept;
+    pruneCarryOver(kept.map((task) => task.id));
+    useBoardStore().reconcileColumnsWithTasks(kept);
+  }
+
+  /**
+   * Sub-items turned off in the settings (#949): every open row of `source`'s tasks that its source holds becomes a task
+   * of its own again, not planned (under "Alle Aufgaben", #353), unless kan-do already holds its page. A ticked row is
+   * not made a task here: put down as done now it would land on today's Erledigt with today's date, so the next fetch
+   * brings its page as Notion holds it (#990 review). The rows go from their parents. The next fetch fills in what a
+   * row does not carry (priority, time box, …).
+   * @returns the rows whose create never went out (no `externalId`): the caller creates them as tasks, or they are lost
+   */
+  function releaseSubtasks(source: SourceId): Subtask[] {
+    const held = new Set(tasks.value.filter((task) => task.source === source && task.externalId !== null).map((task) => task.externalId));
+    const released: Task[] = [];
+    const unsent: Subtask[] = [];
+    for (const task of tasks.value) {
+      if (task.source !== source || !task.subtasks) continue;
+      for (const row of task.subtasks) {
+        if (!row.externalId) {
+          unsent.push(copySubtask(row));
+          continue;
+        }
+        if (row.done || held.has(row.externalId)) continue;
+        held.add(row.externalId);
+        released.push({
+          id: row.externalId,
+          source,
+          externalId: row.externalId,
+          status: TaskStatus.Open,
+          title: row.title,
+          activity: null,
+          topic: null,
+          topicColorCode: null,
+          priority: DEFAULT_PRIORITY,
+          notes: '',
+          timeBoxSeconds: null,
+          timeSpentSeconds: 0,
+          timerId: null,
+          completedAt: null,
+          createdAt: null,
+          updatedAt: null,
+          archivedAt: null,
+          isUnplanned: false,
+          custom: {},
+          notPlanned: true,
+        });
+      }
+      delete task.subtasks;
+      if (task.pendingSync?.subtasksHeld !== undefined) delete task.pendingSync.subtasksHeld;
+    }
+    if (released.length === 0) return unsent;
+    tasks.value = [...tasks.value, ...released];
+    const boardStore = useBoardStore();
+    boardStore.noteNotPlanned(released.map((task) => task.id));
+    boardStore.reconcileColumnsWithTasks(tasks.value);
+    return unsent;
   }
 
   function removeTask(id: string) {
@@ -2242,6 +2344,9 @@ export const useTasksStore = defineStore("tasks", () => {
     subtaskRequestId,
     dropSubtaskRequest,
     noteSubtaskWrite,
+    adoptSubItems,
+    dropSubItemTasks,
+    releaseSubtasks,
     noteStatusWritten,
     dropDateWrite,
     noteClears,

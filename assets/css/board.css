@@ -432,6 +432,49 @@
     margin-top: 0.5rem;
     margin-bottom: calc(0.25rem - var(--task-list-gap)); /* the first member sits as close to the header as to its neighbours */
   }
+
+  /* The card's sub task line (TaskCardNextStep, #948): after the hold the next step slides in from the right while the ticked
+     one slides out to the left; the line clips the slide (the card's height is fixed). Reduced motion: a plain swap (main.css) */
+  .task-next-step__track {
+    overflow: hidden;
+    padding: 0.5rem; /* room inside the clip for the tick button's 44 px hit area and focus ring (WebKit has no overflow-clip-margin) */
+    margin: -0.5rem;
+  }
+
+  .task-next-step-slide-enter-active,
+  .task-next-step-slide-leave-active {
+    transition: transform var(--duration-slow) var(--ease-standard), opacity var(--duration-slow) var(--ease-standard);
+  }
+
+  /* The ticked step leaves out of the flow, so the next one takes its place from the first frame */
+  .task-next-step-slide-leave-active {
+    position: absolute;
+    inset: 0.5rem;
+  }
+
+  .task-next-step-slide-enter-from {
+    opacity: 0;
+    transform: translateX(100%);
+  }
+
+  .task-next-step-slide-leave-to {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+
+  /* The tick's feedback (test round 3 of #948): the filled check springs in, a quick overshoot that settles inside the
+     400 ms hold (--duration-slow, 300 ms). Reduced motion: no spring, only the state change */
+  @media (prefers-reduced-motion: no-preference) {
+    .task-next-step__check--acknowledged {
+      animation: task-next-step-check-spring var(--duration-slow) var(--ease-standard) both;
+    }
+  }
+
+  @keyframes task-next-step-check-spring {
+    from { transform: scale(0.6); }
+    55% { transform: scale(1.18); }
+    to { transform: scale(1); }
+  }
 }
 
 /**

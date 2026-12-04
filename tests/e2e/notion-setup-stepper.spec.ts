@@ -354,6 +354,25 @@ test.describe('Notion Setup Stepper', () => {
       // We deliberately do not proceed here as token validation would require API
     })
 
+    test('a database with Notion sub-items: the mapping step preselects "Teilaufgaben" with the sub-item relation (#949 D3)', async ({ page, baseURL }) => {
+      await page.goto(baseURL! + '/welcome')
+      await page.getByTestId('welcome-choice-local').click()
+      await page.getByTestId('local-source-notion').click()
+      await page.getByTestId('local-confirm').click()
+      const flow = page.getByTestId('notion-setup-flow')
+      const proceed = page.getByTestId('wizard-proceed')
+      await proceed.click() // the intro
+      await flow.getByPlaceholder('Integrationstoken eingeben').fill(`notion_test_stub:subitems:${crypto.randomUUID()}`)
+      await proceed.click()
+      await expect(flow.getByRole('group', { name: 'Datenbank', exact: true })).toBeFocused()
+      await expect(proceed).toBeEnabled()
+      await proceed.click()
+      const field = flow.getByRole('combobox', { name: 'Teilaufgaben' })
+      await expect(field).toBeVisible()
+      await expect(field).toHaveText(/Sub-item/)
+      await expect(flow.getByTestId('notion-mapping-subtasks-consequence')).toHaveCount(0)
+    })
+
     test('the intro "Vorbereitung" comes first: Weiter leads to the token, Back returns with the typed token kept, Back again leaves (#441)', async ({ page, baseURL }) => {
       await page.goto(baseURL! + '/welcome')
       await page.getByRole('button', { name: 'Jetzt starten' }).click()

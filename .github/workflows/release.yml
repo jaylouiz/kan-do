@@ -123,6 +123,19 @@ jobs:
             cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked --force
           fi
 
+      # Apple Intelligence (#948, ADR 023): `build.rs` compiles the Swift bridge only when the active SDK has
+      # FoundationModels (Xcode 26 or newer); the runner's default Xcode is older, and a release built with it ships
+      # without the feature, silently. So the newest Xcode 26+ becomes the active one (`xcode-select`), and the job fails without it.
+      - name: Select an Xcode with the FoundationModels SDK
+        run: |
+          # Released Xcodes only: a beta or release candidate on the image never builds a release
+          xcode="$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | grep -viE 'beta|_rc|release_candidate' | sort -V | tail -1)"
+          [ -n "$xcode" ] || { echo "::error::No Xcode 26 or newer on the runner: the release would ship without Apple Intelligence"; exit 1; }
+          sdk="$(DEVELOPER_DIR="$xcode/Contents/Developer" xcrun --sdk macosx --show-sdk-path)"
+          [ -d "$sdk/System/Library/Frameworks/FoundationModels.framework" ] || { echo "::error::$xcode has no FoundationModels in its macOS SDK"; exit 1; }
+          sudo xcode-select --switch "$xcode/Contents/Developer"
+          echo "Building with $xcode"
+
       # Secrets appear only in this step's `env`, never in a command line or an echo. The script hands each
       # one to exactly one child (updater key and Apple credentials to the bundling step, the token to
       # `gh`; the .p8 contents become a file only while that bundling step runs); the compile step and the npm lifecycle scripts get none (docs/release.md, ADR 013).

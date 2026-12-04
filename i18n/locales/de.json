@@ -479,6 +479,7 @@
       "question": "Seit {n} Tag eingeplant. Ist sie wirklich wichtig? | Seit {n} Tagen eingeplant. Ist sie wirklich wichtig?",
       "keepYes": "Ja, behalten",
       "deleteNo": "Nein, löschen",
+      "split": "Unterteilen",
       "kept": "Die Aufgabe bleibt auf deinem Board.",
       "keptTip": "Tipp: Plane zunächst den kleinstmöglichen, ersten Schritt."
     },
@@ -520,9 +521,14 @@
       "delete": "„{title}“ löschen",
       "deleted": "Teilaufgabe gelöscht",
       "add": "Teilaufgabe hinzufügen",
-      "empty": "Noch keine Teilaufgaben. Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.",
+      "addPlaceholder": "Neue Teilaufgabe",
+      "empty": "Noch keine Teilaufgaben.",
+      "emptyHint": "Zerlege die Aufgabe in kleine Schritte, der erste darf winzig sein.",
+      "suggest": "Schritte vorschlagen",
       "allDone": "Alle Teilaufgaben sind erledigt. Ist die Aufgabe damit auch erledigt?",
+      "allDoneCard": "Alle Teilaufgaben erledigt",
       "tick": "„{title}“ abhaken",
+      "ticked": "„{title}“ abgehakt",
       "move": "„{title}“ verschieben",
       "moved": "„{title}“ steht jetzt an Position {position} von {total}."
     }
@@ -789,6 +795,7 @@
     "clipboardFailed": "Die Zusammenfassung konnte nicht kopiert werden.",
     "copyTitleFailed": "Der Titel konnte nicht kopiert werden.",
     "copyIdFailed": "Die ID konnte nicht kopiert werden.",
+    "subtaskSuggestFailed": "Gerade konnten keine Teilaufgaben vorgeschlagen werden.",
     "secretsFailed": "Der macOS-Schlüsselbund hat die Änderung nicht angenommen.",
     "secretsResetFailed": "Der macOS-Schlüsselbund ist nicht erreichbar, die Einrichtung wurde nicht zurückgesetzt. Entsperre den Schlüsselbund und versuche es erneut.",
     "externalLinkFailed": "Der Link konnte nicht geöffnet werden.",
@@ -2079,6 +2086,10 @@
         "label": "Notion (Stub)",
         "description": "Notion-Board ohne Token, nichts verlässt die App"
       },
+      "notionSubItems": {
+        "label": "Notion mit Unterelementen (Stub)",
+        "description": "Eine Aufgabe mit Unterelementen, die Frage dazu steht unter „Teilaufgaben“"
+      },
       "mixed": {
         "label": "Lokal und Notion (Stub)",
         "description": "Lokale und Notion-Aufgaben nebeneinander"
@@ -2097,5 +2108,37 @@
       "open": "Neu in diesem Build"
     },
     "group": "Kan-do Next"
+  },
+  "notionSubItems": {
+    "cardHint": "1 Unterelement in Notion | {n} Unterelemente in Notion",
+    "tabDot": "Frage offen",
+    "question": {
+      "title": "Unterelemente als Teilaufgaben zeigen?",
+      "text": "Diese Aufgabe hat in Notion 1 Unterelement. Als Teilaufgaben stehen sie hier in der Liste statt als Karten auf dem Board. Das gilt für alle Aufgaben aus dieser Notion-Datenbank. | Diese Aufgabe hat in Notion {n} Unterelemente. Als Teilaufgaben stehen sie hier in der Liste statt als Karten auf dem Board. Das gilt für alle Aufgaben aus dieser Notion-Datenbank.",
+      "leavingHeading": "Diese Karte verlässt dann das Board: | Diese {n} Karten verlassen dann das Board:",
+      "leavingRow": "{title} ({column})",
+      "jetztLine": "Die Zeit der Karte in Jetzt wird gespeichert, auch in Notion.",
+      "notionLine": "Die Seiten in Notion bleiben, wie sie sind.",
+      "yes": "Als Teilaufgaben zeigen",
+      "no": "Als Karten lassen"
+    },
+    "preview": {
+      "label": "Unterelemente in Notion",
+      "card": "Karte in {column}",
+      "notPlanned": "nicht geplant",
+      "done": "erledigt"
+    },
+    "toast": {
+      "yesTitle": "Unterelemente sind jetzt Teilaufgaben.",
+      "noTitle": "Unterelemente bleiben Karten.",
+      "description": "Ändern kannst du das in den Notion-Einstellungen."
+    },
+    "settings": {
+      "label": "Teilaufgaben",
+      "help": "Unterelemente einer Aufgabe stehen in Kan-do in ihrer Liste „Teilaufgaben“ statt als eigene Karten.",
+      "consequenceTitle": "Nach dem Speichern",
+      "on": "Unterelemente stehen als Teilaufgaben bei ihrer Aufgabe.",
+      "off": "Unterelemente werden wieder eigene Aufgaben. Du findest sie unter „Alle“ und planst sie von dort für heute ein."
+    }
   }
 }

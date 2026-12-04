@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test'
 import { elapse, elapseWindow, installClock, settleRequests } from './helpers/clock'
 import { seedLocalBoard, seedNotionBoard, SEED_TASKS, type SeedCarryOver, type SeedTask } from './helpers/seed'
 import { openTaskMenu } from './helpers/taskMenu'
+import { installTauriStub, type AppleIntelligenceStubOptions } from './helpers/tauriStub'
 
 /** Local date key, same format as utils/carryOver.ts (the browser runs on this machine). */
 const dayKey = (offsetDays = 0) => {
@@ -185,3 +186,82 @@ test.describe('A task that is not planned for today (#353)', () => {
       .toEqual(openIds)
   })
 })
+
+test.describe('Unterteilen with Apple Intelligence (#948), Mac app stub', () => {
+  const open = async (page: Page, context: import('@playwright/test').BrowserContext, ai: AppleIntelligenceStubOptions) => {
+    await installTauriStub(context, { appleIntelligence: ai })
+    await seedLocalBoard(context, SEED_TASKS, CARRY_OVER)
+    await page.goto('/tasks/seed-open-1')
+    return page.getByTestId('carry-over-triage')
+  }
+
+  test('adds the suggested steps as sub tasks, opens their tab and folds the question away', async ({ page, context }) => {
+    const triage = await open(page, context, { availability: 'available', delayMs: 400 })
+    await expect(triage.getByRole('button')).toHaveText(['Ja, behalten', 'Unterteilen', 'Nein, löschen'])
+
+    const split = triage.getByTestId('carry-over-split')
+    await split.click()
+    // Loading: the button is disabled, so a second press sends nothing
+    await expect(split).toBeDisabled()
+    await split.click({ force: true })
+
+    const list = page.getByTestId('subtask-checklist')
+    await expect(list.getByTestId('subtask-row')).toHaveCount(3)
+    await expect(list.getByTestId('subtask-row').first()).toContainText('Unterlagen sammeln')
+    await expect(page.getByRole('tab', { name: /Teilaufgaben/ })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tab', { name: /Teilaufgaben/ })).toBeFocused()
+    await expect(page.getByTestId('subtask-tab-count')).toContainText('0/3')
+    await expect(page.getByTestId('carry-over-triage')).toHaveCount(0)
+    const requests = await page.evaluate(() => (window as unknown as { __tauriStub: { calls: Array<{ cmd: string; args: Record<string, unknown> }> } }).__tauriStub.calls
+      .filter(call => call.cmd === 'ai_subtasks_suggest'))
+    expect(requests).toHaveLength(1)
+    expect(requests[0]?.args).toMatchObject({ title: SEED_TASKS.find(task => task.id === 'seed-open-1')?.title, locale: 'de' })
+
+    // The steps are ordinary sub tasks: the card names the first one
+    await page.keyboard.press('Escape')
+    await expect(card(page, 'seed-open-1').getByTestId('task-next-step-title')).toHaveText('Unterlagen sammeln')
+  })
+
+  test('a failure shows one error toast and changes nothing', async ({ page, context }) => {
+    const triage = await open(page, context, { availability: 'available', error: 'timeout' })
+    await triage.getByTestId('carry-over-split').click()
+    // By text, not by role: the open sheet is modal, so the toast region is hidden from the accessibility tree
+    await expect(page.getByText('Gerade konnten keine Teilaufgaben vorgeschlagen werden.')).toHaveCount(1)
+    await expect(triage.getByTestId('carry-over-split')).toBeEnabled()
+    // The disabled loading state dropped the focus: the failure gives it back to the button
+    await expect(triage.getByTestId('carry-over-split')).toBeFocused()
+    await expect(page.getByTestId('subtask-tab-count')).toHaveCount(0)
+  })
+
+  test('is not offered when Apple Intelligence is not available', async ({ page, context }) => {
+    const triage = await open(page, context, { availability: 'not-enabled' })
+    await expect(triage.getByRole('button')).toHaveText(['Ja, behalten', 'Nein, löschen'])
+    // Nor in the empty sub task tab
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect(page.getByTestId('subtask-empty-add')).toBeVisible()
+    await expect(page.getByTestId('subtask-suggest')).toHaveCount(0)
+  })
+
+  test('the empty sub task tab offers the same suggestion: one request for both places, the steps become rows', async ({ page, context }) => {
+    const triage = await open(page, context, { availability: 'available', delayMs: 400 })
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    const empty = page.getByTestId('subtask-empty')
+    await expect(empty.getByRole('button')).toHaveText(['Teilaufgabe hinzufügen', 'Schritte vorschlagen'])
+
+    const suggest = empty.getByTestId('subtask-suggest')
+    await suggest.click()
+    // Loading here, and the question's "Unterteilen" waits on the same request: neither sends a second one
+    await expect(suggest).toBeDisabled()
+    await expect(triage.getByTestId('carry-over-split')).toBeDisabled()
+
+    const list = page.getByTestId('subtask-checklist')
+    await expect(list.getByTestId('subtask-row')).toHaveCount(3)
+    await expect(list.getByTestId('subtask-check').first()).toBeFocused()
+    const requests = await page.evaluate(() => (window as unknown as { __tauriStub: { calls: Array<{ cmd: string }> } }).__tauriStub.calls
+      .filter(call => call.cmd === 'ai_subtasks_suggest'))
+    expect(requests).toHaveLength(1)
+    // The question is not answered by it: Keep and Delete stay, "Unterteilen" goes (the task has a list now)
+    await expect(triage.getByRole('button')).toHaveText(['Ja, behalten', 'Nein, löschen'])
+  })
+})
+

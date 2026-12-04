@@ -11,6 +11,7 @@ import type { IBoardConfig } from '~/types/state'
 import { translate } from '~/lib/i18n'
 import type { ErrorContext } from '~/lib/errorMessages'
 import { SOURCE_META } from '~/utils/sourceMeta'
+import { reactive } from 'vue'
 import { normalizeSubtasks } from '~/lib/subtasks'
 import type { CreateUncertain, PendingClear, PendingMove, PendingSync, Task } from '~/types/task'
 import {
@@ -231,21 +232,25 @@ export function normalizeTasks<T>(tasks: T[], fallback: SourceId): T[] {
       : typeof task.externalId === 'string' && task.externalId !== '' ? task.externalId : task.id
     // #940: a malformed list or row reads as none; a task stored without sub tasks has no field and stays as it is
     const subtasks = task.subtasks === undefined ? undefined : normalizeSubtasks(task.subtasks)
+    // #949: the same for the source's sub-item preview
+    const sourceSubItems = task.sourceSubItems === undefined ? undefined : normalizeSubtasks(task.sourceSubItems)
     if (
       task.source === source
       && task.externalId === externalId
       && task.pendingSync === pendingSync
       && task.pendingMove === pendingMove
       && task.subtasks === subtasks
+      && task.sourceSubItems === sourceSubItems
       && !('sourceData' in task)
     ) return task
     changed = true
-    const { pendingSync: _sync, pendingMove: _move, sourceData: _sourceData, subtasks: _subtasks, ...rest } = task
+    const { pendingSync: _sync, pendingMove: _move, sourceData: _sourceData, subtasks: _subtasks, sourceSubItems: _preview, ...rest } = task
     return {
       ...rest,
       source,
       externalId,
       ...(subtasks ? { subtasks } : {}),
+      ...(sourceSubItems ? { sourceSubItems } : {}),
       ...(pendingSync ? { pendingSync } : {}),
       ...(pendingMove ? { pendingMove } : {}),
     } as T
@@ -324,8 +329,21 @@ export const SOURCE_CAPABILITIES: Partial<Record<SourceId, SourceCapabilities>> 
   reminders: { create: false, remove: false, moveOut: false, editText: false, subtasks: false },
 }
 
+/**
+ * Sub tasks of a source that has them only by the user's choice (#949: Notion sub-items, on once the connection maps its
+ * sub-item relation). Reactive, so every `sourceCan(source, 'subtasks')` in a computed follows the choice; written only
+ * by `setSourceSubtasks` (the Notion config store, when its mapping changes).
+ */
+const chosenSubtasks = reactive<Partial<Record<SourceId, boolean>>>({})
+
+/** Turns a source's sub tasks on or off by the user's choice (#949). Only a source whose table entry says `false` reads it. */
+export function setSourceSubtasks(source: SourceId, on: boolean): void {
+  if (chosenSubtasks[source] !== on) chosenSubtasks[source] = on
+}
+
 /** Whether `source` allows `capability` (absent from the table: yes). */
 export function sourceCan(source: SourceId, capability: keyof SourceCapabilities): boolean {
+  if (capability === 'subtasks' && chosenSubtasks[source] === true) return true
   return SOURCE_CAPABILITIES[source]?.[capability] ?? true
 }
 

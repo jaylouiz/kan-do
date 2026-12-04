@@ -373,6 +373,18 @@
       ]
     },
     {
+      "area": "Apple Intelligence \"Unterteilen\" (#948): the web side of the Swift bridge, through the Tauri stub",
+      "risk": true,
+      "paths": [
+        "lib/appleIntelligence.ts",
+        "composables/useSubtaskSuggestion.ts"
+      ],
+      "specs": [
+        "carry-over",
+        "subtasks"
+      ]
+    },
+    {
       "area": "desktop shell (Rust): E2E only reaches it through the Tauri stub, cargo test covers the rest",
       "risk": true,
       "paths": [
@@ -914,7 +926,7 @@
       ]
     },
     {
-      "area": "sub tasks (#940): the checklist in the task sheet's tab (add, paste, tick, rename, delete with undo, reorder by keyboard and by drag in its own dnd-kit provider, the all-done question) and the next step on the board card (its tick must never start a card drag or open the sheet); the list is written through useTaskSync.editSubtasks into the stored task. Flagged risk: it touches the task store, useTaskSync and a control on the draggable card",
+      "area": "sub tasks (#940): the checklist in the task sheet's tab (add, paste, tick, rename, delete with undo, reorder by keyboard and by drag in its own dnd-kit provider, the all-done question) and the next step on the board card (its tick must never start a card drag or open the sheet); the list is written through useTaskSync.editSubtasks into the stored task; Notion sub-items as sub tasks (#949: the card hint, the question in the tab, the conversion). Flagged risk: it touches the task store, useTaskSync and a control on the draggable card",
       "risk": true,
       "paths": [
         "components/task/Subtask*.vue",
@@ -924,6 +936,9 @@
         "composables/useSubtasks.ts",
         "composables/useSubtaskSortable.ts",
         "lib/subtasks.ts",
+        "components/task/NotionSubItemsQuestion.vue",
+        "composables/useNotionSubItems.ts",
+        "utils/notionSubItems.ts",
         "store/tasks.ts",
         "composables/useTaskSync.ts"
       ],
@@ -953,6 +968,7 @@
         "components/notion/**",
         "composables/useNotion*",
         "composables/usePropertyOptionsSync*",
+        "utils/notionPropertyMapping.ts",
         "pages/settings/**",
         "components/nav/**",
         "components/notion/**",

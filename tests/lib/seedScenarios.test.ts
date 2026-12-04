@@ -64,6 +64,8 @@ describe('buildSeedPlan (#1036: one builder for ?seed= and the Kan-do Next scena
     const notion = buildSeedPlan('notion', {}, NOW).set
     expect((notion.notionConfig as any).config).toMatchObject({ token: 'notion_test_stub', databaseId: 'db-123', dataSourceId: 'ds-123' })
     expect((notion['board-store'] as any).boardConfig.sources).toEqual({ connected: ['notion'], default: 'notion' })
+    // `subitems` (#949): a stub session of its own that carries the sub-item flag
+    expect((buildSeedPlan('notion', { subItems: true }, NOW).set.notionConfig as any).config.token).toMatch(/^notion_test_stub:subitems:[a-z0-9]+$/)
     const mixed = buildSeedPlan('mixed', {}, NOW).set
     expect(ids(mixed['tasks-store'])).toEqual(['page-1', 'page-2', 'page-3', 'page-4', 'local-open-1', 'local-waiting-1', 'local-done-1'])
     expect((buildSeedPlan('mixed', { defaultLocal: true }, NOW).set['board-store'] as any).boardConfig.sources.default).toBe('local')

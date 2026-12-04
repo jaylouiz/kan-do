@@ -42,6 +42,8 @@ export interface SeedOptions {
   backlog?: boolean
   /** mixed: `&default=local` makes Local the default source */
   defaultLocal?: boolean
+  /** notion: `&subitems=1` the stub's sub-item relation and a parent with sub-items (#949) */
+  subItems?: boolean
 }
 
 /** What a seed writes (`set`, JSON-serialisable blobs) and removes. */
@@ -144,7 +146,9 @@ export function buildSeedPlan(mode: SeedMode, options: SeedOptions = {}, now: Da
       return plan({
         'board-store': seedBoardStore('notion', tasks),
         'tasks-store': tasksStoreFor('notion', tasks),
-        'notionConfig': stubNotionConfig(),
+        // `subItems` (#949): the stub's database has Notion's sub-item relation and a parent with sub-items (a session of
+        // its own, so the stub's writes stay apart); the board asks on the parent's "Teilaufgaben" tab after the first fetch
+        'notionConfig': stubNotionConfig(options.subItems ? `${NOTION_STUB_API_KEY}:subitems:${now.getTime().toString(36)}` : undefined),
       })
     }
     case 'mixed': {

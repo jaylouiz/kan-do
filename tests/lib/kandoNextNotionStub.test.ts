@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { activeStubToken, answerStubRequest, endNotionStub, NEXT_STUB_TOKEN, startNotionStub, STUB_STATE_KEY } from '~/lib/kandoNextNotionStub'
+import { activeStubToken, answerStubRequest, endNotionStub, NEXT_STUB_TOKEN, NEXT_SUBITEMS_STUB_TOKEN, startNotionStub, STUB_STATE_KEY } from '~/lib/kandoNextNotionStub'
 import { NotionClientAPI } from '~/integrations/NotionClientAPI'
 import { setKandoNext } from '../helpers/kandoNext'
 
@@ -146,5 +146,34 @@ describe('NotionClientAPI in Kan-do Next: a stub token never reaches api.notion.
     tauriFetch.mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve({ id: 'ds-1' }) })
     await new NotionClientAPI(T).getDataSource('ds-1')
     expect(tauriFetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('the in-app stub with sub-items (#949, scenario "Notion mit Unterelementen")', () => {
+  const S = NEXT_SUBITEMS_STUB_TOKEN
+  const relation = (page: any, name: string) => page.properties[name].relation.map((entry: any) => entry.id)
+  const page = (id: string) => answerStubRequest(S, 'GET', `/pages/${id}`).body as any
+
+  beforeEach(() => startNotionStub(S))
+
+  it('has the sub-item relation pair and the parent with its sub-items; the plain stub has neither', () => {
+    const source = answerStubRequest(S, 'GET', '/data_sources/ds-123').body as any
+    expect(source.properties['Sub-item']).toMatchObject({ type: 'relation', relation: { data_source_id: 'ds-123', type: 'dual_property' } })
+    expect((answerStubRequest(S, 'GET', '/databases/db-123').body as any).properties['Parent item']).toBeTruthy()
+    const ids = (answerStubRequest(S, 'POST', '/data_sources/ds-123/query', {}).body as any).results.map((p: any) => p.id)
+    expect(ids).toEqual(expect.arrayContaining(['page-1', 'sub-parent-1', 'sub-child-1']))
+    expect(relation(page('sub-parent-1'), 'Sub-item')).toEqual(['sub-child-1', 'sub-child-2', 'sub-child-3'])
+    expect((answerStubRequest(T, 'GET', '/data_sources/ds-123').body as any).properties['Sub-item']).toBeUndefined()
+    expect(answerStubRequest(T, 'GET', '/pages/sub-parent-1').status).toBe(404)
+  })
+
+  it('keeps both sides of the pair in step, like Notion: a written parent, a written sub-item list, a created sub-item', () => {
+    answerStubRequest(S, 'PATCH', '/pages/sub-child-2', { properties: { 'Parent item': { relation: [] } } })
+    expect(relation(page('sub-parent-1'), 'Sub-item')).toEqual(['sub-child-1', 'sub-child-3'])
+    answerStubRequest(S, 'PATCH', '/pages/sub-parent-1', { properties: { 'Sub-item': { relation: [{ id: 'sub-child-3' }, { id: 'sub-child-2' }] } } })
+    expect(relation(page('sub-child-2'), 'Parent item')).toEqual(['sub-parent-1'])
+    expect(relation(page('sub-child-1'), 'Parent item')).toEqual([])
+    const created = answerStubRequest(S, 'POST', '/pages', { properties: { Name: { title: [{ text: { content: 'Neu' } }] }, 'Parent item': { relation: [{ id: 'sub-parent-1' }] } } }).body as any
+    expect(relation(page('sub-parent-1'), 'Sub-item')).toEqual(['sub-child-3', 'sub-child-2', created.id])
   })
 })

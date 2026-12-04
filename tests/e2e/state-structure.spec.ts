@@ -4,7 +4,7 @@ import { goToPlace, openDayClose, openMore, openSettings } from './helpers/appNa
 import { pinClock, pinnedNow } from './helpers/clock'
 import { settleAnimations } from './helpers/settle'
 import { installTauriStub } from './helpers/tauriStub'
-import { dayKeyDaysAhead, REMINDERS_SEED_LISTS, remindersSeedReminders, seedRemindersBoard } from './helpers/seed'
+import { carriedOverDays, dayKeyDaysAhead, REMINDERS_SEED_LISTS, remindersSeedReminders, seedRemindersBoard } from './helpers/seed'
 
 /**
  * Structure of the empty, loading and error states and of the open task sheet, as Playwright ARIA snapshots
@@ -834,7 +834,7 @@ test.describe('sub tasks (#940)', () => {
     await settleAnimations(page)
   }
 
-  test('the tab without sub tasks: one sentence and the add field (1280)', async ({ context, page }) => {
+  test('the tab without sub tasks: the empty state and its button (1280)', async ({ context, page }) => {
     await seedLocalBoard(context)
     await openChecklist(page, 'seed-open-2')
     await expect(page.getByTestId('subtask-checklist')).toMatchAriaSnapshot({ name: 'subtasks-empty-1280.aria.yml' })
@@ -859,5 +859,68 @@ test.describe('sub tasks (#940)', () => {
     await seedLocalBoard(context, withRows(ROWS))
     await gotoBoard(page)
     await expect(page.getByTestId('task-next-step')).toMatchAriaSnapshot({ name: 'subtasks-card-next-step-1280.aria.yml' })
+  })
+})
+
+test.describe('Unterteilen with Apple Intelligence (#948), Mac app stub', () => {
+  const CARRIED = { 'seed-open-1': carriedOverDays(5) }
+
+  test('the carried-over question with three answers, and the empty tab with the suggestion (1280)', async ({ context, page }) => {
+    await installTauriStub(context, { appleIntelligence: { availability: 'available' } })
+    await seedLocalBoard(context, SEED_TASKS, CARRIED)
+    await page.goto('/tasks/seed-open-1')
+    const triage = page.getByTestId('carry-over-triage')
+    await expect(triage.getByTestId('carry-over-split')).toBeVisible()
+    await settleAnimations(page)
+    await expect(triage).toMatchAriaSnapshot({ name: 'carry-over-split-1280.aria.yml' })
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    await expect(page.getByTestId('subtask-suggest')).toBeVisible()
+    await expect(page.getByTestId('subtask-checklist')).toMatchAriaSnapshot({ name: 'subtasks-empty-suggest-1280.aria.yml' })
+  })
+})
+
+test.describe('Notion sub-items as sub tasks (#949)', () => {
+  const subItemsToken = () => `notion_test_stub:subitems:${crypto.randomUUID()}`
+
+  test('choice open: the card line, and the question in the tab with the leaving cards and the preview (1280)', async ({ context, page }) => {
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() } })
+    await page.goto('/tasks')
+    const hint = page.locator('[data-task-id="sub-parent-1"]').first().getByTestId('task-sub-item-hint')
+    await expect(hint).toBeVisible()
+    await expect(hint).toMatchAriaSnapshot({ name: 'notion-sub-items-card-hint-1280.aria.yml' })
+    await page.goto('/tasks/sub-parent-1')
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    const question = page.getByTestId('notion-sub-items-question')
+    await expect(question.getByTestId('notion-sub-items-leaving')).toBeVisible()
+    await settleAnimations(page)
+    await expect(page.getByRole('tablist')).toMatchAriaSnapshot({ name: 'notion-sub-items-tabs-1280.aria.yml' })
+    await expect(question).toMatchAriaSnapshot({ name: 'notion-sub-items-question-1280.aria.yml' })
+  })
+
+  test('choice open: the question as a drawer (390)', async ({ context, page }) => {
+    await page.setViewportSize(MOBILE)
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() } })
+    await page.goto('/tasks/sub-parent-1')
+    await page.getByRole('tab', { name: /^Teilaufgaben/ }).click()
+    const question = page.getByTestId('notion-sub-items-question')
+    await expect(question.getByTestId('notion-sub-items-leaving')).toBeVisible()
+    await settleAnimations(page)
+    await expect(question).toMatchAriaSnapshot({ name: 'notion-sub-items-question-390.aria.yml' })
+  })
+
+  test('settings: the field "Teilaufgaben" and "Nach dem Speichern" before saving (1280)', async ({ context, page }) => {
+    // `once`: the settings page reads the previews the board's fetch stored (it fetches nothing itself)
+    await seedMixedBoard(context, undefined, { notionConfig: { token: subItemsToken() }, once: true })
+    await page.goto('/tasks')
+    await expect(page.locator('[data-task-id="sub-parent-1"]').first().getByTestId('task-sub-item-hint')).toBeVisible()
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('tasks-store')?.includes('sourceSubItems') ?? false)).toBe(true)
+    await page.goto('/settings/notion')
+    await page.getByRole('tab', { name: 'Eigenschaften', exact: true }).click()
+    const field = page.getByTestId('notion-mapping-subtasks')
+    await field.getByRole('combobox').click()
+    await page.getByRole('option', { name: 'Sub-item' }).click()
+    await expect(field.getByTestId('notion-mapping-subtasks-consequence').getByRole('listitem')).toHaveCount(3)
+    await settleAnimations(page)
+    await expect(field).toMatchAriaSnapshot({ name: 'notion-sub-items-settings-on-1280.aria.yml' })
   })
 })

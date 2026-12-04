@@ -6,12 +6,15 @@ import {
   initialStubPages,
   isStubToken,
   mergeStubPage,
+  mirrorStubSubItems,
   newStubPage,
   queryPageSlice,
   stubDataSourceObject,
   stubFailureError,
   stubNativeStatus,
   stubPageCount,
+  stubSchemaFor,
+  stubSubItems,
   type StubDatabase,
   type StubPage,
 } from '~/lib/notionStubCore'
@@ -33,7 +36,7 @@ const FIXTURE_ROOT = join(process.cwd(), 'tests', 'fixtures', 'notion')
 const fixtureCache = new Map<string, unknown>()
 
 // The platform-free half (token flags, page shapes, paging, writes) is shared with Kan-do Next's in-app stub (#1036)
-export { NOTION_STUB_API_KEY, stubNativeStatus, stubFailureStatus, stubCreateFailureStatus, stubFailureError } from '~/lib/notionStubCore'
+export { NOTION_STUB_API_KEY, stubNativeStatus, stubFailureStatus, stubCreateFailureStatus, stubFailureError, stubSubItems } from '~/lib/notionStubCore'
 export type { StubPage } from '~/lib/notionStubCore'
 
 /**
@@ -61,6 +64,13 @@ export const isNotionStubEnabled = (token?: string): boolean => {
 export const stubRecordedVariant = (token?: string | null): RecordingVariant | null => {
   if (!token || !isStubToken(token) || !/(?:^|:)data=recorded(?::|$)/.test(token)) return null
   return stubNativeStatus(token) ? 'status' : 'select'
+}
+
+/** Keeps the other side of the sub-item pair in step after `pageId` was written with `properties` (stub `subitems` only, #949). */
+const mirrorSessionSubItems = (token: string | undefined, pageId: string, properties: Record<string, unknown>): void => {
+  if (!stubSubItems(token)) return
+  const session = sessionFor(token)
+  for (const page of mirrorStubSubItems(token, [...session.values()], pageId, properties)) session.set(page.id, page)
 }
 
 const loadFixture = (name: string): unknown => {
@@ -140,7 +150,8 @@ export const getStubbedDataSource = <T = StubDataSource>(id: string, token?: str
     if (source.id !== id) throw stubFailureError(404)
     return source as unknown as T
   }
-  const source = stubDataSourceObject(getStubbedDatabases<StubDatabase[]>(), id, getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined))
+  const schema = getStubbedDatabaseSchema<Record<string, unknown>>(stubNativeStatus(token) ? 'status' : undefined)
+  const source = stubDataSourceObject(getStubbedDatabases<StubDatabase[]>(), id, stubSchemaFor(token, schema, id))
   if (!source) throw stubFailureError(404)
   return source as T
 }
@@ -182,7 +193,8 @@ const sessionFor = (token?: string): Map<string, StubPage> => {
         session.set(page.id, page)
       }
     } else {
-      session = new Map(initialStubPages(token, getStubbedTasks<StubPage[]>()).map((page) => [page.id, page]))
+      const subItemPages = stubSubItems(token) ? (loadFixture('tasks-subitems') as StubPage[]) : []
+      session = new Map(initialStubPages(token, getStubbedTasks<StubPage[]>(), subItemPages).map((page) => [page.id, page]))
     }
     stubSessions.set(key, session)
     if (stubSessions.size > MAX_STUB_SESSIONS) {
@@ -265,7 +277,8 @@ export const updateStubPage = (
     ? { ...current, last_edited_time: new Date().toISOString(), properties: { ...current.properties, ...recordedReadShape(variant, properties) } }
     : mergeStubPage(current, pageId, properties)
   session.set(pageId, next)
-  return clone(next)
+  mirrorSessionSubItems(token, pageId, properties)
+  return clone(session.get(pageId) ?? next)
 }
 
 /** Adds a page built from written properties (Notion write shape) and returns it. */
@@ -281,6 +294,7 @@ export const createStubPage = (
   }
   const page = newStubPage(`stub-page-${crypto.randomUUID()}`, properties)
   sessionFor(token).set(page.id, page)
+  mirrorSessionSubItems(token, page.id, properties)
   return clone(page)
 }
 

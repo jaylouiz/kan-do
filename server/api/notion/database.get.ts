@@ -1,6 +1,6 @@
 import { createNotionClient } from '~/server/utils/notionClient'
 import { defineEventHandler, createError } from "h3";
-import { getStubbedDatabases, isNotionStubEnabled } from "~/server/utils/notionStub";
+import { getStubbedDataSource, getStubbedDatabases, isNotionStubEnabled, stubSubItems } from "~/server/utils/notionStub";
 import { handleNotionError, validateRequest } from "~/server/utils/apiError";
 
 // Define a type for Notion database results
@@ -22,6 +22,11 @@ export default defineEventHandler(async (event) => {
       const database = databases.find((db) => db.id === id);
       if (!database) {
         throw createError({ statusCode: 404, message: "Database not found" });
+      }
+      // #949: a `subitems` stub token reads the schema here too (the settings page's source), with the sub-item pair
+      const firstSource = database.dataSources?.[0];
+      if (stubSubItems(token) && firstSource) {
+        return { ...database, properties: getStubbedDataSource<{ properties: Record<string, unknown> }>(firstSource.id, token).properties };
       }
       return database;
     }

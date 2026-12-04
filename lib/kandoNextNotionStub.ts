@@ -15,16 +15,20 @@ import databasesFixture from '~/tests/fixtures/notion/databases.json'
 import schemaFixture from '~/tests/fixtures/notion/database-schema.json'
 import schemaStatusFixture from '~/tests/fixtures/notion/database-schema-status.json'
 import tasksFixture from '~/tests/fixtures/notion/tasks.json'
+import subItemsFixture from '~/tests/fixtures/notion/tasks-subitems.json'
 import {
   FAILURE_CODES,
   initialStubPages,
   isStubToken,
   mergeStubPage,
+  mirrorStubSubItems,
   newStubPage,
   queryPageSlice,
   stubDataSourceObject,
   stubFailureStatus,
   stubNativeStatus,
+  stubSchemaFor,
+  stubSubItems,
   type StubDatabase,
   type StubPage,
 } from '~/lib/notionStubCore'
@@ -34,6 +38,12 @@ export const STUB_STATE_KEY = 'kando-next-notion-stub'
 
 /** The token a Notion scenario runs with (a session of its own, so its pages are apart from any other stub state). */
 export const NEXT_STUB_TOKEN = 'notion_test_stub:kando-next'
+
+/** The token of the Notion scenario with sub-items (#949): the stub's `subitems` flag on a session of its own. */
+export const NEXT_SUBITEMS_STUB_TOKEN = 'notion_test_stub:subitems:kando-next'
+
+/** The token Kan-do Next runs a Notion scenario on, from the stub token its seed plan wrote (only the flags carry over). */
+export const nextStubTokenFor = (seedToken: string): string => (stubSubItems(seedToken) ? NEXT_SUBITEMS_STUB_TOKEN : NEXT_STUB_TOKEN)
 
 interface StubState {
   token: string
@@ -79,7 +89,10 @@ export function activeStubToken(): string | null {
 }
 
 const databases = databasesFixture as StubDatabase[]
-const schemaFor = (token: string) => (stubNativeStatus(token) ? schemaStatusFixture : schemaFixture) as Record<string, unknown>
+/** The schema of data source `dataSourceId`: native or select Status, plus the sub-item pair for a `subitems` token (#949). */
+const schemaFor = (token: string, dataSourceId: string) =>
+  stubSchemaFor(token, (stubNativeStatus(token) ? schemaStatusFixture : schemaFixture) as Record<string, unknown>, dataSourceId)
+const subItemPages = subItemsFixture as StubPage[]
 
 /** Pages of stub tokens that are not the running scenario's (typed in by hand, or a request still in flight after the stub ended): memory only. */
 const otherSessions = new Map<string, StubPage[]>()
@@ -93,13 +106,13 @@ function sessionPages(token: string): StubPage[] {
   const state = readState()
   if (state?.token === token) {
     if (state.pages) return state.pages
-    const pages = initialStubPages(token, tasksFixture as StubPage[])
+    const pages = initialStubPages(token, tasksFixture as StubPage[], subItemPages)
     writeState({ token, pages })
     return pages
   }
   let pages = otherSessions.get(token)
   if (!pages) {
-    pages = initialStubPages(token, tasksFixture as StubPage[])
+    pages = initialStubPages(token, tasksFixture as StubPage[], subItemPages)
     otherSessions.set(token, pages)
   }
   return pages
@@ -117,7 +130,7 @@ const rawDatabase = (database: StubDatabase, token: string) => ({
   id: database.id,
   title: [{ type: 'text', text: { content: database.title }, plain_text: database.title }],
   data_sources: database.dataSources.map(source => ({ id: source.id, name: source.name })),
-  properties: schemaFor(token),
+  properties: schemaFor(token, database.dataSources[0]?.id ?? database.id),
 })
 
 interface StubAnswer {
@@ -147,7 +160,7 @@ export function answerStubRequest(token: string, method: string, endpoint: strin
     const value = (input.filter as { value?: string } | undefined)?.value
     if (value === 'database') return { status: 200, body: { object: 'list', results: databases.map(db => rawDatabase(db, token)), has_more: false, next_cursor: null } }
     if (value === 'data_source') {
-      const results = databases.flatMap(db => db.dataSources.map(source => stubDataSourceObject(databases, source.id, schemaFor(token))))
+      const results = databases.flatMap(db => db.dataSources.map(source => stubDataSourceObject(databases, source.id, schemaFor(token, source.id))))
       return { status: 200, body: { object: 'list', results, has_more: false, next_cursor: null } }
     }
     if (value === 'page') return { status: 200, body: { object: 'list', results: live(sessionPages(token)), has_more: false, next_cursor: null } }
@@ -160,7 +173,7 @@ export function answerStubRequest(token: string, method: string, endpoint: strin
   }
 
   if (parts[0] === 'data_sources' && parts.length === 2 && method === 'GET') {
-    const source = stubDataSourceObject(databases, parts[1]!, schemaFor(token))
+    const source = stubDataSourceObject(databases, parts[1]!, schemaFor(token, parts[1]!))
     return source ? { status: 200, body: source } : notFound(`data source with ID: ${parts[1]}`)
   }
 
@@ -179,8 +192,9 @@ export function answerStubRequest(token: string, method: string, endpoint: strin
 
   if (method === 'POST' && path === '/pages') {
     const pages = sessionPages(token)
-    const page = newStubPage(`stub-page-${crypto.randomUUID()}`, (input.properties ?? {}) as Record<string, unknown>)
-    savePages(token, [...pages, page])
+    const properties = (input.properties ?? {}) as Record<string, unknown>
+    const page = newStubPage(`stub-page-${crypto.randomUUID()}`, properties)
+    savePages(token, mirrorStubSubItems(token, [...pages, page], page.id, properties))
     return { status: 200, body: page }
   }
 
@@ -196,8 +210,9 @@ export function answerStubRequest(token: string, method: string, endpoint: strin
       page = { ...page, last_edited_time: new Date().toISOString() }
       const next = [...pages]
       next[index] = page
-      savePages(token, next)
-      return { status: 200, body: page }
+      const mirrored = input.properties && typeof input.properties === 'object' ? mirrorStubSubItems(token, next, page.id, input.properties as Record<string, unknown>) : next
+      savePages(token, mirrored)
+      return { status: 200, body: mirrored[index] }
     }
   }
 

@@ -8,6 +8,8 @@ import { useErrorHandler } from '~/composables/useErrorHandler';
 import { useSyncValidation } from '~/composables/useSyncValidation';
 import { useTaskSources } from '~/composables/useTaskSources';
 import { useTaskSync } from '~/composables/useTaskSync';
+import { stopTaskTimer } from '~/composables/useTaskTimerDriver';
+import { TaskStatus } from '~/types/taskStatus';
 import { isIntegrationSourceId } from '~/lib/taskSources';
 import { translate } from '~/lib/i18n';
 import type { IntegrationSourceId, SourceId } from '~/types/taskSource';
@@ -32,7 +34,7 @@ export const useIntegrationManager = () => {
   const { handleSuccess } = useErrorHandler();
   const { validateAndConfirm, validateSyncResult } = useSyncValidation();
   const { adapterFor } = useTaskSources();
-  const { syncPendingChanges, isPushing } = useTaskSync();
+  const { syncPendingChanges, isPushing, syncTaskToIntegration } = useTaskSync();
   const fetchGenerations = fetchGenerationsByStore.get(tasksStore) ?? new Map<SourceId, number>();
   fetchGenerationsByStore.set(tasksStore, fetchGenerations);
 
@@ -59,6 +61,24 @@ export const useIntegrationManager = () => {
     return {
       isStale: () => fetchGenerations.get(source) !== generation || boardStore.boardConfig.sources !== sourcesAtStart,
     };
+  };
+
+  /**
+   * A Jetzt card that the fetched list holds as a row of another task, and no longer as a task, leaves the board with
+   * the merge (Notion sub-items switched on with a relation the board's question did not offer, #949 D5, #990 review).
+   * Its running timer stops first and its time is pushed as on any stop; the push keeps the card for this merge
+   * (`pushing`), the next fetch takes it off.
+   */
+  const saveTimeOfCardsBecomingRows = (source: SourceId, fetched: readonly Task[]): void => {
+    const asTasks = new Set(fetched.map((task) => task.externalId));
+    const asRows = new Set(fetched.flatMap((task) => (task.subtasks ?? []).map((row) => row.externalId)));
+    for (const card of tasksStore.tasks) {
+      if (card.source !== source || card.status !== TaskStatus.Progress || card.externalId === null) continue;
+      if (!asRows.has(card.externalId) || asTasks.has(card.externalId)) continue;
+      if (!stopTaskTimer(card.id)) continue;
+      const stopped = tasksStore.task(card.id);
+      if (stopped) void syncTaskToIntegration(stopped).catch(() => undefined);
+    }
   };
 
   /**
@@ -127,6 +147,7 @@ export const useIntegrationManager = () => {
     const timeWritable = adapter.timeWritable ? await adapter.timeWritable().catch(() => true) : true;
     // The schema read took a while: the board can have moved on
     if (ticket.isStale()) return [];
+    saveTimeOfCardsBecomingRows(source, tasks);
     tasksStore.mergeTasks(source, tasks, {
       replaceOthers: completesSwitch,
       heldTime: adapter.timeHolding?.(),

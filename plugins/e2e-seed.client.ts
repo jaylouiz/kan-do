@@ -29,7 +29,8 @@
  *                   Erledigt tasks done today and yesterday; topics come with colours and symbols. Writes the statistics
  *                   records of the done tasks too (the onboarding button does not: the backfill skips demo ids). Not an
  *                   E2E fixture: use `?seed=local` for specs. `&backlog=1` adds ten not-planned tasks under "Alle Aufgaben" ("Alle")
- *   ?seed=notion  — Notion stub mode (token = 'notion_test_stub'), pre-populated tasks
+ *   ?seed=notion  — Notion stub mode (token = 'notion_test_stub'), pre-populated tasks; `&subitems=1` adds Notion's
+ *                   sub-item relation and a parent with sub-items (#949)
  *   ?seed=mixed   — Local and Notion tasks side by side (Notion stub, default source Notion; `&default=local`
  *                   makes Local the default source); the Notion tasks are the stub's own pages
  *   ?seed=notion-sandbox[&label=<label>] — real Notion sandbox database (dev server only,
@@ -68,7 +69,7 @@ import { seedBoardStore, seedTasksStore } from '~/lib/seedBoard'
 import { buildSeedPlan, isSeedMode, type SeedOptions } from '~/lib/seedScenarios'
 
 /** The query options of every mode, removed from the URL before the reload. */
-const OPTION_PARAMS = ['focus', 'hints', 'subtasks', 'alldone', 'daysago', 'nomarker', 'backlog', 'default']
+const OPTION_PARAMS = ['focus', 'hints', 'subtasks', 'alldone', 'daysago', 'nomarker', 'backlog', 'default', 'subitems']
 
 export default defineNuxtPlugin(async (nuxtApp) => {
   if (!__NOTION_STUB_ALLOWED__) return
@@ -96,6 +97,7 @@ export default defineNuxtPlugin(async (nuxtApp) => {
     noMarker: param('nomarker') === '1',
     backlog: param('backlog') === '1',
     defaultLocal: param('default') === 'local',
+    subItems: param('subitems') === '1',
   }
 
   if (isSeedMode(seed)) {

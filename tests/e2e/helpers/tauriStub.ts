@@ -45,6 +45,10 @@
  * every call recorded in `calls`. Errors reject with the bare kebab string like Tauri does for the Rust enum. A test
  * plays the user's change in Reminders with `setReminderDue`, flips the permission with `setRemindersStatus`.
  *
+ * `ai_subtasks_available` and `ai_subtasks_suggest` mirror `src-tauri/src/apple_intelligence.rs` (#948): the model's state
+ * (`appleIntelligence.availability`, default `unsupported`, so no spec sees "Unterteilen" by accident) and the answer
+ * (`steps`, or `error` as the bare kebab string), after `delayMs`; every request stays in `calls`.
+ *
  * The page-side state lives on `window.__tauriStub`; tests read `calls` and flip `githubMode` /
  * `keychainError` through `page.evaluate`. It is mirrored into sessionStorage so a reload keeps it.
  */
@@ -231,7 +235,19 @@ export interface RemindersStubState {
   listsFail?: boolean
 }
 
+export interface AppleIntelligenceStubOptions {
+  /** What `ai_subtasks_available` answers; default `unsupported`. */
+  availability?: string
+  /** What `ai_subtasks_suggest` answers; default three German steps. */
+  steps?: string[]
+  /** `ai_subtasks_suggest` rejects with this kebab name instead (e.g. `guardrail`, `timeout`). */
+  error?: string
+  /** How long `ai_subtasks_suggest` takes (default 0): the loading state is visible meanwhile. */
+  delayMs?: number
+}
+
 export interface TauriStubOptions {
+  appleIntelligence?: AppleIntelligenceStubOptions
   reminders?: RemindersStubOptions
   data?: DataStubOptions
   update?: UpdateStubOptions
@@ -266,6 +282,7 @@ export interface TauriStubState {
   calls: Array<{ cmd: string; args: Record<string, unknown> }>
   openedUrls: string[]
   reminders: RemindersStubState
+  appleIntelligence: Required<Pick<AppleIntelligenceStubOptions, 'availability' | 'steps' | 'delayMs'>> & { error: string | null }
   data: DataStubState
 }
 
@@ -297,6 +314,12 @@ export async function installTauriStub(context: BrowserContext, options: TauriSt
           clipboardFails: false,
           calls: [],
           openedUrls: [],
+          appleIntelligence: {
+            availability: opts.appleIntelligence?.availability ?? 'unsupported',
+            steps: opts.appleIntelligence?.steps ?? ['Unterlagen sammeln', 'Formular öffnen', 'Erste Seite ausfüllen'],
+            error: opts.appleIntelligence?.error ?? null,
+            delayMs: opts.appleIntelligence?.delayMs ?? 0,
+          },
           reminders: {
             status: opts.reminders?.status ?? 'notDetermined',
             answer: opts.reminders?.answer ?? 'granted',
@@ -472,6 +495,14 @@ export async function installTauriStub(context: BrowserContext, options: TauriSt
         }
         const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
         return blob!.arrayBuffer()
+      }
+      // Apple Intelligence (#948): mirrors `src-tauri/src/apple_intelligence.rs`
+      if (cmd === 'ai_subtasks_available') return state.appleIntelligence.availability
+      if (cmd === 'ai_subtasks_suggest') {
+        const ai = state.appleIntelligence
+        if (ai.delayMs > 0) await new Promise(resolve => setTimeout(resolve, ai.delayMs))
+        if (ai.error) throw ai.error
+        return ai.steps
       }
       // Apple Reminders (#550): mirrors `src-tauri/src/reminders.rs`; errors are the bare kebab string Rust's enum serializes to.
       if (cmd.startsWith('reminders_')) {
