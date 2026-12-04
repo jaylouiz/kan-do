@@ -418,11 +418,17 @@ test.describe('the next step on the board card', () => {
     // The press writes at once; the line holds the ticked step, struck through, the count counts it
     const held = task.locator('[data-acknowledged]')
     await expect(held.getByTestId('task-next-step-title')).toHaveText('Gliederung skizzieren')
+    // A second press during the hold ticks nothing else. Pressed inside the page, in one task with the check that the
+    // hold is still on: a Playwright click waits for actionability and, on a slow runner, lands after the hold on the next step's button (#1067)
+    expect(await page.evaluate(() => {
+      const line = document.querySelector('.board .task [data-acknowledged]')
+      const button = line?.querySelector<HTMLElement>('[data-testid="task-next-step-tick"]')
+      button?.click()
+      return button !== null && button !== undefined
+    })).toBe(true)
     await expect(held.getByTestId('task-next-step-title')).toHaveCSS('text-decoration-line', 'line-through')
     await expect(task.getByTestId('task-next-step-count')).toContainText('2/3')
     await expect.poll(() => storedRows(page, 'seed-open-1')).toEqual([['Ziele sammeln', true], ['Gliederung skizzieren', true], ['Erste Fassung schreiben', false]])
-    // A second press during the hold ticks nothing else
-    await tick.click()
     // The next step slides in from the right while the ticked one slides out to the left
     await expect(held).toHaveCount(0)
     expect(await page.evaluate(() => (window as unknown as { slideMax: number }).slideMax)).toBe(2)
