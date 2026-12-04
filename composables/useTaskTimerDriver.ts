@@ -28,7 +28,7 @@
  */
 import { watch, type WatchStopHandle } from 'vue'
 import { armTaskTimer, disarmAllTaskTimers, disarmTaskTimer, isResumeEntry, isTaskTimerArmed } from '~/lib/taskTimers'
-import { LIVE_CHECKPOINT_SECONDS, addLiveSeconds, discardLiveSeconds, forgetLiveAwaySpans, liveAwaySecondsOf, liveAwaySpansOf, liveSecondsOf, settleLiveAwaySpans, unsavedLiveSecondsIds } from '~/lib/liveTime'
+import { LIVE_CHECKPOINT_SECONDS, addLiveSeconds, discardLiveSeconds, forgetLiveAwaySpans, liveAwaySecondsOf, liveAwaySpansOf, liveSecondsOf, liveTimeSpent, settleLiveAwaySpans, unsavedLiveSecondsIds } from '~/lib/liveTime'
 import { AWAY_GRACE_MS, isAway, startPresence, stopPresence } from '~/lib/appPresence'
 import { useTasksStore } from '~/store/tasks'
 import { beginWorkSession, endAllWorkSessions, endWorkSession } from '~/composables/useWorkSessionTracking'
@@ -74,6 +74,17 @@ function commitLiveTime(taskId: string): void {
 export function checkpointTaskTimer(taskId: string): void {
   advance(taskId)
   commitLiveTime(taskId)
+}
+
+/**
+ * The exact total of a task now, without writing anything: stored time, the collected seconds and the whole seconds
+ * since its timer last counted (#1053). What a stop would write; `liveTimeSpent` (the display) lags it until the next
+ * tick, which in a throttled page can be a minute. For a task without a running timer it is `liveTimeSpent`.
+ */
+export function exactTimeSpent(task: { id: string; timeSpentSeconds?: number | null }): number {
+  const clock = clocks.get(task.id)
+  const pendingMs = clock ? Date.now() - clock.at + clock.carryMs : 0
+  return liveTimeSpent(task) + (pendingMs > 0 ? Math.floor(pendingMs / 1000) : 0)
 }
 
 /** Writes the collected seconds of every task: before the page can go away and before anything reads the stored time. */

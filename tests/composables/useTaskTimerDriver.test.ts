@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { toRaw } from 'vue'
 import { setActivePinia, createPinia } from 'pinia'
-import { useTaskTimerDriver, stopTaskTimer } from '~/composables/useTaskTimerDriver'
+import { useTaskTimerDriver, stopTaskTimer, exactTimeSpent } from '~/composables/useTaskTimerDriver'
 import { useTasksStore } from '~/store/tasks'
 import { armedTaskTimerIds, disarmAllTaskTimers, isResumeEntry, withResumeEntry } from '~/lib/taskTimers'
 import { clearAllLiveSeconds, liveTimeSpent, LIVE_CHECKPOINT_SECONDS } from '~/lib/liveTime'
@@ -456,6 +456,21 @@ describe('useTaskTimerDriver (#352)', () => {
       gap(7 * 1000)
       stopTaskTimer('a')
       expect(stored('a')).toBe(57)
+    })
+
+    it('exactTimeSpent reads, without writing, the total the stop is about to write, also after a throttled stretch', () => {
+      tasksStore.setTasks([makeTask('a', { status: TaskStatus.Progress, timeSpentSeconds: 100 }), makeTask('b', { timeSpentSeconds: 7 })])
+      driver.start()
+      vi.advanceTimersByTime(3000)
+      gap(40 * 1000 + 500)
+      const write = vi.spyOn(tasksStore, 'addTrackedSeconds')
+      expect(exactTimeSpent(tasksStore.task('a')!)).toBe(143)
+      expect(write).not.toHaveBeenCalled()
+      expect(spent('a')).toBe(103) // the display catches up with the next tick
+      expect(exactTimeSpent(tasksStore.task('b')!)).toBe(7) // no timer: stored time
+      stopTaskTimer('a')
+      expect(stored('a')).toBe(143)
+      expect(exactTimeSpent(tasksStore.task('a')!)).toBe(143)
     })
 
     it('late ticks carry their milliseconds: no second is lost or doubled over many ticks', () => {
