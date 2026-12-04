@@ -461,6 +461,20 @@
     opacity: 0;
     transform: translateX(-100%);
   }
+
+  /* The tick's feedback (test round 3 of #948): the filled check springs in, a quick overshoot that settles inside the
+     400 ms hold (--duration-slow, 300 ms). Reduced motion: no spring, only the state change */
+  @media (prefers-reduced-motion: no-preference) {
+    .task-next-step__check--acknowledged {
+      animation: task-next-step-check-spring var(--duration-slow) var(--ease-standard) both;
+    }
+  }
+
+  @keyframes task-next-step-check-spring {
+    from { transform: scale(0.6); }
+    55% { transform: scale(1.18); }
+    to { transform: scale(1); }
+  }
 }
 
 /**
