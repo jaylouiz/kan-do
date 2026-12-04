@@ -220,11 +220,18 @@ const assertRecordedPage = (token: string | undefined, page: StubPage | undefine
   if (!page && variant) throw recordedFailureError(variant, 'error-page-not-found', pageId)
 }
 
-/** Archives a page like Notion's trash: a data-source query no longer returns it, a retrieve still does. A recorded session 404s an unknown page. */
+/** Notion's answer to an archive of a page that is in the trash already (sandbox probe 2026-12-04, #1076). */
+export const STUB_PAGE_IN_TRASH_MESSAGE = "Can't edit block that is archived. You must unarchive the block before editing."
+
+/**
+ * Archives a page like Notion's trash: a data-source query no longer returns it, a retrieve still does. A recorded session
+ * 404s an unknown page; a page already in the trash answers Notion's 400 (#1076).
+ */
 export const archiveStubPage = (token: string | undefined, pageId: string): void => {
   const session = sessionFor(token)
   const current = session.get(pageId)
   assertRecordedPage(token, current, pageId)
+  if (current?.archived === true) throw stubFailureError(400, STUB_PAGE_IN_TRASH_MESSAGE, 'validation_error')
   if (current) session.set(pageId, trashed(token, current, true))
 }
 

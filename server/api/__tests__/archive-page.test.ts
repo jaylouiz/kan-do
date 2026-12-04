@@ -50,6 +50,19 @@ describe('server/api/notion/archive-page.post.ts', () => {
     expect(stub.getStubPage(token, created.id).archived).toBe(true)
   })
 
+  it('stub: a second archive of a page in the trash answers Notion\'s 400 (#1076, sandbox probe 2026-12-04)', async () => {
+    vi.stubEnv('E2E_NOTION_STUB', '1')
+    const stub = await import('~/server/utils/notionStub')
+    const token = 'notion_test_stub:archive-twice'
+    const created = stub.createStubPage(token, { Name: { title: [{ text: { content: 'Zweimal' } }] } })
+    const archive = async () => (await makeRequest()).post('/api/notion/archive-page').set('Authorization', `Bearer ${token}`).send({ pageId: created.id })
+
+    expect((await archive()).status).toBe(200)
+    const again = await archive()
+    expect(again.status).toBe(400)
+    expect(again.body?.data?.message).toBe(stub.STUB_PAGE_IN_TRASH_MESSAGE)
+  })
+
   it('returns 400 when pageId or token is missing', async () => {
     const res = await (await makeRequest()).post('/api/notion/archive-page').send({})
     expect(res.status).toBe(400)

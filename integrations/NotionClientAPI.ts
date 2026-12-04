@@ -45,6 +45,27 @@ export class NotionAPIError extends Error {
 }
 
 /**
+ * A 400 Notion answers when the page is in the trash already (#1076): "Can't edit block that is archived". An archive
+ * of such a page has reached its goal; a retry after a lost answer or a half-done delete reads it (sandbox probe
+ * 2026-12-04: a second archive of a trashed page answers 400 with this message, through the proxy and directly). Any
+ * other 400 is no such answer.
+ */
+export function isPageInTrashError(error: unknown): boolean {
+  if ((error as { statusCode?: unknown } | null)?.statusCode !== 400) return false;
+  const seen = new Set<unknown>();
+  const messages: string[] = [];
+  const collect = (value: unknown, depth: number): void => {
+    if (depth > 4 || typeof value !== 'object' || value === null || seen.has(value)) return;
+    seen.add(value);
+    const message = (value as { message?: unknown }).message;
+    if (typeof message === 'string') messages.push(message);
+    collect((value as { data?: unknown }).data, depth + 1);
+  };
+  collect(error, 0);
+  return messages.some((message) => /can't edit block that is archived/i.test(message));
+}
+
+/**
  * The wait a response's `Retry-After` asks for, in ms: delta seconds or an HTTP date. `null` when the header is
  * missing, not parsable, zero or a date in the past (the caller then uses its own backoff).
  */

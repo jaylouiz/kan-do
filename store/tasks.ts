@@ -22,7 +22,7 @@ import { disarmTaskTimer } from "~/lib/taskTimers";
 import { isLandedCandidate } from "~/lib/createLookup";
 import { discardLiveSeconds, liveSecondsOf } from "~/lib/liveTime";
 import { generateTaskId, legacyTaskSource, normalizePendingDeletes, normalizeTasks, sourceCan, sourceSyncsTime } from "~/lib/taskSources";
-import { applySubtaskWrite, copySubtask, generateSubtaskId, mergeFetchedSubtasks, type SubtaskWrite } from "~/lib/subtasks";
+import { applySubtaskWrite, copySubtask, generateSubtaskId, mergeFetchedSubtasks, subtaskPagesOf, type SubtaskWrite } from "~/lib/subtasks";
 import { DEFAULT_PRIORITY, normalizePriority } from "~/lib/priority";
 import { startOfLocalDay, wroteOf } from "~/lib/remindersSource";
 import { renameField, type NameKind } from "~/lib/topicNames";
@@ -59,6 +59,12 @@ export interface PendingTaskDelete {
   slot?: { afterId?: string | null; height: number | null };
   /** The task's index in its column's manual order at delete time: an undo puts it back there (#422). */
   orderIndex?: number | null;
+  /**
+   * A removal request of this delete went out (#1076: the page or a sub-item page may be in the source's trash, the
+   * answer may have been lost). A restore of a queued delete with it takes the source's restore instead of only cancelling
+   * locally. Only a literal `true` counts: absent (data from before it) or malformed reads as nothing sent.
+   */
+  sent?: true;
 }
 
 export interface IUpdateStatusPayload {
@@ -1316,8 +1322,9 @@ export const useTasksStore = defineStore("tasks", () => {
     if (taskIndex !== -1) {
       const [removed] = tasks.value.splice(taskIndex, 1);
       // Track deleted IDs to prevent resurrection on sync: the app-level id, and the integration's id
-      // when it differs (a sync fetches the task by its externalId only)
-      for (const deletedId of [id, removed?.externalId, removed?.pendingMove?.fromExternalId]) {
+      // when it differs (a sync fetches the task by its externalId only). The pages of its sub task rows too (#1076): a
+      // source that leaves them behind (Notion) shows each as a top page while the delete runs
+      for (const deletedId of [id, removed?.externalId, removed?.pendingMove?.fromExternalId, ...(removed ? subtaskPagesOf(removed) : [])]) {
         if (deletedId && !deletedTaskIds.value.includes(deletedId)) {
           deletedTaskIds.value.push(deletedId);
         }
@@ -1623,7 +1630,7 @@ export const useTasksStore = defineStore("tasks", () => {
     for (const pending of Object.values(pendingDeletes.value)) {
       if (pending.task.source !== source) continue;
       ids.add(pending.taskId);
-      undeleteTask(pending.taskId, pending.task.externalId, pending.task.pendingMove?.fromExternalId);
+      undeleteTask(pending.taskId, pending.task.externalId, pending.task.pendingMove?.fromExternalId, subtaskPagesOf(pending.task));
       mapHelpers.delete(pendingDeletes.value, pending.taskId);
     }
 
@@ -2348,6 +2355,27 @@ export const useTasksStore = defineStore("tasks", () => {
     mapHelpers.delete(pendingDeletes.value, taskId);
   }
 
+  /**
+   * A row create in doubt of a deleted task is settled at the source (#1076: the delete looked for the sub-item it may have
+   * made and removed it before the task's page): the doubt leaves the delete's snapshot, so a retry of the delete does not
+   * look for it again. No-op when the delete or the doubt is gone.
+   */
+  function settleDeletedSubtaskCreate(taskId: string, rowId: string): void {
+    const pending = mapHelpers.get(pendingDeletes.value, taskId);
+    const marker = pending?.task.pendingSync;
+    if (!pending || !marker?.subtaskCreatesUncertain || !(rowId in marker.subtaskCreatesUncertain)) return;
+    const { [rowId]: _settled, ...rest } = marker.subtaskCreatesUncertain;
+    const { subtaskCreatesUncertain: _all, ...bare } = marker;
+    const pendingSync = Object.keys(rest).length > 0 ? { ...bare, subtaskCreatesUncertain: rest } : bare;
+    mapHelpers.set(pendingDeletes.value, taskId, { ...pending, task: { ...pending.task, pendingSync } });
+  }
+
+  /** Notes that a removal request of the delete went out (#1076, `PendingTaskDelete.sent`); no-op when it is gone. */
+  function markPendingDeleteSent(taskId: string): void {
+    const pending = mapHelpers.get(pendingDeletes.value, taskId);
+    if (pending && pending.sent !== true) mapHelpers.set(pendingDeletes.value, taskId, { ...pending, sent: true });
+  }
+
   function markPendingDeleteQueued(taskId: string): void {
     const pending = mapHelpers.get(pendingDeletes.value, taskId);
     if (pending) mapHelpers.set(pendingDeletes.value, taskId, { ...pending, state: 'queued' });
@@ -2366,10 +2394,11 @@ export const useTasksStore = defineStore("tasks", () => {
 
   /**
    * Also remove from deleted list if task is re-added via undo. The single guard-clearing function: a trashed
-   * task stays blocked in `deletedTaskIds` (no fetch re-adds it) until this runs for it (#422).
+   * task stays blocked in `deletedTaskIds` (no fetch re-adds it) until this runs for it (#422). `rowPages`: the pages of
+   * its sub task rows (`subtaskPagesOf`, #1076), which the delete blocked with it.
    */
-  function undeleteTask(id: string, externalId?: string | null, originExternalId?: string | null) {
-    for (const deletedId of [id, externalId, originExternalId]) {
+  function undeleteTask(id: string, externalId?: string | null, originExternalId?: string | null, rowPages: readonly string[] = []) {
+    for (const deletedId of [id, externalId, originExternalId, ...rowPages]) {
       const index = deletedId ? deletedTaskIds.value.indexOf(deletedId) : -1;
       if (index > -1) {
         deletedTaskIds.value.splice(index, 1);
@@ -2499,6 +2528,8 @@ export const useTasksStore = defineStore("tasks", () => {
     restoreCarryOver,
     renameValue,
     addPendingDelete,
+    markPendingDeleteSent,
+    settleDeletedSubtaskCreate,
     removePendingDelete,
     markPendingDeleteQueued,
     setPendingDeleteSlot,

@@ -116,6 +116,19 @@ describe('useTaskDeletion (upstream-aware delete with deferred commit)', () => {
     expect(gaps.value).toEqual([])
   })
 
+  it('the delete blocks the pages of the task\'s sub task rows from a fetch; an Undo in the window frees them and sends nothing (#1076)', () => {
+    useService('notion')
+    tasksStore.updateTask('a', { subtasks: [{ id: 's1', title: 'Kartons', done: false, externalId: 'sub-1' }] })
+    const { deleteTaskWithUndo, undoDelete } = useTaskDeletion()
+    deleteTaskWithUndo('a')
+    expect(tasksStore.deletedTaskIds).toEqual(expect.arrayContaining(['a', 'sub-1']))
+
+    undoDelete('a')
+    expect(tasksStore.deletedTaskIds).not.toContain('sub-1')
+    expect(tasksStore.task('a')?.subtasks?.map((row) => row.externalId)).toEqual(['sub-1'])
+    expect(archiveTaskMock).not.toHaveBeenCalled()
+  })
+
   it('the window end keeps the tracked time of the task once for the Statistik page; an Undo keeps nothing (#537)', async () => {
     tasksStore.updateTask('a', { timeSpentSeconds: 600 })
     const { deleteTaskWithUndo, undoDelete } = useTaskDeletion()

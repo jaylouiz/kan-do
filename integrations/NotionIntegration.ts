@@ -17,7 +17,7 @@ import { fieldsForSource } from "~/utils/sourceFields";
 import { DEFAULT_PRIORITY, normalizePriority, normalizePriorityMapping, notionNameToPriority, priorityToNotionName } from "~/lib/priority";
 import { useErrorHandler } from '~/composables/useErrorHandler';
 import { landedPageFrom, isLandedCandidate } from '~/lib/createLookup';
-import { NotionClientAPI } from './NotionClientAPI';
+import { NotionClientAPI, isPageInTrashError } from './NotionClientAPI';
 import { SourceNotConfiguredError } from './sources/types';
 import { findSubItemRelation, relationIds, splitSubItems, subItemChoice, subItemRelationFor, subItemRelationNames, type SubItemRelation } from '~/utils/notionSubItems';
 
@@ -1675,11 +1675,17 @@ export class NotionIntegration {
 
   /**
    * Archives the task's page (Notion trash, restorable there). Throws on failure so the
-   * caller can queue (offline) or restore the task (#99).
+   * caller can queue (offline) or restore the task (#99). A page already in the trash is done (#1076: Notion answers a
+   * second archive with a 400, which a retry after a lost answer or a half-done delete meets).
    * @param externalId Notion page id (the task's `externalId`)
    */
   async archiveTask(externalId: string): Promise<void> {
-    await this.api.archivePage(externalId);
+    try {
+      await this.api.archivePage(externalId);
+    } catch (error) {
+      if (isPageInTrashError(error)) return;
+      throw error;
+    }
   }
 
   /**

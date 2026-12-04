@@ -6,7 +6,7 @@
  * what the source holds and what the task holds) and the merge of a fetched list (`mergeFetchedSubtasks`). Nothing here
  * touches a store or a source; `useTaskSync.editSubtasks` and `tasksStore.mergeTasks` call it.
  */
-import type { Subtask } from '~/types/task'
+import type { Subtask, Task } from '~/types/task'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -202,4 +202,17 @@ export function sameSubtasks(a: readonly Subtask[] | undefined, b: readonly Subt
       const other = right[index]!
       return row.id === other.id && row.title === other.title && row.done === other.done && row.externalId === other.externalId
     })
+}
+
+/**
+ * The source items of a task's checklist (#1076): the external ids of its rows, then those the source still holds for a
+ * row removal not yet pushed (`pendingSync.subtasksHeld`), each once. A delete of a task whose source leaves sub tasks
+ * behind (`leavesSubtasksOnRemove`) removes these after the task, and the fetch skips them as deleted meanwhile.
+ */
+export function subtaskPagesOf(task: Pick<Task, 'subtasks' | 'pendingSync'>): string[] {
+  const pages: string[] = []
+  for (const row of [...(task.subtasks ?? []), ...(task.pendingSync?.subtasksHeld ?? [])]) {
+    if (row.externalId !== undefined && !pages.includes(row.externalId)) pages.push(row.externalId)
+  }
+  return pages
 }

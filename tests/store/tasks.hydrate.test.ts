@@ -108,6 +108,17 @@ describe.each(['web', 'desktop'] as const)('hydrating stored dates (#376, %s)', 
     expect(tasks.pendingDeletes['page-2']?.requestedAt).toBe(1_700_000_000_000)
   })
 
+  it('a pending delete keeps its sent marker; data from before it and a malformed one read as nothing sent (#1076)', async () => {
+    const stored = storedTasksStore()
+    const deletes = stored.pendingDeletes as Record<string, Record<string, unknown>>
+    deletes['page-3'] = { ...deletes['page-2'], taskId: 'page-3', sent: true }
+    deletes['page-4'] = { ...deletes['page-2'], taskId: 'page-4', sent: 'yes' }
+    const { tasks } = await freshPinia(mode, { 'board-store': BOARD, 'tasks-store': stored })
+    expect(tasks.pendingDeletes['page-3']?.sent).toBe(true)
+    expect(tasks.pendingDeletes['page-2']?.sent).toBeUndefined()
+    expect(tasks.pendingDeletes['page-4']?.sent === true).toBe(false)
+  })
+
   it('revives lastSyncTimestamp and the pending time updates', async () => {
     const { tasks } = await freshPinia(mode, { 'board-store': BOARD, 'tasks-store': storedTasksStore() })
     expect(tasks.lastSyncTimestamp).toBeInstanceOf(Date)

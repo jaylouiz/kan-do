@@ -35,6 +35,8 @@ const NOT_CONFIGURED = 'Notion integration is not properly configured'
 export class NotionSource implements TaskSourceAdapter {
   readonly id = 'notion' as const
   readonly syncsTime = sourceSyncsTime('notion')
+  /** A trashed parent leaves its sub-item pages open (#1076): `useTaskSync` trashes them after it. */
+  readonly leavesSubtasksOnRemove = true
   /** Everything; sub tasks only once the user turned the connection's sub-items on (#949, `sourceCan`). */
   get capabilities(): SourceCapabilities {
     return { ...SOURCE_CAPABILITIES.notion!, subtasks: sourceCan('notion', 'subtasks') }
@@ -156,8 +158,12 @@ export class NotionSource implements TaskSourceAdapter {
   }
 
   /**
-   * Un-archives the task's page and writes the snapshot onto it (the page kept the properties of the last
-   * upstream write, which may differ from the snapshot). A page Notion no longer has (404) is created anew, through
+   * Un-archives the task's page, then the pages of its sub task rows (#1076: the delete trashed them with it; Notion
+   * gives the parent relation back on both sides once both are out of the trash, in the old order), and writes the
+   * snapshot onto it (the page kept the properties of the last
+   * upstream write, which may differ from the snapshot). A row page Notion no longer has (404) is skipped: the next fetch
+   * drops that row. Any other row failure rejects without a create (`CreateLookupError`): the entry stays in the trash and
+   * a retry un-archives again (a page out of the trash answers 200). A page Notion no longer has (404) is created anew, through
    * `create`: an earlier restore whose create ended with an unknown outcome (`ctx.createUncertain`, #535) finds the page
    * it may have made and uses it instead of making a second one. A failure of the un-archive or of the write is no
    * create (`CreateLookupError`: nothing was sent that could have made a page, the cause keeps the status).
@@ -174,6 +180,15 @@ export class NotionSource implements TaskSourceAdapter {
         gone = true
       }
       if (!gone) {
+        for (const row of task.subtasks ?? []) {
+          if (row.externalId === undefined) continue
+          try {
+            await notion.unarchiveTask(row.externalId)
+          } catch (error) {
+            if ((error as { statusCode?: number } | null)?.statusCode === 404) continue
+            throw new CreateLookupError(error)
+          }
+        }
         let held: Task | null
         try {
           held = await notion.updateTask(task)
