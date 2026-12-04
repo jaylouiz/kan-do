@@ -7,6 +7,8 @@ import type { SandboxDatabase } from '~/server/utils/notionSandbox'
 import { NotionClientAPI } from '~/integrations/NotionClientAPI'
 import { NotionIntegration, resetStatusTypeCache } from '~/integrations/NotionIntegration'
 import { TaskStatus } from '~/types/taskStatus'
+import { NotionSource } from '~/integrations/sources/NotionSource'
+import type { Task } from '~/types/task'
 import { proxyFetch } from './helpers/proxyFetch'
 import { sandboxClient, summarizePage, teardownSandbox } from '~/scripts/notion-sandbox.mts'
 import { createSeededSandbox } from './helpers/seededSandbox'
@@ -483,6 +485,50 @@ describe.skipIf(!enabled)('Notion sub-items against the sandbox (#949)', () => {
     await yes.archiveTask(first)
     const after = await yes.fetchActiveBoardTasks()
     expect(after.find((task) => task.externalId === parent.id)?.subtasks?.map((row) => row.externalId)).toEqual([third, second])
+  })
+
+  // #1076: Notion hides a trashed page from the other side of a relation in both directions, so a sub-item of a trashed
+  // parent reads as a top page. The delete trashes the sub-items after the parent (a second archive is done: Notion
+  // answers it with a 400 that `archiveTask` takes as such), and the restore (`NotionSource.restore`) un-trashes the
+  // parent, then its rows: the relation comes back on both sides, in the old order.
+  it('a deleted parent takes its sub-items to the trash; a second archive is done; the restore brings the checklist back in order', async () => {
+    const yes = integrationWith('Sub-item')
+    const parent = await yes.createTask({ title: 'Gelöschte Elternaufgabe', status: TaskStatus.Open })
+    const open = await yes.createSubItem(parent.id, 'Offener Schritt')
+    const done = await yes.createSubItem(parent.id, 'Erledigter Schritt')
+    await yes.updateSubItem(done, { done: true })
+
+    // The delete: the parent, then each row; a retry meets the pages in the trash and is done
+    await yes.archiveTask(parent.id)
+    await yes.archiveTask(open)
+    await yes.archiveTask(done)
+    await expect(yes.archiveTask(parent.id)).resolves.toBeUndefined()
+    await expect(yes.archiveTask(open)).resolves.toBeUndefined()
+
+    resetStatusTypeCache()
+    const gone = (await integrationWith('Sub-item').fetchActiveBoardTasks()).map((task) => task.externalId)
+    expect(gone).not.toContain(parent.id)
+    expect(gone).not.toContain(open)
+    expect(gone).not.toContain(done)
+
+    const source = new NotionSource({
+      isConfigured: () => true, ensureDataSource: async () => true, createInstance: () => integrationWith('Sub-item'),
+      archiveStatus: () => null, notPlannedStatus: () => null, health: () => 'healthy',
+    })
+    const snapshot = {
+      id: 'kd-1', source: 'notion', externalId: parent.id, title: 'Gelöschte Elternaufgabe', status: TaskStatus.Open, notes: null,
+      priority: 1, timeBoxSeconds: 0, timeSpentSeconds: 0, topicColorCode: null, topic: null, timerId: null, activity: null,
+      subtasks: [{ id: 'r1', title: 'Offener Schritt', done: false, externalId: open }, { id: 'r2', title: 'Erledigter Schritt', done: true, externalId: done }],
+    } as Task
+    const restored = await source.restore(snapshot, { claimedExternalIds: new Set() })
+    expect(restored.externalId).toBe(parent.id)
+
+    resetStatusTypeCache()
+    const back = await integrationWith('Sub-item').fetchActiveBoardTasks()
+    expect(back.find((task) => task.externalId === parent.id)?.subtasks?.map((row) => [row.title, row.done])).toEqual([
+      ['Offener Schritt', false], ['Erledigter Schritt', true],
+    ])
+    expect(back.some((task) => task.externalId === open || task.externalId === done)).toBe(false)
   })
 
   // #1073: Notion keeps a sub-item's parent relation when the parent gets the archive status (it hides a trashed parent

@@ -149,6 +149,10 @@ describe('NotionSource', () => {
     expect(integration.updateTask).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'page-1' }))
   })
 
+  it('says it leaves the sub-item pages behind on remove (#1076): useTaskSync trashes them after the page', () => {
+    expect(build().leavesSubtasksOnRemove).toBe(true)
+  })
+
   it('archives the page by externalId on remove', async () => {
     await build().remove(task())
     expect(integration.archiveTask).toHaveBeenCalledWith('page-1')
@@ -457,6 +461,10 @@ describe('TodoistSource', () => {
     await source.update(todoistTask({ status: TaskStatus.Progress }), { previousStatus: TaskStatus.Open })
     expect(todoist.completeTask).toHaveBeenCalledTimes(1)
     expect(todoist.reopenTask).toHaveBeenCalledTimes(1)
+  })
+
+  it('removes the children with the task: no sub task removal of its own after a delete (#1076)', () => {
+    expect('leavesSubtasksOnRemove' in build()).toBe(false)
   })
 
   it('completing the parent sends one close and nothing for its children: Todoist closes them with it (#940)', async () => {

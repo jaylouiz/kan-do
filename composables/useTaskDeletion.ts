@@ -29,6 +29,7 @@ import { TaskStatus } from '~/types/taskStatus'
 import type { Task } from '~/types/task'
 import { inStatus, isNotPlanned } from '~/lib/taskPlanning'
 import { sourceCan } from '~/lib/taskSources'
+import { subtaskPagesOf } from '~/lib/subtasks'
 
 export const DELETE_UNDO_WINDOW_MS = 5000
 
@@ -163,7 +164,7 @@ export function useTaskDeletion() {
     if (!pending || !undoWindow.cancel(taskId)) return
     const room = returnRoomOf(pending)
     tasksStore.removePendingDelete(taskId)
-    tasksStore.undeleteTask(taskId, pending.task.externalId, pending.task.pendingMove?.fromExternalId)
+    tasksStore.undeleteTask(taskId, pending.task.externalId, pending.task.pendingMove?.fromExternalId, subtaskPagesOf(pending.task))
     // Back in Jetzt only while Jetzt is free: it holds one card (WIP limit)
     const jetztTaken = pending.task.status === TaskStatus.Progress
       && tasksStore.tasks.some(other => other.status === TaskStatus.Progress)

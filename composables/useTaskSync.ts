@@ -2,7 +2,7 @@ import { TaskStatus } from "~/types/taskStatus";
 import type { CreateUncertain, PendingClear, PendingSync, Subtask, Task } from "@/types/task";
 import { useTaskSources } from '~/composables/useTaskSources';
 import { SourceNotConfiguredError, SourceReadOnlyError, type TaskSourceAdapter } from '~/integrations/sources/types';
-import { copySubtask, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
+import { copySubtask, nextSubtaskWrite, sameSubtasks, subtaskPagesOf } from '~/lib/subtasks';
 import { useTasksStore } from "~/store/tasks";
 import { useIntegrationHealthStore } from "~/store/integrationHealth";
 import { useTaskStatisticsStore } from "~/store/taskStatistics";
@@ -12,7 +12,7 @@ import { isNetworkError } from '~/lib/errorMessages';
 import { mapHelpers } from '~/utils/mapHelpers';
 import type { PendingTaskDelete } from '~/store/tasks';
 import { isIntegrationSourceId, sourceCan, sourceSyncsTime, SETUP_ERROR_CONTEXTS } from '~/lib/taskSources';
-import { CreateWaitingError, classifySyncFailure, createFailureKind, createOutcomeUnknown, isCreateWaiting, pushFailureScope, rateLimitOf } from '~/lib/integrationHealth';
+import { CreateLookupError, CreateWaitingError, classifySyncFailure, createFailureKind, createOutcomeUnknown, isCreateWaiting, pushFailureScope, rateLimitOf } from '~/lib/integrationHealth';
 import { useBoardStore } from '~/store/board';
 import type { IntegrationSourceId, SourceId } from '~/types/taskSource';
 import { notifyTaskMoveRejected } from '~/lib/taskMoveEvents';
@@ -130,6 +130,13 @@ const isGoneAtSource = (error: unknown): boolean => {
     current = (current as { cause?: unknown }).cause;
   }
   return false;
+};
+
+/** A failure of the source itself (5xx, or no status at all): it may pass on a later try (#1076, a row removal of a delete). */
+const isSourceFault = (error: unknown): boolean => {
+  const status = (error as { statusCode?: unknown; httpStatusCode?: unknown } | null);
+  const code = typeof status?.statusCode === 'number' ? status.statusCode : typeof status?.httpStatusCode === 'number' ? status.httpStatusCode : null;
+  return code === null || code >= 500;
 };
 
 /** A create-doubt step (#538: the lookup or the removal) failed without a request that could change anything: the delete or move waits. */
@@ -1019,7 +1026,7 @@ export const useTaskSync = () => {
 
   /**
    * Sends a delete to the task's source through its adapter. Notion: archive the page (restorable in
-   * Notion's trash). Todoist: delete the task (not recoverable). Local, or a task its source never got to create: nothing upstream. Throws on failure.
+   * Notion's trash), then its sub-item pages (#1076, `leavesSubtasksOnRemove`). Todoist: delete the task (not recoverable). Local, or a task its source never got to create: nothing upstream. Throws on failure.
    */
   const deleteTaskUpstream = async (pending: PendingTaskDelete): Promise<void> => {
     if (pending.task.source !== 'local' && !sourceCan(pending.task.source, 'remove')) throw new SourceReadOnlyError(pending.task.source, 'deleting a task');
@@ -1032,14 +1039,36 @@ export const useTaskSync = () => {
     const origin = originToRemove(pending.task);
     const ownVerdict = own ? removalVerdict(own) : null;
     const originVerdict = origin ? removalVerdict(origin) : null;
+    // A source that leaves the task's sub task items behind (#1076, Notion: open sub-item pages of a trashed parent come
+    // back as cards) has them removed here, after the task's own page; a page the task's own removal skips keeps its rows
+    const ownAdapter = own ? adapterFor(own.source) : null;
+    const removesRows = own !== null && ownVerdict === 'send' && ownAdapter?.leavesSubtasksOnRemove === true && ownAdapter.removeSubtask !== undefined;
+    const rows = removesRows ? subtaskPagesOf(own).map((externalId) => ({ externalId, verdict: removalVerdict({ source: own.source, externalId }) })) : [];
     // A write of the source may be about to store the page on a task: the delete waits, quietly
-    if (ownVerdict === 'hold' || originVerdict === 'hold') throw new CreateWaitingError();
+    if (ownVerdict === 'hold' || originVerdict === 'hold' || rows.some((row) => row.verdict === 'hold')) throw new CreateWaitingError();
+    // Rows whose create is in doubt (#1058, #1065) are settled first: the lookup reads the parent relation, which Notion
+    // hides once the parent is in the trash. A lookup that fails or waits keeps the delete queued with nothing removed
+    if (removesRows && ownAdapter!.removeLandedSubtask) {
+      for (const [rowId, doubt] of Object.entries(own.pendingSync?.subtaskCreatesUncertain ?? {})) {
+        const claimed = tasksStore.claimedPages(own.source);
+        for (const row of rows) claimed.add(row.externalId);
+        tasksStore.markPendingDeleteSent(pending.taskId);
+        try {
+          await ownAdapter!.removeLandedSubtask(own, { createUncertain: doubt }, { claimedExternalIds: claimed });
+        } catch (error) {
+          noteRateLimit(own.source, error);
+          throw error;
+        }
+        tasksStore.settleDeletedSubtaskCreate(pending.taskId, rowId);
+      }
+    }
     for (const [page, verdict] of [[own, ownVerdict], [origin, originVerdict]] as const) {
       if (!page || verdict === null) continue;
       if (verdict === 'skip') {
         tasksStore.forgetDeletedPage(page.externalId!);
         continue;
       }
+      tasksStore.markPendingDeleteSent(pending.taskId);
       try {
         await adapterFor(page.source).remove(page);
       } catch (error) {
@@ -1047,6 +1076,23 @@ export const useTaskSync = () => {
           noteRateLimit(page.source, error);
           throw error;
         }
+      }
+    }
+    // The task's page is in the trash from here: no failure of a row brings the task back. One that may pass on a later
+    // try (offline, a 429, a fault of the source) keeps the delete queued, and the retry finds the trashed pages done
+    // (Notion answers a second archive with a 400 the adapter takes as done); one the source refuses for good is left
+    for (const row of rows) {
+      if (row.verdict === 'skip') {
+        tasksStore.forgetDeletedPage(row.externalId);
+        continue;
+      }
+      try {
+        await ownAdapter!.removeSubtask!(row.externalId);
+      } catch (error) {
+        if (isGoneAtSource(error)) continue;
+        noteRateLimit(own!.source, error);
+        if (isDeleteNetworkFailure(error) || rateLimitOf(error) !== null || isSourceFault(error)) throw new CreateLookupError(error);
+        if (import.meta.dev) console.error('[TaskSync] The source refused to remove a sub task of a deleted task:', row.externalId, error);
       }
     }
     // A create that may have landed (#538): the page it made goes with the task, or the next fetch brings it back
@@ -1143,7 +1189,7 @@ export const useTaskSync = () => {
         // the live delete, with that page and without the doubt, and the page leaves `deletedTaskIds` (#535 review)
         const live = mapHelpers.get(tasksStore.pendingDeletes, taskId) ?? pending;
         tasksStore.removePendingDelete(taskId);
-        tasksStore.undeleteTask(taskId, live.task.externalId, live.task.pendingMove?.fromExternalId);
+        tasksStore.undeleteTask(taskId, live.task.externalId, live.task.pendingMove?.fromExternalId, subtaskPagesOf(live.task));
         if (!tasksStore.task(taskId)) tasksStore.addTask(live.task);
         tasksStore.restoreCarryOver(taskId, live.carryOver);
         // The task is back on the board for good: whoever called (the delete window, a flush) leaves no trash entry (#543)
@@ -1191,7 +1237,8 @@ export const useTaskSync = () => {
   /**
    * Brings a trashed task back (#422, D5). Rejects on failure and then changes nothing: no half-restored task on
    * the board, the entry stays in the trash (the caller reports it).
-   * - the delete has not reached the source yet (queued offline): the delete is cancelled, nothing is called;
+   * - the delete has not reached the source yet (queued offline, nothing sent): the delete is cancelled, nothing is called;
+   *   a queued delete that sent a removal (`PendingTaskDelete.sent`, #1076) takes the source's restore below instead;
    * - otherwise the source restores first (`adapter.restore`: Local re-adds, Notion un-archives the page or
    *   creates a new one, Todoist creates a new task under the entry's request id, #1029), a source that is not
    *   connected or offline rejects;
@@ -1207,7 +1254,11 @@ export const useTaskSync = () => {
     const status = entry.fromStatus === TaskStatus.Progress ? TaskStatus.Open : entry.fromStatus;
     // A Jetzt snapshot returns to Offen: a stale not-planned marker must not hide it there (#354)
     const base: Task = { ...inStatus(entry.task, status), timerId: null };
-    const queued = mapHelpers.get(tasksStore.pendingDeletes, taskId);
+    const pendingDelete = mapHelpers.get(tasksStore.pendingDeletes, taskId);
+    // A queued delete that sent nothing yet is cancelled here; one that sent a removal (#1076: the page or a sub-item page
+    // may be in the source's trash) is restored at the source like a committed one, its pages as the delete knows them
+    const queued = pendingDelete?.sent === true ? undefined : pendingDelete;
+    const sentPages = pendingDelete?.sent === true ? pendingDelete.task : null;
 
     let restored: Task;
     // Removals of the source's pages wait while its restore is in flight, until the page sits on the board (#578)
@@ -1228,7 +1279,8 @@ export const useTaskSync = () => {
       if (!sourceCan(base.source, 'remove')) throw new SourceReadOnlyError(base.source, 'restoring a task');
       if (isDisconnected(base.source)) throw new Error(`${base.source} is not connected`);
       if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new Error('Network error: you are offline');
-      const { pendingSync: _sync, pendingMove: _move, ...clean } = base;
+      const { pendingSync: _sync, pendingMove: _move, ...bareBase } = base;
+      const clean: Task = sentPages ? { ...bareBase, externalId: sentPages.externalId, ...(sentPages.subtasks ? { subtasks: sentPages.subtasks } : {}) } : bareBase;
       // An earlier restore's create may have made the page (#535): the adapter looks for it before it creates
       const attemptedAt = Date.now();
       // While the create runs a fetch must not hand the page to this entry: the create finds or makes it itself (#545)
@@ -1254,13 +1306,13 @@ export const useTaskSync = () => {
       } finally {
         if (ownsGuard) restoresInFlight.delete(taskId);
       }
-      restored = withRestoredSubtaskRecord(restored, entry.task);
+      restored = withRestoredSubtaskRecord(restored, sentPages ?? entry.task);
     }
 
     // One synchronous step from here: nothing may interleave between the guard release and the board
     try {
       tasksStore.removePendingDelete(taskId);
-      tasksStore.undeleteTask(taskId, restored.externalId, entry.task.externalId);
+      tasksStore.undeleteTask(taskId, restored.externalId, entry.task.externalId, [...subtaskPagesOf(entry.task), ...(pendingDelete ? subtaskPagesOf(pendingDelete.task) : [])]);
       // A fetch that landed while the restore's create was in flight made a card of the page (#555): the entry's task stays
       dropLandedCards(restored.source, restored.externalId, taskId);
       if (!tasksStore.task(taskId)) tasksStore.addTask({ ...restored, id: taskId, status, timerId: null });

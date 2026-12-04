@@ -160,6 +160,14 @@ export interface TaskSourceAdapter {
   readonly closesSubtasksWithTask?: boolean
 
   /**
+   * `true` for a source that leaves a task's sub task items behind when it removes the task (Notion, #1076: the sub-item
+   * pages stay open, and while the parent is in the trash their parent relation reads empty, so each would come back as a
+   * card). `useTaskSync` then removes the task's rows itself after the task (`removeSubtask`), and `restore` takes them
+   * back with the task. Absent: removing the task removes its sub tasks (Todoist) or there are none.
+   */
+  readonly leavesSubtasksOnRemove?: boolean
+
+  /**
    * `true` for a source that holds neither a time box, a priority nor the ad-hoc marker of its tasks (Apple Reminders,
    * #551): `mergeTasks` keeps kan-do's own values of a task it already holds, because a fetch carries only defaults.
    */
@@ -233,7 +241,7 @@ export interface TaskSourceAdapter {
    */
   update(task: Task, change?: { previousStatus?: TaskStatus; timeEdited?: boolean; clears?: readonly PendingClear[] }): Promise<Task | null>
 
-  /** Removes the task upstream: Notion archives the page, Todoist deletes the task, Local has nothing upstream. */
+  /** Removes the task upstream: Notion archives the page (its sub-items go through `removeSubtask`, `leavesSubtasksOnRemove`), Todoist deletes the task, Local has nothing upstream. */
   remove(task: Task): Promise<void>
 
   /**
