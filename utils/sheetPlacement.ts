@@ -55,15 +55,22 @@ const clamp = (value: number, low: number, high: number): number => Math.max(low
 /** The sheet's width in a window of this width: 720 px, or the window minus the margins. */
 export const sheetWidth = (viewportWidth: number): number => Math.max(0, Math.min(SHEET_MAX_WIDTH, viewportWidth - 2 * SHEET_MARGIN));
 
-/** The sheet's frame height as a share of its width (#870): 403 px at 720, close to the card's shape, whatever the task holds. */
-export const SHEET_FRAME_RATIO = 0.56;
+/**
+ * The sheet's frame height as a share of its width (#870, #1016): the card's own shape, `--task-card-height` over
+ * `--task-card-width` (8.25 rem / 15.3 rem, 388 px at 720), whatever the task holds. This is the fallback; the shell reads
+ * the live ratio from the two properties (`cardRatio`), so a later card change carries over.
+ */
+export const SHEET_FRAME_RATIO = 8.25 / 15.3;
+
+/** The ratio of a card box (height over width); the fallback when the box has no size. */
+export const cardRatio = (width: number, height: number): number => (width > 0 && height > 0 ? height / width : SHEET_FRAME_RATIO);
 
 /**
  * The fixed frame of the desktop task sheet (#870, user, 2026-11-26; the frame of #705 came back after the content height of
  * #846): its height follows the width and the window, never the content, so every task opens the same shape. A window too
  * short for it gives the sheet `maxHeight`; the open tab scrolls inside.
  */
-export const sheetHeight = (width: number, maxHeight: number): number => Math.max(0, Math.min(Math.round(width * SHEET_FRAME_RATIO), maxHeight));
+export const sheetHeight = (width: number, maxHeight: number, ratio: number = SHEET_FRAME_RATIO): number => Math.max(0, Math.min(Math.round(width * ratio), maxHeight));
 
 /** The tallest the sheet may be in a window of this height with this top inset (default: the margin); above that its columns scroll. */
 export const sheetMaxHeight = (viewportHeight: number, top: number = SHEET_MARGIN): number => Math.max(0, viewportHeight - Math.max(SHEET_MARGIN, top) - SHEET_MARGIN);

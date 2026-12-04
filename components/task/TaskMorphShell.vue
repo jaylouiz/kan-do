@@ -7,7 +7,7 @@
 @avoid Not a generic dialog; other overlays use ResponsiveOverlay or AppDialog. It hosts the task detail only: the layout inside is TaskDetailContent's.
 @responsibility
 - Dialog behaviour from reka's DialogRoot/DialogContent: focus trap and return, Escape, an outside press; the dismiss hooks come in through `contentProps` (TaskSheet owns them) and every close is requested through `update:open`
-- Placement (`utils/sheetPlacement.ts`): 720 px wide (the window minus 32 px when narrower), centred on the origin card's centre, 16 px from the left, right and bottom window edge and below the app bar (#518: its top is at least the bottom of `[data-app-nav]`, 56 px, measured at each placement, so the centred group of wordmark, pill and ⋯ stays whole above the sheet at every card; no bar on the page, 16 px); one fixed frame (#870, user, 2026-11-26: only a fixed frame gives a controlled height; it brings back the frame of #705 in the card's shape and reverses the content height and the guided growth of #846): its height follows the width and the window, never the content (`sheetHeight`: 56 % of the width, 403 px at 720, at most the window height minus that top minus 16 px), so every task and every tab opens the same shape; the open tab scrolls inside (TaskDetailContent), and a long note, many extra properties or an open topic editor never change the sheet's size or place. Placement is on whole pixels. The shell keeps it inside the window when the window shrinks
+- Placement (`utils/sheetPlacement.ts`): 720 px wide (the window minus 32 px when narrower), centred on the origin card's centre, 16 px from the left, right and bottom window edge and below the app bar (#518: its top is at least the bottom of `[data-app-nav]`, 56 px, measured at each placement, so the centred group of wordmark, pill and ⋯ stays whole above the sheet at every card; no bar on the page, 16 px); one fixed frame (#870, user, 2026-11-26: only a fixed frame gives a controlled height; it brings back the frame of #705 in the card's shape and reverses the content height and the guided growth of #846): its height follows the width and the window, never the content (`sheetHeight`: the card's own ratio `--task-card-height` / `--task-card-width` of the width (#1016), 388 px at 720, at most the window height minus that top minus 16 px), so every task and every tab opens the same shape; the open tab scrolls inside (TaskDetailContent), and a long note, many extra properties or an open topic editor never change the sheet's size or place. Placement is on whole pixels. The shell keeps it inside the window when the window shrinks
 - Open (one phase of 340 ms, ease-out `cubic-bezier(0.2, 0, 0, 1)`, #705): the panel's box and corner radius run from the card's (16 px) to the sheet's (32 px, twice the card's, `--task-sheet-radius`); a copy of the card's face scales up with the card (uniformly, from the panel's top-left corner, by the sheet's width over the card's, on the panel's own easing, so it always spans the panel's width and its items travel with it) and dissolves into the content (#847: gone by 35 % on the standard curve, not linear) while the content fades in from 10 % to 50 % on the open curve; the scrim fades in over 160 ms. The grow is the Web Animations API on left/top/width/height, the content keeps its final size meanwhile so it does not reflow (`flex: none`: its `flex-1` basis of 0 would otherwise beat the set height and the last line would follow the panel's height, #659)
 - Close (260 ms, `cubic-bezier(0.4, 0, 0.2, 1)`): the same phase reversed: the sheet folds into the card where it sits now (a status change may have moved it), the content fades out first, the face scales back down to the card's size and fades in, the scrim fades out
 - No origin card (a statistics row, a deep link, a card scrolled out of the window or gone): centred, a 160 ms scale-in from 97 % with a fade; it leaves with a 140 ms fade
@@ -58,7 +58,7 @@ import { ICONS } from '~/lib/icons';
 import ToastLayer from '~/components/ui/ToastLayer.vue';
 import { OVERLAY_DESKTOP_KEY } from '~/composables/useIsDesktop';
 import { arrivedFromAnotherPage } from '~/lib/routeArrival';
-import { isUsableOrigin, keepInside, placeSheet, SHEET_MOTION, sheetHeight, sheetMaxHeight, sheetWidth, type SheetBox } from '~/utils/sheetPlacement';
+import { isUsableOrigin, keepInside, placeSheet, SHEET_MOTION, cardRatio, sheetHeight, sheetMaxHeight, sheetWidth, type SheetBox } from '~/utils/sheetPlacement';
 
 defineOptions({ name: 'TaskMorphShell' });
 
@@ -115,6 +115,15 @@ const barInset = (height: number): number => {
   return rect && rect.top < height / 2 ? rect.bottom : 0;
 };
 /** The window, plus the top inset; no bar at the top of the page, no inset. */
+/** The card's shape (#1016): a probe box sized by the two card properties resolves their rem values and any later card change. */
+const frameRatio = (): number => {
+  const probe = document.createElement('div');
+  probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;width:var(--task-card-width);height:var(--task-card-height);';
+  document.body.appendChild(probe);
+  const { width, height } = probe.getBoundingClientRect();
+  probe.remove();
+  return cardRatio(width, height);
+};
 const viewport = () => ({ width: window.innerWidth, height: window.innerHeight, top: barInset(window.innerHeight) });
 const px = (box: SheetBox) => ({ left: `${box.x}px`, top: `${box.y}px`, width: `${box.w}px`, height: `${box.h}px` });
 const boxOf = (el: Element): SheetBox => {
@@ -186,7 +195,7 @@ const settle = () => {
   const el = panel();
   if (el) {
     const vp = viewport();
-    Object.assign(el.style, { height: `${sheetHeight(sheetWidth(vp.width), sheetMaxHeight(vp.height, vp.top))}px`, visibility: 'visible' });
+    Object.assign(el.style, { height: `${sheetHeight(sheetWidth(vp.width), sheetMaxHeight(vp.height, vp.top), frameRatio())}px`, visibility: 'visible' });
     // At rest: the frame's height is the same before and after the morph, so the E2E settle helper reads this mark, not the height (#705)
     el.dataset.settled = 'true';
   }
@@ -217,7 +226,7 @@ async function playOpen(mine: number, atRest: boolean) {
   const w = sheetWidth(vp.width);
   const maxH = sheetMaxHeight(vp.height, vp.top);
   // The frame is fixed (#870): its height follows the width and the window, never the content, so nothing is measured
-  const h = sheetHeight(w, maxH);
+  const h = sheetHeight(w, maxH, frameRatio());
   Object.assign(el.style, { maxHeight: `${maxH}px`, opacity: '', transform: '' });
   const card = originCard();
   const from = card ? boxOf(card) : null;
@@ -300,7 +309,7 @@ function keepPanelInside() {
   const vp = viewport();
   el.style.maxHeight = `${sheetMaxHeight(vp.height, vp.top)}px`;
   el.style.width = `${sheetWidth(vp.width)}px`;
-  el.style.height = `${sheetHeight(sheetWidth(vp.width), sheetMaxHeight(vp.height, vp.top))}px`;
+  el.style.height = `${sheetHeight(sheetWidth(vp.width), sheetMaxHeight(vp.height, vp.top), frameRatio())}px`;
   const next = keepInside(boxOf(el), vp);
   Object.assign(el.style, { left: `${next.x}px`, top: `${next.y}px` });
 }
