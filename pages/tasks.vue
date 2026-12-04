@@ -21,6 +21,8 @@
     </div>
 
     <Board />
+    <ProtoFooterVariant />
+    <PrototypeSwitcher />
     <!-- The intro hints (#800): one at a time, floating at the bottom; never while a notice above is up -->
     <IntroHintOverlay />
 
