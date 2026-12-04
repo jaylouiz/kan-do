@@ -901,6 +901,26 @@
     "note": "#940: the tab \"Teilaufgaben\" of the task sheet and the next step on the card. Design's draft and code comments write \"sub task\"; the UI form is one word in both languages."
   },
   {
+    "id": "notion-sub-item",
+    "concept": "A Notion page that is a sub-item of another page (Notion's own sub-item relation), before or after it becomes a subtask of its parent in Kan-do (#949)",
+    "de": "Unterelement",
+    "en": "sub-item",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "Notion's own word in both languages (#949 UI copy table): the card line \"{n} Unterelemente in Notion\", the question \"Unterelemente als Teilaufgaben zeigen?\" and the settings field's help. Once a sub-item is a row of its parent's checklist it is a subtask (term subtask); \"Unterelement\" names the Notion page."
+  },
+  {
+    "id": "break-down",
+    "concept": "The action that asks Apple Intelligence for a few small steps of a task and adds them as its subtasks (#948): the third answer of the carried-over question",
+    "de": "Unterteilen",
+    "en": "Break down",
+    "avoidDe": [],
+    "avoidEn": [],
+    "status": "proposed",
+    "note": "#948 D5, accepted by the user in the sprint test rounds of #990. The empty subtask tab offers the same request as \"Schritte vorschlagen\" / \"Suggest steps\" (D8), which does not answer the carried-over question; whether both places should share one name is open (design review P2 of PR #1017), not changed in hardening."
+  },
+  {
     "id": "test-data",
     "concept": "The seeded board of Kan-do Next, the internal sprint test app, that its menu puts back (#953)",
     "de": "Testdaten",
