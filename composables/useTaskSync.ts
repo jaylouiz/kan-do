@@ -1,5 +1,5 @@
 import { TaskStatus } from "~/types/taskStatus";
-import type { CreateUncertain, PendingClear, Subtask, Task } from "@/types/task";
+import type { CreateUncertain, PendingClear, PendingSync, Subtask, Task } from "@/types/task";
 import { useTaskSources } from '~/composables/useTaskSources';
 import { SourceNotConfiguredError, SourceReadOnlyError, type TaskSourceAdapter } from '~/integrations/sources/types';
 import { copySubtask, nextSubtaskWrite, sameSubtasks } from '~/lib/subtasks';
@@ -756,10 +756,16 @@ export const useTaskSync = () => {
         createAttemptedAt = Date.now();
         endWrite = beginSourceWrite(task.source);
         const created = await adapter.create(task, { claimedExternalIds: tasksStore.claimedPages(task.source) });
-        // Read before `completeCreate`, which drops the revision
         const timeSuperseded = tasksStore.pendingSyncRevision(task.id) !== revision;
-        forgetDroppedCards(tasksStore.completeCreate(task.id, created, revision));
+        // The marker stays until the checklist went out too (#1072): rows added before the create landed are created
+        // under the new page by the sub task step, which needs the page's id
+        forgetDroppedCards(tasksStore.completeCreate(task.id, created, revision, { keepMarker: true }));
+        endWrite();
+        // The create wrote the task's status: a failure of the checklist must not make the next push send it again
+        tasksStore.noteStatusWritten(task.id, task.status === TaskStatus.Done);
         applySyncedTask(task.id, created, operationVersion, timeSuperseded);
+        await pushSubtasks(task.id, adapter);
+        tasksStore.clearPendingSync(task.id, revision, task.status === TaskStatus.Done);
       } else {
         // What the source holds comes from the marker (it survives a restart, #344; `markPendingSync` above always
         // leaves the answer). `Open` only stands for "not completed" here.
@@ -886,6 +892,13 @@ export const useTaskSync = () => {
     }
   };
 
+  /**
+   * Writes the archive of tasks whose source archives as a status (Notion with an archive status mapped): each task is
+   * pushed like any edit (`runSync`, #1072), so the write waits for a push of the task in flight, carries the queued time
+   * and clears, and sends the checklist changes the marker holds (`pushSubtasks`) before the marker clears. The Notion
+   * adapter writes the archive status from `archivedAt`. One source at a time, one task after another; a 429 or a
+   * failure of the source itself stops that source's loop and leaves the tasks it did not send with their marker (#529).
+   */
   const syncArchiveStatusForTasks = async (taskIds: string[]): Promise<void> => {
     if (!Array.isArray(taskIds) || taskIds.length === 0) {
       return;
@@ -904,7 +917,7 @@ export const useTaskSync = () => {
         continue;
       }
 
-      // The archive is local at once and its marker is only set per task inside the loop: a loop that stops early
+      // The archive is local at once and its marker is only set per task by its push: a loop that stops early
       // (a 429, a source that is down) marks the tasks it leaves, or no push would ever send their archive
       const markRest = (from: number): void => {
         for (const restId of sourceTaskIds.slice(from)) tasksStore.markPendingSync(restId);
@@ -921,52 +934,13 @@ export const useTaskSync = () => {
           continue;
         }
 
-        // Never created upstream (made while the source was unreachable): the push creates it first
-        if (task.externalId === null) {
-          const pushed = await runSync(task);
-          if (!pushed && (health.needsAttention(source) || isRateLimited(source))) {
-            markRest(index + 1);
-            break;
-          }
-          continue;
-        }
-
-        // Get current operation version to track this sync
-        const operationVersion = tasksStore.getTaskOperationVersion(taskId);
-        const revision = tasksStore.markPendingSync(taskId);
-
-        try {
-          // update returns the synced task with the source's current state
-          // The write drops the queued time entry, so it has to carry a user-set total (kd#4)
-          const carried = clearFlag(taskId);
-          const syncedTask = await adapter.update(task, { ...timeEditFlag(taskId), ...carried });
-          if (carried.clears) tasksStore.noteClears(taskId, { drop: carried.clears });
-          tasksStore.clearPendingSync(taskId, revision);
-          restoreSourceAfterPush(source);
-          if (!syncedTask) continue;
-
-          // Check if this response is stale before applying updates
-          const currentVersion = tasksStore.getTaskOperationVersion(taskId);
-          if (currentVersion !== operationVersion) {
-            if (import.meta.dev) {
-              console.log(`[TaskSync] Skipping stale archive sync update for task ${taskId}. Expected version ${operationVersion}, current is ${currentVersion}`);
-            }
-            continue;
-          }
-
-          // Update local store with synced values
-          tasksStore.updateTask(taskId, {
-            isUnplanned: syncedTask.isUnplanned,
-            status: syncedTask.status,
-            custom: syncedTask.custom,
-          });
-        } catch (error) {
-          reportPushFailure(task, error, `Failed to sync archived task ${taskId}`);
-          // A source that is down or not set up fails the same way for every other task
-          if (pushFailureScope(error) === 'source') {
-            markRest(index + 1);
-            break;
-          }
+        // A task never created upstream (made while the source was unreachable) is created first by the same push.
+        // The operation version drops the echo of a write a newer change of the task overtook
+        const pushed = await runSync(task, tasksStore.getTaskOperationVersion(taskId));
+        // A source that is down, rejects us or is rate limited fails the same way for every other task
+        if (!pushed && (health.needsAttention(source) || isRateLimited(source))) {
+          markRest(index + 1);
+          break;
         }
       }
     }
@@ -1179,6 +1153,34 @@ export const useTaskSync = () => {
   };
 
   /**
+   * The checklist record a task restored at its source takes (#1072): the restore writes the task, never its sub tasks.
+   * On the same page the source holds what it held at the delete, so the snapshot's record comes back (`subtasksHeld`,
+   * the request ids and doubts of creates not resolved, #952 #1058 #1065) and the follow-up push sends what was still
+   * unsent; a snapshot without one gets none (nothing is pending). A page made anew holds none of the rows
+   * (`subtasksHeld: []`): the push creates each one under it. A record the adapter set itself (Todoist makes the task
+   * anew) and a source without sub tasks stay as they are.
+   */
+  const withRestoredSubtaskRecord = (restored: Task, snapshot: Task): Task => {
+    if (restored.pendingSync?.subtasksHeld !== undefined || !sourceCan(restored.source, 'subtasks')) return restored;
+    const rows = restored.subtasks ?? [];
+    let record: Pick<PendingSync, 'subtasksHeld' | 'subtaskRequests' | 'subtaskCreatesUncertain'>;
+    if (restored.externalId === snapshot.externalId) {
+      const held = snapshot.pendingSync;
+      if (!held || (held.subtasksHeld === undefined && !held.subtaskRequests && !held.subtaskCreatesUncertain)) return restored;
+      record = {
+        subtasksHeld: (held.subtasksHeld ?? rows.filter((row) => row.externalId !== undefined)).map(copySubtask),
+        ...(held.subtaskRequests ? { subtaskRequests: { ...held.subtaskRequests } } : {}),
+        ...(held.subtaskCreatesUncertain ? { subtaskCreatesUncertain: { ...held.subtaskCreatesUncertain } } : {}),
+      };
+    } else {
+      if (rows.length === 0) return restored;
+      record = { subtasksHeld: [] };
+    }
+    const marker: PendingSync = restored.pendingSync ?? { since: Date.now(), attempts: 0, lastError: null, upstreamDone: restored.status === TaskStatus.Done };
+    return { ...restored, pendingSync: { ...marker, ...record } };
+  };
+
+  /**
    * Brings a trashed task back (#422, D5). Rejects on failure and then changes nothing: no half-restored task on
    * the board, the entry stays in the trash (the caller reports it).
    * - the delete has not reached the source yet (queued offline): the delete is cancelled, nothing is called;
@@ -1244,6 +1246,7 @@ export const useTaskSync = () => {
       } finally {
         if (ownsGuard) restoresInFlight.delete(taskId);
       }
+      restored = withRestoredSubtaskRecord(restored, entry.task);
     }
 
     // One synchronous step from here: nothing may interleave between the guard release and the board
@@ -1356,18 +1359,16 @@ export const useTaskSync = () => {
     restoreSourceAfterPush(target);
 
     // The create writes the title, status, priority, timebox, topic, activity, notes and custom values; time spent
-    // and the completion date need a write of their own. A failure keeps the marker: the next flush sends it.
+    // and the completion date need a write of their own, and the checklist goes last (#1072: the target holds none of
+    // its rows, `reassignSource`). A failure keeps the marker: the next flush sends what is left.
     const settled = tasksStore.task(task.id)!;
-    if (settled.timeSpentSeconds > 0 || settled.completedAt) {
-      try {
-        await adapter.update(settled);
-        tasksStore.clearPendingSync(task.id, revision);
-      } catch (error) {
-        tasksStore.recordPendingSyncFailure(task.id, error instanceof Error ? error.message : String(error));
-        console.error('[TaskSync] Follow-up write of a moved task failed:', error);
-      }
-    } else {
+    try {
+      if (settled.timeSpentSeconds > 0 || settled.completedAt) await adapter.update(settled);
+      await pushSubtasks(task.id, adapter);
       tasksStore.clearPendingSync(task.id, revision);
+    } catch (error) {
+      tasksStore.recordPendingSyncFailure(task.id, error instanceof Error ? error.message : String(error));
+      console.error('[TaskSync] Follow-up write of a moved task failed:', error);
     }
     return 'created';
   };

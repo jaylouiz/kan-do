@@ -940,10 +940,11 @@ export const useTasksStore = defineStore("tasks", () => {
 
   /**
    * The source created a task that was made while it was unreachable: the task keeps its `id` and takes the
-   * `externalId` the source gave it, then counts as pushed (unless it changed again meanwhile).
+   * `externalId` the source gave it, then counts as pushed (unless it changed again meanwhile). `keepMarker`: the push
+   * has more to send after the create (the checklist, #1072) and clears the marker itself once that went through.
    * @returns the ids of the cards a fetch made of that page meanwhile and that were dropped (#555)
    */
-  function completeCreate(taskId: string, created: Pick<Task, 'externalId'>, revision?: number): string[] {
+  function completeCreate(taskId: string, created: Pick<Task, 'externalId'>, revision?: number, options: { keepMarker?: boolean } = {}): string[] {
     const target = tasks.value.find((el) => el.id === taskId);
     let dropped: string[] = [];
     if (target && target.source !== 'local') {
@@ -951,7 +952,7 @@ export const useTasksStore = defineStore("tasks", () => {
       // A fetch that landed while the create was in flight made a card of the page (#555): the task that waited stays
       dropped = dropLandedDuplicates(target.source, target.externalId, taskId);
     }
-    clearPendingSync(taskId, revision);
+    if (!options.keepMarker) clearPendingSync(taskId, revision);
     return dropped;
   }
 
@@ -1013,6 +1014,10 @@ export const useTasksStore = defineStore("tasks", () => {
     mapHelpers.delete(pendingTimeUpdates.value, taskId);
     incrementTaskOperationVersion(taskId);
     markPendingSync(taskId); // no-op for Local: it has no upstream to wait for
+    // The target holds none of the rows (#1072): the commit creates each one under the new page; an id a row still has
+    // names the origin's item, which the sub task step treats as stale (`nextSubtaskWrite`)
+    const marked = tasks.value.find((el) => el.id === taskId);
+    if (marked?.pendingSync && (marked.subtasks?.length ?? 0) > 0 && sourceCan(target, 'subtasks')) marked.pendingSync.subtasksHeld = [];
     return previous;
   }
 
