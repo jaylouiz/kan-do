@@ -238,6 +238,34 @@ export class NotionSource implements TaskSourceAdapter {
     await this.instance().archiveTask(externalId)
   }
 
+  /**
+   * A row deleted while its create was in doubt (#1065): the sub-item the lost create may have made is looked up by the
+   * doubt (`findLandedSubItem`, the lookup of `addSubtask`) and moved to Notion's trash. Notion takes no request id, so a
+   * create without a doubt (no answer was lost) leaves nothing to identify. Nothing found waits while the create may still
+   * land (`CreateWaitingError`); a failed lookup or archive rejects (`CreateLookupError`), an archive answered 404 is done.
+   */
+  async removeLandedSubtask(parent: Task, pending: { createUncertain?: CreateUncertain }, ctx: SubtaskCreateContext): Promise<void> {
+    const doubt = pending.createUncertain
+    if (!doubt) return
+    const notion = this.instance()
+    let pageId: string | null
+    try {
+      pageId = await notion.findLandedSubItem(externalIdOf(parent), doubt.title, doubt.since, ctx.claimedExternalIds)
+    } catch (error) {
+      throw new CreateLookupError(error)
+    }
+    if (pageId === null) {
+      if (Date.now() < createMayLandUntil(doubt)) throw new CreateWaitingError()
+      return
+    }
+    try {
+      await notion.archiveTask(pageId)
+    } catch (error) {
+      if ((error as { statusCode?: number } | null)?.statusCode === 404) return
+      throw new CreateLookupError(error)
+    }
+  }
+
   /** The order is the parent's sub-item relation (D6): one write. */
   async orderSubtasks(parent: Task, externalIds: readonly string[]): Promise<void> {
     await this.instance().orderSubItems(externalIdOf(parent), externalIds)

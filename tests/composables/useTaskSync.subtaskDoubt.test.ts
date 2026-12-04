@@ -258,4 +258,123 @@ describe('a Notion sub task create with an unknown outcome (#1058)', () => {
     await retry()
     expect(notion.findLandedSubItem.mock.calls[0]![3]?.has('page-card')).toBe(true)
   })
+
+  describe('a row deleted while its create is in doubt (#1065)', () => {
+    /** A fetch of the parent as Notion lists it now. */
+    const fetchParent = (subtasks?: Subtask[], fetchStartedAt = Date.now()) =>
+      useTasksStore().mergeTasks('notion', [parent(subtasks ? { subtasks } : {})], { fetchStartedAt, pushing: useTaskSync().isPushing })
+
+    /** `s1` "Kartons": its create's answer got lost, then the user deleted the row. */
+    async function deleteInDoubt(): Promise<void> {
+      notion.createSubItem.mockRejectedValueOnce(statusError(0))
+      await useTaskSync().editSubtasks('p1', [row('s1', 'Kartons')])
+      expect(stored().pendingSync?.subtaskCreatesUncertain?.s1).toBeDefined()
+      handleErrorMock.mockReset()
+      await useTaskSync().editSubtasks('p1', [])
+    }
+
+    it('the sub-item the lost create made is archived: the row stays gone after the next fetch', async () => {
+      notion.findLandedSubItem.mockResolvedValue('sub-landed')
+      await deleteInDoubt()
+
+      expect(notion.findLandedSubItem).toHaveBeenCalledWith('page-p1', 'Kartons', expect.any(Number), expect.any(Set))
+      expect(notion.archiveTask).toHaveBeenCalledWith('sub-landed')
+      expect(notion.createSubItem).toHaveBeenCalledTimes(1)
+      expect(stored().pendingSync).toBeUndefined()
+
+      fetchParent()
+      expect(stored().subtasks).toBeUndefined()
+    })
+
+    it('a fetch landing before the push lists the landed sub-item: the row does not come back, the push archives it', async () => {
+      // The push of the delete cannot settle it yet (the lookup fails): the marker stays
+      notion.findLandedSubItem.mockRejectedValueOnce(statusError(0))
+      await deleteInDoubt()
+      expect(notion.archiveTask).not.toHaveBeenCalled()
+      expect(stored().pendingSync?.subtaskCreatesUncertain?.s1).toBeDefined()
+
+      fetchParent([row('sub-landed', 'Kartons', 'sub-landed')])
+      expect(stored().subtasks).toBeUndefined()
+
+      // A fetch that started before the settle and lands after the marker cleared does not bring it back either
+      const startedBefore = Date.now() - 1
+      notion.findLandedSubItem.mockResolvedValueOnce('sub-landed')
+      await retry()
+      expect(notion.archiveTask).toHaveBeenCalledWith('sub-landed')
+      expect(stored().pendingSync).toBeUndefined()
+      fetchParent([row('sub-landed', 'Kartons', 'sub-landed')], startedBefore)
+      expect(stored().subtasks).toBeUndefined()
+
+      fetchParent()
+      expect(stored().subtasks).toBeUndefined()
+    })
+
+    it('nothing found while the create may still land: the push waits quietly; after the wait the doubt goes, nothing archived', async () => {
+      await deleteInDoubt()
+      expect(notion.findLandedSubItem).toHaveBeenCalledTimes(1)
+      expect(handleErrorMock).not.toHaveBeenCalled()
+      expect(stored().pendingSync?.subtaskCreatesUncertain?.s1).toBeDefined()
+
+      afterTheLandingWait()
+      await retry()
+      expect(notion.archiveTask).not.toHaveBeenCalled()
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('a failed archive keeps the doubt and the marker; the next push archives', async () => {
+      notion.findLandedSubItem.mockResolvedValue('sub-landed')
+      notion.archiveTask.mockRejectedValueOnce(statusError(502))
+      await deleteInDoubt()
+      expect(stored().pendingSync?.subtaskCreatesUncertain?.s1).toBeDefined()
+      expect(stored().pendingSync?.subtaskRequests?.s1).toBeDefined()
+
+      await retry()
+      expect(notion.archiveTask).toHaveBeenCalledTimes(2)
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('an archive answered 404 (the sub-item is gone already) settles the doubt', async () => {
+      notion.findLandedSubItem.mockResolvedValue('sub-landed')
+      notion.archiveTask.mockRejectedValueOnce(statusError(404))
+      await deleteInDoubt()
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('the lookup never hands over a sub-item another row or a card holds', async () => {
+      useTasksStore().setTasks([parent({ subtasks: [row('s0', 'Kartons', 'sub-kept')] }), parent({ id: 'c1', externalId: 'page-card', title: 'Kartons', subtasks: undefined })])
+      notion.createSubItem.mockRejectedValueOnce(statusError(0))
+      await useTaskSync().editSubtasks('p1', [row('s0', 'Kartons', 'sub-kept'), row('s1', 'Kartons')])
+      await useTaskSync().editSubtasks('p1', [row('s0', 'Kartons', 'sub-kept')])
+      const claimed = notion.findLandedSubItem.mock.calls.at(-1)![3]
+      expect(claimed?.has('sub-kept')).toBe(true)
+      expect(claimed?.has('page-card')).toBe(true)
+    })
+
+    it('a row deleted and brought back before the push is created once: the landed sub-item is adopted, never archived', async () => {
+      notion.findLandedSubItem.mockRejectedValueOnce(statusError(0))
+      await deleteInDoubt()
+      notion.findLandedSubItem.mockResolvedValueOnce('sub-landed')
+      await useTaskSync().editSubtasks('p1', [row('s1', 'Kartons')])
+      expect(notion.archiveTask).not.toHaveBeenCalled()
+      expect(notion.createSubItem).toHaveBeenCalledTimes(1)
+      expect(rowsOf()).toEqual([['Kartons', 'sub-landed']])
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('a request id without a doubt (no answer was lost) has nothing to look up: the entry goes', async () => {
+      useTasksStore().updateTask('p1', { pendingSync: { since: 1, attempts: 1, lastError: 'x', subtasksHeld: [], subtaskRequests: { s9: 'sub_9_a' } } })
+      await retry()
+      expect(notion.findLandedSubItem).not.toHaveBeenCalled()
+      expect(notion.archiveTask).not.toHaveBeenCalled()
+      expect(stored().pendingSync).toBeUndefined()
+    })
+
+    it('a row whose create answered is deleted by the normal remove write: no lookup (regression)', async () => {
+      await useTaskSync().editSubtasks('p1', [row('s1', 'Kartons')])
+      await useTaskSync().editSubtasks('p1', [])
+      expect(notion.findLandedSubItem).not.toHaveBeenCalled()
+      expect(notion.archiveTask).toHaveBeenCalledWith('sub-1')
+      expect(stored().pendingSync).toBeUndefined()
+    })
+  })
 })

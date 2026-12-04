@@ -193,6 +193,8 @@ describe('hydration writes nothing (#273)', () => {
         [{ id: 'p', source: 'todoist', externalId: 'p', title: 'P', status: 0, priority: 2, subtasks: rows, pendingSync: { since: 1, attempts: 1, lastError: 'x', subtasksHeld: [], subtaskRequests: { s1: 'sub_1_a' } } }],
         // #1058: a marker with the doubt of a row create whose answer was lost
         [{ id: 'p', source: 'notion', externalId: 'p', title: 'P', status: 0, priority: 2, subtasks: rows, pendingSync: { since: 1, attempts: 1, lastError: 'x', subtasksHeld: [], subtaskRequests: { s1: 'sub_1_a' }, subtaskCreatesUncertain: { s1: { since: 1, at: 2, title: 'Eins' } } } }],
+        // #1065: the entries of a row the user deleted while its create was in doubt (the list lacks `s9`)
+        [{ id: 'p', source: 'todoist', externalId: 'p', title: 'P', status: 0, priority: 2, subtasks: rows, pendingSync: { since: 1, attempts: 1, lastError: 'x', subtasksHeld: [], subtaskRequests: { s9: 'sub_9_a' }, subtaskCreatesUncertain: { s9: { since: 1, at: 2, title: 'Neun' } } } }],
       ]) {
         const backend = await desktopPinia({ 'board-store': board, 'tasks-store': { tasks, pendingDeletes: {} } })
         const created = await instantiateAll()

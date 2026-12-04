@@ -224,7 +224,8 @@ export class TodoistIntegration {
   }
 
   /**
-   * Creates a sub task (#940): an open child task of `parentId` with `title` at the 1-based position `order`.
+   * Creates a sub task (#940): an open child task of `parentId` with `title` at the 1-based position `order` (none: where
+   * Todoist puts it; the repeat of a create that only settles a deleted row, #1065).
    * One Sync API `item_add` whose `uuid` and `temp_id` are `requestId` (#1028): Todoist runs a command `uuid` once and
    * answers a repeat of the same command with the id it created first (`temp_id_mapping`, keyed by the `temp_id`), so a
    * repeat after an unknown outcome makes no second child (verified live 2026-12-03, `npm run todoist:sandbox -- probe`,
@@ -232,11 +233,11 @@ export class TodoistIntegration {
    * command Todoist answered without creating anything (an error in `sync_status`, or `ok` without a mapping) throws
    * with `createRefused: true`, so the caller can make the next attempt a new one.
    */
-  async addSubtask(parentId: string, row: { title: string; order: number; requestId: string }): Promise<string> {
+  async addSubtask(parentId: string, row: { title: string; order?: number; requestId: string }): Promise<string> {
     const { requestId } = row;
     const answer = await this.written(
       () => this.todoistApi.sync({
-        commands: [{ type: 'item_add', uuid: requestId, tempId: requestId, args: { content: row.title || 'Untitled', parentId, childOrder: row.order } }],
+        commands: [{ type: 'item_add', uuid: requestId, tempId: requestId, args: { content: row.title || 'Untitled', parentId, ...(row.order === undefined ? {} : { childOrder: row.order }) } }],
       }),
       { refused: (error) => typeof error === 'object' && error !== null && 'syncStatus' in error },
     );

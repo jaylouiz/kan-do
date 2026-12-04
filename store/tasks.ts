@@ -607,6 +607,33 @@ export const useTasksStore = defineStore("tasks", () => {
   }
 
   /**
+   * The rows whose create has not resolved (a request id or a doubt on the marker) but which the task's list no longer
+   * has (#1065): the user deleted them while the create was on its way or in doubt, so the source may hold an item for
+   * each. In the order of their entries, each with what the marker holds of its create.
+   */
+  function unsettledSubtaskCreates(taskId: string): Array<{ rowId: string; requestId?: string; createUncertain?: CreateUncertain }> {
+    const target = tasks.value.find((el) => el.id === taskId);
+    const marker = target?.pendingSync;
+    if (!target || !marker) return [];
+    const listed = new Set((target.subtasks ?? []).map((row) => row.id));
+    const rowIds = [...new Set([...Object.keys(marker.subtaskRequests ?? {}), ...Object.keys(marker.subtaskCreatesUncertain ?? {})])];
+    return rowIds.filter((rowId) => !listed.has(rowId)).map((rowId) => {
+      const requestId = marker.subtaskRequests?.[rowId];
+      const doubt = marker.subtaskCreatesUncertain?.[rowId];
+      return { rowId, ...(requestId === undefined ? {} : { requestId }), ...(doubt === undefined ? {} : { createUncertain: { ...doubt } }) };
+    });
+  }
+
+  /**
+   * The create of a deleted row is settled at the source (#1065, `unsettledSubtaskCreates`): its request id and its doubt
+   * go. Not a change of the task: the revision stays.
+   */
+  function settleSubtaskCreate(taskId: string, rowId: string): void {
+    dropSubtaskRequest(taskId, rowId);
+    dropSubtaskCreateUncertain(taskId, rowId);
+  }
+
+  /**
    * A sub task write went through (#940): the marker's record of what the source holds takes it
    * (`applySubtaskWrite`), and a created row takes the id the source gave it (`externalId`). A row the user deleted
    * while its create was on its way is held by the source all the same, so the record keeps it and the next push
@@ -2369,6 +2396,8 @@ export const useTasksStore = defineStore("tasks", () => {
     subtaskRequestId,
     dropSubtaskRequest,
     markSubtaskCreateUncertain,
+    unsettledSubtaskCreates,
+    settleSubtaskCreate,
     noteSubtaskWrite,
     adoptSubItems,
     dropSubItemTasks,

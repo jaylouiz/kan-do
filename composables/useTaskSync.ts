@@ -549,7 +549,9 @@ export const useTaskSync = () => {
    * write that went through before the next one, so a failure keeps what was sent and the next push sends the rest.
    * Rejects on the first failure (the caller reports it and the marker stays). An item the source no longer holds
    * (404): a delete or a tick of it is done (#952); a rename, untick or position of it drops it from the record, so the
-   * next write creates the row again (the user still has it). Nothing to do for a marker without a record, a source without sub task
+   * next write creates the row again (the user still has it). Last, a row the user deleted before its create resolved
+   * has that create settled at the source (`removeLandedSubtask`, #1065: the item it may have made is removed), so the
+   * marker clears only once no such item can come back with a fetch. Nothing to do for a marker without a record, a source without sub task
    * writes, or a task the source has not created yet.
    */
   const pushSubtasks = async (taskId: string, adapter: TaskSourceAdapter): Promise<void> => {
@@ -559,7 +561,8 @@ export const useTaskSync = () => {
     // with the list and a write that never settles on an unchanged list still ends at it
     const capOf = (): number => {
       const current = tasksStore.task(taskId);
-      return ((current?.subtasks?.length ?? 0) + (current?.pendingSync?.subtasksHeld?.length ?? 0)) * 5 + 5;
+      const unsettled = tasksStore.unsettledSubtaskCreates(taskId).length;
+      return ((current?.subtasks?.length ?? 0) + (current?.pendingSync?.subtasksHeld?.length ?? 0)) * 5 + unsettled + 5;
     };
     let cap = capOf();
     for (let step = 0; step < cap; step++) {
@@ -569,7 +572,19 @@ export const useTaskSync = () => {
       // Moved, deleted or disconnected while a write was on its way: nothing of this source is left to write for
       if (!live || held === undefined || live.externalId === null || live.source !== adapter.id) return;
       const write = nextSubtaskWrite(held, live.subtasks ?? []);
-      if (!write) return;
+      if (!write) {
+        // #1065: a row the user deleted while its create had not resolved may exist at the source all the same; the next
+        // fetch would bring it back. Settled after the list writes (a lookup that waits for a late create holds nothing
+        // else back) and before the marker may clear (its entries are the only record of the create), one per step
+        const [unsettled] = tasksStore.unsettledSubtaskCreates(taskId);
+        if (!unsettled || !adapter.removeLandedSubtask) return;
+        const claimed = tasksStore.claimedPages(live.source);
+        for (const entry of [...(live.subtasks ?? []), ...held]) if (entry.externalId !== undefined) claimed.add(entry.externalId);
+        const { rowId, ...pending } = unsettled;
+        await adapter.removeLandedSubtask(live, pending, { claimedExternalIds: claimed });
+        tasksStore.settleSubtaskCreate(taskId, rowId);
+        continue;
+      }
       let target = write.kind === 'add' || write.kind === 'order' ? undefined : write.externalId;
       try {
         if (write.kind === 'remove') {

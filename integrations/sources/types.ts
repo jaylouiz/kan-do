@@ -268,6 +268,18 @@ export interface TaskSourceAdapter {
   removeSubtask?(externalId: string): Promise<void>
 
   /**
+   * Settles the create of a row the user deleted before it resolved (#1065): the item that create may have made under
+   * `parent` is found and removed, so the next fetch does not bring the row back. `pending` is what the marker still
+   * holds of the create: its request id (`PendingSync.subtaskRequests`) and its doubt (`subtaskCreatesUncertain`). A
+   * source that runs a request id once (Todoist) repeats the create under `requestId`, which answers with the item it
+   * made (or makes it now), and deletes that item; one that takes none (Notion) looks the item up by the doubt (never one
+   * of `ctx.claimedExternalIds`) and removes it. Resolves once nothing is left to settle (removed, gone already, nothing
+   * the source can identify, or nothing found and nothing can land any more); rejects while a late create may still land
+   * (`CreateWaitingError`) and on any failure: the caller keeps both entries and the marker.
+   */
+  removeLandedSubtask?(parent: Task, pending: { requestId?: string; createUncertain?: CreateUncertain }, ctx: SubtaskCreateContext): Promise<void>
+
+  /**
    * Writes the order of `parent`'s rows in one write (#949: Notion holds it as the parent's sub-item relation). Present
    * only on a source that holds the order on the parent; without it the push writes each row's position (`updateSubtask`).
    */
