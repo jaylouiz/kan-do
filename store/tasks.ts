@@ -352,9 +352,9 @@ export const useTasksStore = defineStore("tasks", () => {
   const markerModel = ref<number>(MARKER_MODEL);
   const validAfterMidnight = computed(() => sanitizeAfterMidnight(afterMidnight.value));
   /**
-   * Transient (never persisted): the local day whose check already took the note (`settleAfterMidnight`). A tick that
-   * sees that day's midnight only after its check (the machine slept across midnight and the wake-up's focus event
-   * came before the timer's first tick, or the crossing write was held) starts no note: what the timer counts after
+   * Transient (never persisted): the local day whose check already took the note (`settleAfterMidnight`). A count that
+   * sees that day's midnight only after its check (the crossing write was held; a sleep across midnight is counted by
+   * the check's own checkpoint, #1053) starts no note: what the timer counts after
    * the check is the user's own running timer, never asked about (#387 D1 g). Runtime is enough: a page load arms
    * every timer on the current day, so it never sees a crossing into that day.
    */
