@@ -1093,7 +1093,11 @@ export const useTasksStore = defineStore("tasks", () => {
         return { ...task, externalId: page, pendingSync: marker };
       },
       blocks: page,
-    })) return [];
+    })) {
+      // A fetch that landed while the create was in flight made a card of the page (#555): it goes now, or it would hold
+      // the page and the removal would skip it (`removalVerdict`)
+      return dropLandedDuplicates(options.source, page, taskId);
+    }
     const target = tasks.value.find((el) => el.id === taskId);
     let dropped: string[] = [];
     if (target && target.source !== 'local') {

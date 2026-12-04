@@ -26,7 +26,8 @@ vi.mock('~/composables/useNotionDataSource', () => ({
 
 type Method = 'createTask' | 'updateTask' | 'archiveTask' | 'unarchiveTask' | 'createSubItem' | 'updateSubItem' | 'orderSubItems' | 'findLandedSubItem' | 'findLandedPage'
 interface FakePage { id: string; title: string; done: boolean; parent: string | null; trashed: boolean; archived: boolean }
-interface Gate { method: Method; arrived: Promise<void>; signal: () => void; decide: (outcome: 'release' | 'lose' | 'fail' | 'refuse') => void; decision: Promise<'release' | 'lose' | 'fail' | 'refuse'> }
+type Outcome = 'release' | 'lose' | 'fail' | 'refuse' | 'land'
+interface Gate { method: Method; arrived: Promise<void>; signal: () => void; decide: (outcome: Outcome) => void; decision: Promise<Outcome>; answer: Promise<void> }
 
 const statusError = (statusCode: number, message = `HTTP ${statusCode}`) => Object.assign(new Error(message), { statusCode })
 
@@ -44,15 +45,28 @@ class FakeNotion {
     return id
   }
 
-  /** The next call of `method` waits at the fake until the row decides its outcome. */
-  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void } {
+  /**
+   * The next call of `method` waits at the fake until the row decides its outcome. `land` makes the page at Notion (a
+   * fetch now reads it) and keeps the answer back until `answer`.
+   */
+  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void; land: () => Promise<void>; answer: () => void } {
     let signal!: () => void
     let decide!: Gate['decide']
+    let answered!: () => void
+    let landed!: () => void
     const arrived = new Promise<void>((resolve) => { signal = resolve })
-    const decision = new Promise<'release' | 'lose' | 'fail' | 'refuse'>((resolve) => { decide = resolve })
-    this.gates.push({ method, arrived, signal, decide, decision })
-    return { arrived, release: () => decide('release'), lose: () => decide('lose'), fail: () => decide('fail'), refuse: () => decide('refuse') }
+    const decision = new Promise<Outcome>((resolve) => { decide = resolve })
+    const answer = new Promise<void>((resolve) => { answered = resolve })
+    const madeIt = new Promise<void>((resolve) => { landed = resolve })
+    this.gates.push({ method, arrived, signal, decide, decision, answer })
+    this.landedSignals.set(answer, landed)
+    return {
+      arrived, release: () => decide('release'), lose: () => decide('lose'), fail: () => decide('fail'), refuse: () => decide('refuse'),
+      land: () => { decide('land'); return madeIt }, answer: () => answered(),
+    }
   }
+
+  private landedSignals = new Map<Promise<void>, () => void>()
 
   private async run<T>(method: Method, key: string, effect: () => T): Promise<T> {
     this.calls.push([method, key])
@@ -64,6 +78,10 @@ class FakeNotion {
       if (outcome === 'fail') throw statusError(503)
       if (outcome === 'refuse') throw statusError(400, 'body failed validation')
       const result = effect()
+      if (outcome === 'land') {
+        this.landedSignals.get(gate!.answer)!()
+        await gate!.answer
+      }
       if (outcome === 'lose') throw statusError(0, 'Network error')
       return result
     }
@@ -593,6 +611,35 @@ const ROWS: Row[] = [
       await closeDelete(id)
     },
     notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'create of a task made offline, its page fetched as a card before the answer (#555)', action: 'delete, the delete commits',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      await gate.land(); fetchNotion()
+      deleteTask(id); gate.answer(); await created
+      await closeDelete(id)
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'create of a task made offline, its page fetched as a card before the answer (#555)', action: 'move to Local, the move commits',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      await gate.land(); fetchNotion()
+      moveToLocal(id); gate.answer(); await created
+      await sync().commitTaskMove(id)
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Frisch', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'task edit (title)', action: 'delete, the delete commits before the edit answers',
+    run: async () => {
+      const gate = fake.hold('updateTask'); const push = sync().editTask('p1', { title: 'Umzug neu' }); await reached(gate)
+      deleteTask(); const commit = closeDelete(); await flush(); gate.release(); await push; await commit
+      expect(handleErrorMock).not.toHaveBeenCalled()
+    },
+    notion: ['Andere'], board: [['Andere', '']],
   },
   // ── A removal in flight ──────────────────────────────────────────────────────────────────────────────────────
   {

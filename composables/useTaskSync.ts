@@ -834,12 +834,16 @@ export const useTaskSync = () => {
         const heldDone = tasksStore.task(task.id)?.pendingSync?.upstreamDone;
         const sentDone = task.status === TaskStatus.Done;
         const carried = clearFlag(task.id);
+        // A delete or a move's origin removal of the page holds until the write answered (#1083): an archive first would
+        // make the write fail against a page in the trash
+        endPageWrite = beginPageWrite(createdIn, task.externalId, task.id);
         const synced = await adapter.update(task, {
           ...(heldDone === undefined ? {} : { previousStatus: heldDone ? TaskStatus.Done : TaskStatus.Open }),
           // A total the user set (kd#4) is written even at 0; the entry lives until the push carried it
           ...timeEditFlag(task.id),
           ...carried,
         });
+        endPageWrite();
         // The status went through: a failure later in this push must not send it again (a recurring task would skip an
         // occurrence). A reopen of a task the source closed with its children (Todoist) leaves every child closed: the
         // checklist step below reopens the rows that are open in kan-do (#940)
