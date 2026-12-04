@@ -148,7 +148,7 @@ What a good issue holds (it is fine to file one with only a title; the first des
 - Bugs: name the job the bug breaks; acceptance criteria are the correct behaviour plus a regression check. Tech-only work (refactor, tooling): say what hurts technically and why; acceptance criteria include "user-visible behaviour unchanged".
 - Unclear problem or a destination too big for one session: say so in the issue instead of guessing a solution.
 
-UI work: UX direction is settled in the issue first. Throwaway prototypes live on `proto/<n>-<slug>` branches, are shown with screenshots or run locally, and are never merged. Default acceptance criteria for UI work (empty/loading/error states, 390 px and desktop, i18n keys in both locales, keyboard and screen reader, semantic tokens only, no P0/P1 design findings) are listed in [.claude/issue-workflow.md](.claude/issue-workflow.md).
+UI work: UX direction is settled in the issue first. Throwaway prototypes live on `proto/<n>-<slug>` branches, are shown with screenshots or run locally, and are never merged. Default acceptance criteria for UI work (empty/loading/error states, 390 px and desktop, i18n keys in both locales, keyboard and screen reader, semantic tokens only, no P0/P1 design findings) are listed in [.claude/issue-workflow/default-acs.md](.claude/issue-workflow/default-acs.md).
 
 ## Branches, commits and pull requests
 

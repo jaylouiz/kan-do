@@ -19,8 +19,11 @@ WF_RISK_GLOBS=(
   'tests/e2e/snapshots/**'
 )
 WF_IGNORE_GLOBS=(package-lock.json 'tests/e2e/snapshots/**' '*.md' 'docs/**')
+# Recorded baselines (visual PNGs, ARIA .yml, ui-catalog fingerprints): a prep conflict limited to them takes main's
+# version and re-records the specs they belong to (wf_regen below) instead of needing a fix worker.
+WF_REGEN_GLOBS=('tests/e2e/snapshots/**')
 WF_REVIEW_LINES=400
-WF_HOLD_LABELS="on-hold-after-spec do-not-merge"
+WF_HOLD_LABELS="on-hold on-hold-after-spec do-not-merge"
 WF_NO_WAIT_CI=1   # owner decision 2026-11-12: never wait for PR CI
 WF_SPRINT=on      # user decision 2026-12-02: hand-offs sprint by default ("ohne Sprint" opts out per run)
 WF_CHECKS_TSV="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/agent-ledgers/checks.tsv"
@@ -32,6 +35,16 @@ wf_build() { npm run build; }
 # every prep: a UI diff runs tests/config (ratchets, lock-in); fix workers' `vitest --changed` misses them (main red after PR 712)
 wf_prep_check() { if git diff --name-only "$1"...HEAD | grep -Eq '\.(vue|css)$|^app\.config\.ts$'; then npx vitest run tests/config; fi; }
 # Orca worktrees have their own node_modules; the lockfile rewrite of a local install is never committed (CLAUDE.md).
+# $@ = the conflicted baseline files: tests/e2e/snapshots/<spec>[.spec.ts]/<file> -> tests/e2e/<spec>.spec.ts, re-recorded on
+# a production build on a free port (never :3000 beside a dev server, CLAUDE.md "Visual regression baselines").
+wf_regen() {
+  local port specs
+  specs=$(printf '%s\n' "$@" | sed -n 's#^tests/e2e/snapshots/\([^/]*\)/.*#\1#p' | sed 's/\.spec\.ts$//' | sort -u | sed 's#.*#tests/e2e/&.spec.ts#')
+  [ -n "$specs" ] || { echo "wf_regen: no spec found for $*"; return 1; }
+  port=$(node -e 'const s=require("net").createServer();s.listen(0,()=>{console.log(s.address().port);s.close()})') || return 1
+  # shellcheck disable=SC2086
+  PORT=$port npm run test:e2e -- $specs --update-snapshots --reporter=line >/dev/null 2>&1 || { echo "wf_regen: re-recording failed for $(echo $specs)"; return 1; }
+}
 wf_install() { npx npm@11.19.0 install --no-audit --no-fund && git checkout -- package-lock.json; }
 
 # cwd: the main checkout. Only when it is on main (never git pull); dependency installs via npm 11.19 (CLAUDE.md).
