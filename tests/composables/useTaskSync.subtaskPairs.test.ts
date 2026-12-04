@@ -25,9 +25,9 @@ vi.mock('~/composables/useNotionDataSource', () => ({
 }))
 
 type Method = 'createTask' | 'updateTask' | 'archiveTask' | 'unarchiveTask' | 'createSubItem' | 'updateSubItem' | 'orderSubItems' | 'findLandedSubItem' | 'findLandedPage'
-interface FakePage { id: string; title: string; done: boolean; parent: string | null; trashed: boolean; archived: boolean }
+interface FakePage { id: string; title: string; done: boolean; parent: string | null; trashed: boolean; archived: boolean; createdAt: number }
 type Outcome = 'release' | 'lose' | 'fail' | 'refuse' | 'deny' | 'land'
-interface Gate { method: Method; arrived: Promise<void>; signal: () => void; decide: (outcome: Outcome) => void; decision: Promise<Outcome>; answer: Promise<void> }
+interface Gate { method: Method; arrived: Promise<void>; signal: () => void; decide: (outcome: Outcome) => void; decision: Promise<Outcome>; answer: Promise<void>; lost?: boolean }
 
 const statusError = (statusCode: number, message = `HTTP ${statusCode}`) => Object.assign(new Error(message), { statusCode })
 
@@ -40,16 +40,17 @@ class FakeNotion {
   private gates: Gate[] = []
 
   page(title: string, parent: string | null = null, id = `pg-${++this.seq}`): string {
-    this.pages.set(id, { id, title, done: false, parent, trashed: false, archived: false })
+    this.pages.set(id, { id, title, done: false, parent, trashed: false, archived: false, createdAt: now })
     if (parent) this.children.set(parent, [...(this.children.get(parent) ?? []), id])
     return id
   }
 
   /**
    * The next call of `method` waits at the fake until the row decides its outcome. `land` makes the page at Notion (a
-   * fetch now reads it) and keeps the answer back until `answer`.
+   * fetch now reads it) and keeps the answer back until `answer` (`answerLost`: the answer never reaches the client, which
+   * sees a network error).
    */
-  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void; deny: () => void; land: () => Promise<void>; answer: () => void } {
+  hold(method: Method): { arrived: Promise<void>; release: () => void; lose: () => void; fail: () => void; refuse: () => void; deny: () => void; land: () => Promise<void>; answer: () => void; answerLost: () => void } {
     let signal!: () => void
     let decide!: Gate['decide']
     let answered!: () => void
@@ -58,11 +59,12 @@ class FakeNotion {
     const decision = new Promise<Outcome>((resolve) => { decide = resolve })
     const answer = new Promise<void>((resolve) => { answered = resolve })
     const madeIt = new Promise<void>((resolve) => { landed = resolve })
-    this.gates.push({ method, arrived, signal, decide, decision, answer })
+    const gate: Gate = { method, arrived, signal, decide, decision, answer }
+    this.gates.push(gate)
     this.landedSignals.set(answer, landed)
     return {
       arrived, release: () => decide('release'), lose: () => decide('lose'), fail: () => decide('fail'), refuse: () => decide('refuse'), deny: () => decide('deny'),
-      land: () => { decide('land'); return madeIt }, answer: () => answered(),
+      land: () => { decide('land'); return madeIt }, answer: () => answered(), answerLost: () => { gate.lost = true; answered() },
     }
   }
 
@@ -83,6 +85,7 @@ class FakeNotion {
       if (outcome === 'land') {
         this.landedSignals.get(gate!.answer)!()
         await gate!.answer
+        if (gate!.lost) throw statusError(0, 'Network error')
       }
       if (outcome === 'lose') throw statusError(0, 'Network error')
       return result
@@ -158,7 +161,7 @@ class FakeNotion {
         return {
           id: page.id, source: 'notion', externalId: page.id, title: page.title, notes: null,
           status: page.done ? TaskStatus.Done : TaskStatus.Open, priority: 1, timeBoxSeconds: 0, timeSpentSeconds: 0,
-          topicColorCode: null, topic: null, timerId: null, activity: null,
+          topicColorCode: null, topic: null, timerId: null, activity: null, createdAt: new Date(page.createdAt),
           ...(rows.length > 0 ? { subtasks: rows } : {}),
         } as Task
       })
@@ -697,6 +700,50 @@ const ROWS: Row[] = [
     },
     notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Frisch', ''], ['Umzug', 'Kartons']],
   },
+  // ── #1086: the create's page fetched as a card before the answer, then the answer lost ─────────────────────────
+  {
+    inFlight: 'create of a task made offline, its page fetched as a card, the answer lost (#1086)', action: 'the next push',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      await gate.land(); fetchNotion(); gate.answerLost(); await created
+      // The task takes the page the fetched card holds at once, keeps its id, and the card goes
+      expect(tasks().task(id)?.externalId).not.toBeNull()
+      expect(tasks().task(id)?.pendingSync?.createUncertain).toBeUndefined()
+      expect(tasks().tasks.filter((task) => task.title === 'Frisch').map((task) => task.id)).toEqual([id])
+      await sync().syncPendingChanges()
+    },
+    notion: ['Andere', 'Frisch', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Frisch', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'create of a task made offline, its page fetched as a card, the answer lost (#1086)', action: 'delete, the delete commits',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      await gate.land(); fetchNotion(); gate.answerLost(); await created
+      deleteTask(id); await closeDelete(id)
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'create of a task made offline, its page fetched as a card, the answer lost (#1086)', action: 'move to Local, the move commits',
+    run: async () => {
+      const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncPendingChanges(); await reached(gate)
+      await gate.land(); fetchNotion(); gate.answerLost(); await created
+      moveToLocal(id); await sync().commitTaskMove(id)
+    },
+    notion: ['Andere', 'Kartons', 'Umzug'], board: [['Andere', ''], ['Frisch', ''], ['Umzug', 'Kartons']],
+  },
+  {
+    inFlight: 'move of a Local task to Notion, its page fetched as a card, the answer lost (#1086)', action: 'flush',
+    run: async () => {
+      tasks().addTask({ ...fake.board()[0]!, id: 'l1', source: 'local', externalId: null, title: 'Lokal', subtasks: undefined })
+      tasks().reassignSource('l1', 'notion')
+      const gate = fake.hold('createTask'); const commit = sync().commitTaskMove('l1'); await reached(gate)
+      await gate.land(); fetchNotion(); gate.answerLost(); await commit
+      expect(tasks().task('l1')?.externalId).not.toBeNull()
+      expect(tasks().tasks.filter((task) => task.title === 'Lokal').map((task) => task.id)).toEqual(['l1'])
+    },
+    notion: ['Andere', 'Kartons', 'Lokal', 'Umzug'], board: [['Andere', ''], ['Lokal', ''], ['Umzug', 'Kartons']],
+  },
   {
     inFlight: 'task edit (title)', action: 'delete, the delete commits before the edit answers',
     run: async () => {
@@ -789,6 +836,53 @@ describe('the sub task sync with Notion, every action pair (#1083)', () => {
     await sync().syncPendingChanges()
     expect(fake.calls.map(([method]) => method)).not.toContain('findLandedSubItem')
     expect(fake.count('Neu')).toBe(1)
+  })
+
+  it('a task added online whose page a fetch made a card of before the lost answer takes that page (#1086)', async () => {
+    const gate = fake.hold('createTask'); const adding = sync().createTask({ title: 'Anruf', status: TaskStatus.Open }, 'notion'); await reached(gate)
+    await gate.land(); fetchNotion(); gate.answerLost(); await adding
+    const cards = tasks().tasks.filter((task) => task.title === 'Anruf')
+    expect(cards).toHaveLength(1)
+    expect(cards[0]!.externalId).not.toBeNull()
+    expect(cards[0]!.id).not.toBe(cards[0]!.externalId)
+    later(); await sync().syncPendingChanges()
+    expect(fake.count('Anruf')).toBe(1)
+    expect(tasks().tasks.filter((task) => task.title === 'Anruf')).toHaveLength(1)
+  })
+
+  it('a lost create answer never takes a card that was on the board before or that holds local changes (#1086)', async () => {
+    // A card of that title from before the create, and one a fetch makes meanwhile that the user changes at once
+    fake.page('Frisch', null, 'page-before'); fetchNotion()
+    const id = offlineMade(); const gate = fake.hold('createTask'); const created = sync().syncTaskToIntegration(tasks().task(id)!); await reached(gate)
+    fake.page('Frisch', null, 'page-other'); fetchNotion()
+    tasks().markPendingSync('page-other')
+    // The create made nothing, but its answer is unknown
+    gate.fail(); await created
+    expect(tasks().task(id)?.externalId).toBeNull()
+    expect(tasks().task(id)?.pendingSync?.createUncertain).toBeDefined()
+    expect(tasks().tasks.filter((task) => task.title === 'Frisch').map((task) => task.id).sort()).toEqual([id, 'page-before', 'page-other'].sort())
+    later(); await sync().syncPendingChanges()
+    expect(fake.count('Frisch')).toBe(3)
+    expect(new Set(tasks().tasks.filter((task) => task.title === 'Frisch').map((task) => task.externalId)).size).toBe(3)
+  })
+
+  it('a lost create answer leaves the cards alone while another create of the source is on its way (#1086)', async () => {
+    const first = offlineMade()
+    tasks().addTask({ ...tasks().task(first)!, id: 'f2' })
+    // Both creates are on their way; the first one's page lands and a fetch makes a card of it
+    const gateA = fake.hold('createTask'); const pushA = sync().syncTaskToIntegration(tasks().task(first)!); await reached(gateA)
+    const gateB = fake.hold('createTask'); const pushB = sync().syncTaskToIntegration(tasks().task('f2')!); await reached(gateB)
+    await gateA.land(); fetchNotion()
+    // The second create made nothing and its answer is lost: the card is not its page, whatever the title says
+    gateB.fail(); await pushB
+    expect(tasks().task('f2')?.externalId).toBeNull()
+    gateA.answer(); await pushA
+    later(); await sync().syncPendingChanges()
+    expect(tasks().task(first)?.externalId).not.toBeNull()
+    expect(tasks().task('f2')?.externalId).not.toBeNull()
+    expect(tasks().task('f2')?.externalId).not.toBe(tasks().task(first)?.externalId)
+    expect(fake.count('Frisch')).toBe(2)
+    expect(tasks().tasks.filter((task) => task.title === 'Frisch')).toHaveLength(2)
   })
 
   it('a sub task create whose lookup fails puts the earlier doubt back unchanged (#1084)', async () => {

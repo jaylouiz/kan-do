@@ -944,12 +944,14 @@ export const useTasksStore = defineStore("tasks", () => {
   /**
    * The pages of `source` that belong to something already: a card, a delete still to reach the source (its undo
    * window or the queue), a move's origin page, a page the user deleted. A lookup for the page of a create in doubt
-   * must never adopt one of them (#528).
+   * must never adopt one of them (#528). `exceptCards`: cards whose pages do not count (the stray cards
+   * `adoptStrayCards` hands over, #1086); a page another holder has stays claimed.
    */
-  function claimedPages(source: SourceId): Set<string> {
+  function claimedPages(source: SourceId, exceptCards?: ReadonlySet<string>): Set<string> {
     const claimed = new Set<string>();
     const add = (id: string | null | undefined) => { if (id != null) claimed.add(id); };
     for (const held of tasks.value) {
+      if (exceptCards?.has(held.id)) continue;
       if (held.source === source) add(held.externalId);
       if (held.pendingMove?.fromSource === source) add(held.pendingMove.fromExternalId);
     }
@@ -1002,9 +1004,11 @@ export const useTasksStore = defineStore("tasks", () => {
    * And for a trash entry whose restore create was in doubt (#545, `TrashEntry.createUncertain`): the entry takes the page
    * as its `externalId` and a queued delete archives it, so no card appears and the next restore un-archives it instead of
    * creating a second page. An entry whose restore is under way (`pushing`) is left alone.
+   * `strayCards`: the board cards `fetched` are (`adoptStrayCards`, #1086); their own pages do not count as claimed.
+   * @returns the pages handed to a waiter
    */
-  function adoptLandedPages(source: SourceId, fetched: readonly Task[], pushing?: (taskId: string) => boolean): void {
-    if (source === 'local') return;
+  function adoptLandedPages(source: SourceId, fetched: readonly Task[], pushing?: (taskId: string) => boolean, strayCards?: ReadonlySet<string>): string[] {
+    if (source === 'local') return [];
     interface Waiter { doubt: CreateUncertain; take: (id: string) => void; /** the task whose doubt it is; set when the page is archived after it is taken (a delete, a move origin) */ archivedFor?: string }
     const waiters: Waiter[] = [];
     for (const el of tasks.value) {
@@ -1084,9 +1088,10 @@ export const useTasksStore = defineStore("tasks", () => {
         },
       });
     }
-    if (waiters.length === 0) return;
+    if (waiters.length === 0) return [];
     waiters.sort((x, y) => x.doubt.since - y.doubt.since);
-    const claimed = claimedPages(source);
+    const claimed = claimedPages(source, strayCards);
+    const taken: string[] = [];
     const free = fetched
       .map((page) => ({ page, id: page.externalId ?? page.id, createdAtMs: page.createdAt ? new Date(page.createdAt).getTime() : null }))
       .filter((entry) => !claimed.has(entry.id))
@@ -1097,8 +1102,31 @@ export const useTasksStore = defineStore("tasks", () => {
       if (waiter.archivedFor !== undefined && hasCompetingDoubt(source, waiter.doubt.title, waiter.archivedFor)) continue;
       const hit = free.findIndex((entry) => isLandedCandidate({ title: entry.page.title, createdAtMs: entry.createdAtMs }, waiter.doubt));
       if (hit < 0) continue;
-      waiter.take(free.splice(hit, 1)[0]!.id);
+      const page = free.splice(hit, 1)[0]!.id;
+      waiter.take(page);
+      taken.push(page);
     }
+    return taken;
+  }
+
+  /**
+   * A create of a page of `source` ended with an unknown outcome after a fetch made cards meanwhile (#1086): `cardIds`
+   * are the cards that came onto the board while it was on its way. One of them can be the page the create made (it
+   * landed, the fetch read it before the answer, and the answer was lost), and the lookup of the next push would never
+   * adopt it (a card holds it, `claimedPages`). So such a card that holds nothing of its own (no marker, no queued time,
+   * no move: the cards `dropLandedDuplicates` drops) is offered to the creates in doubt the way a fetched page is
+   * (`adoptLandedPages`: same title, created since the doubt, the oldest doubt first; a task, a move, a pending delete or a
+   * trash entry takes it), and a card whose page was taken goes. `pushing`: writes under way, left alone as in a fetch.
+   * @returns the ids of the dropped cards (the caller removes their statistics records)
+   */
+  function adoptStrayCards(source: SourceId, cardIds: readonly string[], pushing?: (taskId: string) => boolean): string[] {
+    if (source === 'local') return [];
+    const strays = tasks.value.filter((el) => (
+      cardIds.includes(el.id) && el.source === source && el.externalId != null && !isSyncPending(el.id) && el.pendingMove === undefined
+    ));
+    if (strays.length === 0) return [];
+    const taken = adoptLandedPages(source, strays.map((el) => ({ ...el })), pushing, new Set(strays.map((el) => el.id)));
+    return taken.flatMap((page) => dropLandedDuplicates(source, page));
   }
 
   /**
@@ -2709,6 +2737,7 @@ export const useTasksStore = defineStore("tasks", () => {
     forgetDeletedPage,
     blockDeletedPages,
     hasCompetingDoubt,
+    adoptStrayCards,
     reassignSource,
     restoreMoveOrigin,
     completeMoveCreate,
