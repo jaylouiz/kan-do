@@ -153,6 +153,10 @@ describe('a ticked checkbox and a toast action look the same everywhere (DESIGN.
     expect(config).toMatch(/checkbox: \{\s*defaultVariants: \{\s*color: 'primary'/)
   })
 
+  it('the unchecked outline is the muted ink, 3:1 on the white sheet, as the off switch (WCAG 1.4.11, #1057, #683)', () => {
+    expect(config).toMatch(/checkbox: \{[\s\S]*?base: '[^']*ring-\(--ui-text-muted\)/)
+  })
+
   it('no toast action is a solid button: a toast never adds a second lamp', () => {
     const sources = [...files(join(root, 'composables'), ['.ts']), ...shipped].filter(p => /toast\.add\(/.test(body(p)))
     expect(sources.length).toBeGreaterThan(0)
