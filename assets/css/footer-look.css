@@ -37,25 +37,30 @@ html[data-footer-look="grey"] .task-footer-end .priority-high {
 }
 html[data-footer-look="grey"] .task-footer .carry-over-dot { opacity: 0.55; }
 
-/* ---------- C: plain text, no fills, a hairline above ---------- */
+/* ---------- C: plain text, the timebox an outline that fills grey with the spent share, no line above (test round 3) ---------- */
 html[data-footer-look="plain"] [data-slot="footer"]:has(> .task-footer) {
   margin-inline: 0.75rem;
   padding-inline: 0;
   padding-top: 0.375rem;
-  /* Symmetric (test round 2): the space below the footer row equals the space between the line and the row */
+  /* Symmetric (test round 2): the space below the footer row equals the space above it */
   padding-bottom: 0.375rem;
-  border-top: 1px solid color-mix(in oklab, var(--ui-border), transparent 40%);
 }
-/* A Jetzt card with its timer bar (`.chip--now`, also the no-timebox grey bar, #1056) has no line: the bar is the footer's statement */
-html[data-footer-look="plain"] [data-slot="footer"]:has(> .task-footer .chip--now) { border-top-color: transparent; }
-/* The chip reserves its width through the hidden sizer, so both lose their side padding together (no gap after the clock) */
-html[data-footer-look="plain"] .task-footer .chip-slot:not(.chip-slot--now) .chip__sizer { padding-inline: 0; }
-html[data-footer-look="plain"] .task-footer .chip:not(.chip--now) {
+/* The timebox chip: an outline (the share is in the grey fill) instead of a filled badge; the box keeps the chip's padding.
+   The ink is one step darker than the shared footer ink: neutral-500 on the grey fill misses 4.5:1. */
+html[data-footer-look="plain"] .task-footer .chip:not(.chip--now, .chip--boxless) {
+  --chip-track: transparent;
+  --chip-fill: color-mix(in oklab, var(--ui-color-neutral-100), var(--ui-color-neutral-200));
+  color: var(--ui-color-neutral-600);
+  border: 1px solid var(--ui-color-neutral-400);
+}
+html[data-footer-look="plain"] .task-footer .chip-slot:not(.chip-slot--now):has(> .chip:not(.chip--boxless)) .chip__sizer { padding-inline: calc(var(--chip-pad) + 1px); }
+/* A chip with no timebox (time spent only) is plain text: no outline, no side padding, no gap after the clock */
+html[data-footer-look="plain"] .task-footer .chip-slot:not(.chip-slot--now):has(> .chip--boxless) .chip__sizer { padding-inline: 0; }
+html[data-footer-look="plain"] .task-footer .chip--boxless:not(.chip--now) {
   --chip-track: transparent;
   padding-inline: 0;
   background: transparent;
 }
-html[data-footer-look="plain"] .task-footer .chip:not(.chip--now) .chip__fill { display: none; } /* the spent share lives only in Jetzt */
 html[data-footer-look="plain"] .task-footer-end [data-slot="base"] {
   background-color: transparent;
   padding-inline: 0.25rem;
