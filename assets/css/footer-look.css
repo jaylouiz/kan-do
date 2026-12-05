@@ -42,8 +42,12 @@ html[data-footer-look="plain"] [data-slot="footer"]:has(> .task-footer) {
   margin-inline: 0.75rem;
   padding-inline: 0;
   padding-top: 0.375rem;
+  /* Symmetric (test round 2): the space below the footer row equals the space between the line and the row */
+  padding-bottom: 0.375rem;
   border-top: 1px solid color-mix(in oklab, var(--ui-border), transparent 40%);
 }
+/* A Jetzt card with its timer bar (`.chip--now`, also the no-timebox grey bar, #1056) has no line: the bar is the footer's statement */
+html[data-footer-look="plain"] [data-slot="footer"]:has(> .task-footer .chip--now) { border-top-color: transparent; }
 /* The chip reserves its width through the hidden sizer, so both lose their side padding together (no gap after the clock) */
 html[data-footer-look="plain"] .task-footer .chip-slot:not(.chip-slot--now) .chip__sizer { padding-inline: 0; }
 html[data-footer-look="plain"] .task-footer .chip:not(.chip--now) {
