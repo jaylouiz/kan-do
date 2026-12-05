@@ -15,6 +15,9 @@ import { isTauri } from '~/utils/isTauri'
 /** Set on `<html>` for the instant of the capture only. The rule lives in `assets/css/utilities.css`. */
 export const CAPTURE_MASK_CLASS = 'kando-capture-mask'
 
+/** Set on `<html>` for every capture: hides the Kan-do Next test tools (`FooterLookPill`) from the screenshot. */
+export const CAPTURING_CLASS = 'kando-capturing'
+
 export type CaptureFailureKind = 'unsupported' | 'timeout' | 'too_large' | 'failed'
 
 export class CaptureError extends Error {
@@ -70,6 +73,7 @@ export function useScreenshotCapture() {
     const root = document.documentElement
     let bytes: ArrayBuffer
     try {
+      root.classList.add(CAPTURING_CLASS)
       if (options.mask) {
         root.classList.add(CAPTURE_MASK_CLASS)
         await nextFrame()
@@ -79,7 +83,7 @@ export function useScreenshotCapture() {
     } catch (error) {
       throw toCaptureError(error)
     } finally {
-      root.classList.remove(CAPTURE_MASK_CLASS)
+      root.classList.remove(CAPTURE_MASK_CLASS, CAPTURING_CLASS)
     }
     try {
       return await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
